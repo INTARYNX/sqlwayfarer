@@ -4,6 +4,19 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.20] - 2026-11-30
+
+### Changed
+
+- **Compare tab, Data mode: the tables to compare are picked without unchecking them one by one.** Every comparable table used to be checked, with no way to uncheck them all - on a real database, that was hundreds of clicks to narrow the comparison. The table picker and the result now have the master box and the "Uncheck all" button every data compare tool has, both acting on the tables the filter shows.
+- The tables that exist on one side only are now named in the picker, with the reason, instead of being left out of the list without a word.
+- Only the tables whose rows differ count as selected, and the footer says what the script will do ("23 to insert · 7 to update"), instead of a count that included the tables with nothing to write.
+- The table picker says how many rows the comparison will read before it is run, so the cost is known before it is paid.
+
+### Added
+
+- **Compare tab, Data mode: an "Other tables" button** comes back to the table list after a comparison, the tables that were compared still checked - to compare other tables without listing them again.
+
 ## [0.99.19] - 2026-11-26
 
 ### Added
