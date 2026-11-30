@@ -78,4 +78,7 @@ helper/**
 !node_modules/piscina/**
 
 # Database backups (hundreds of MB) kept in the working folder
-bak/**
+bak/
+
+# Scratch SQL workspace used to exercise the extension against AdventureWorks
+sqldemo/**
