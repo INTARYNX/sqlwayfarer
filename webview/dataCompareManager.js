@@ -21,6 +21,9 @@ class DataCompareManager {
             picker: document.getElementById('dataTablePicker'),
             tableSummary: document.getElementById('dataTableSummary'),
             tableFilter: document.getElementById('dataTableFilter'),
+            tableSelectAll: document.getElementById('dataTableSelectAll'),
+            tableSelectNone: document.getElementById('dataTableSelectNoneBtn'),
+            tableShown: document.getElementById('dataTableShown'),
             tableList: document.getElementById('dataTableList'),
             pickerFooter: document.getElementById('dataPickerFooter'),
             tableSelected: document.getElementById('dataTableSelected'),
@@ -29,6 +32,9 @@ class DataCompareManager {
             resultSummary: document.getElementById('dataResultSummary'),
             resultStatusFilter: document.getElementById('dataResultStatusFilter'),
             resultFilter: document.getElementById('dataResultFilter'),
+            resultSelectAll: document.getElementById('dataResultSelectAll'),
+            resultSelectNone: document.getElementById('dataResultSelectNoneBtn'),
+            resultShown: document.getElementById('dataResultShown'),
             resultList: document.getElementById('dataResultList'),
             resultDetail: document.getElementById('dataResultDetail'),
             footer: document.getElementById('dataCompareFooter'),
@@ -47,7 +53,8 @@ class DataCompareManager {
             applyResult: document.getElementById('dataApplyResult'),
             applyStop: document.getElementById('dataApplyStopBtn'),
             applyRun: document.getElementById('dataApplyRunBtn'),
-            applyClose: document.getElementById('dataApplyCloseBtn')
+            applyClose: document.getElementById('dataApplyCloseBtn'),
+            backToTables: document.getElementById('dataBackToTablesBtn')
         };
         this.database = null;
         this.sources = null;
@@ -75,12 +82,33 @@ class DataCompareManager {
         });
         this.el.listTables.addEventListener('click', () => this.listTables());
         this.el.tableFilter.addEventListener('input', () => { this.pickerFilter = this.el.tableFilter.value.trim().toLowerCase(); this.renderPicker(); });
+        // A click on the row toggles its box, like a click on the box itself.
         this.el.tableList.addEventListener('click', e => {
-            const box = e.target.closest('input[type="checkbox"]');
+            const row = e.target.closest('.compare-row');
+            if (!row) return;
+            const box = row.querySelector('input[type="checkbox"]');
             if (!box || box.disabled) return;
-            const id = box.closest('.compare-row').dataset.id;
-            if (box.checked) this.selectedTables.add(id); else this.selectedTables.delete(id);
+            // A click on the box has already toggled it; a click on the row toggles it too.
+            const on = e.target === box ? box.checked : !box.checked;
+            box.checked = on;
+            const id = row.dataset.id;
+            if (on) this.selectedTables.add(id); else this.selectedTables.delete(id);
+            this.syncPickerSelectAll();
             this.renderPickerFooter();
+        });
+        this.el.tableList.addEventListener('keydown', e => this.onPickerKey(e));
+        // The two global controls work on the tables the filter shows, like
+        // every other data compare tool: a filter narrows what is checked.
+        this.el.tableSelectAll.addEventListener('change', () => {
+            const on = this.el.tableSelectAll.checked;
+            for (const id of this.visibleTableIds()) {
+                if (on) this.selectedTables.add(id); else this.selectedTables.delete(id);
+            }
+            this.renderPicker();
+        });
+        this.el.tableSelectNone.addEventListener('click', () => {
+            this.selectedTables = new Set();
+            this.renderPicker();
         });
         this.el.runCompare.addEventListener('click', () => this.runCompare());
 
@@ -98,6 +126,7 @@ class DataCompareManager {
             if (box) {
                 const id = box.closest('.compare-group').dataset.id;
                 if (box.checked) this.selected.add(id); else this.selected.delete(id);
+                this.syncResultSelectAll();
                 this.renderFooter();
                 return;
             }
@@ -105,6 +134,19 @@ class DataCompareManager {
             if (row) this.show(row.dataset.id);
         });
         this.el.resultList.addEventListener('keydown', e => this.onListKey(e));
+        this.el.resultSelectAll.addEventListener('change', () => {
+            const on = this.el.resultSelectAll.checked;
+            for (const id of this.visibleResultIds()) {
+                if (on) this.selected.add(id); else this.selected.delete(id);
+            }
+            this.renderResultList();
+            this.renderFooter();
+        });
+        this.el.resultSelectNone.addEventListener('click', () => {
+            this.selected = new Set();
+            this.renderResultList();
+            this.renderFooter();
+        });
         this.el.resultDetail.addEventListener('click', e => {
             const tab = e.target.closest('[data-view]');
             if (!tab || tab.disabled) return;
@@ -116,6 +158,7 @@ class DataCompareManager {
         this.el.exportZip.addEventListener('click', () => vscode.postMessage({ command: 'exportDataZip', ...this.choice() }));
 
         this.el.apply.addEventListener('click', () => this.openApply());
+        this.el.backToTables.addEventListener('click', () => this.backToTables());
         this.el.applyClose.addEventListener('click', () => this.closeApply());
         this.el.applyOverlay.addEventListener('click', e => { if (e.target === this.el.applyOverlay) this.closeApply(); });
         document.addEventListener('keydown', e => { if (e.key === 'Escape' && this.el.applyOverlay.classList.contains('visible')) this.closeApply(); });
@@ -144,6 +187,41 @@ class DataCompareManager {
     }
 
     static keyLabel(table, keyValues) { return table.key.map((c, i) => `${c}=${DataCompareManager.formatValue(keyValues[i])}`).join(', '); }
+
+    // === Pure helpers (also used by the tests) ==============================
+
+    // The ids that match a filter: empty filter keeps them all.
+    static matching(ids, filter) {
+        const needle = String(filter || '').trim().toLowerCase();
+        return needle ? ids.filter(id => id.toLowerCase().includes(needle)) : [...ids];
+    }
+
+    // The state of the master box of a list: on when every id is checked,
+    // half on when some are, off when none is.
+    static masterState(ids, selected) {
+        const n = ids.filter(id => selected.has(id)).length;
+        return {
+            checked: n > 0 && n === ids.length,
+            indeterminate: n > 0 && n < ids.length,
+            selected: n,
+            total: ids.length
+        };
+    }
+
+    // The tables whose rows differ: the ones the script, the export and
+    // Apply act on. A table with no difference has nothing to say.
+    static differing(tables) {
+        return tables.filter(t => t.counts.added + t.counts.modified + t.counts.removed > 0);
+    }
+
+    // The rows a table adds and removes, counted for the footer.
+    static rowCounts(tables) {
+        return tables.reduce((n, t) => ({
+            added: n.added + t.counts.added,
+            modified: n.modified + t.counts.modified,
+            removed: n.removed + t.counts.removed
+        }), { added: 0, modified: 0, removed: 0 });
+    }
 
     static rowOf(table, kind, index) { return kind === 'modified' ? table.modified[index].after : table[kind][index]; }
     static keyOf(table, kind, index) { const row = DataCompareManager.rowOf(table, kind, index); return table.key.map(c => row[c]); }
@@ -256,6 +334,8 @@ class DataCompareManager {
         this.updateListButton();
         const parts = [`${message.comparable.length} comparable table(s)`];
         if (message.notComparable.length > 0) parts.push(`${message.notComparable.length} not comparable`);
+        const oneSide = (message.onlyInReference || []).length + (message.onlyInCurrent || []).length;
+        if (oneSide > 0) parts.push(`${oneSide} on one side only`);
         this.setNote(parts.join(', '), message.support.supported ? 'success' : 'error');
         if (!message.support.supported) this.setNote(message.support.reason, 'error');
         this.renderResult();
@@ -264,6 +344,57 @@ class DataCompareManager {
 
     // === The table picker ====================================================
 
+    // The tables the filter shows, and the ids of the ones that are checked.
+    visibleTables() {
+        const data = this.tablesData;
+        if (!data) return [];
+        const ids = DataCompareManager.matching(data.comparable.map(DataCompareManager.idOf), this.pickerFilter);
+        const wanted = new Set(ids);
+        return data.comparable.filter(t => wanted.has(DataCompareManager.idOf(t)));
+    }
+
+    visibleTableIds() { return this.visibleTables().map(DataCompareManager.idOf); }
+
+    // The master box: on when every table shown is checked, half on when some
+    // are - the state the checkboxes of a tree show.
+    syncPickerSelectAll() {
+        const ids = this.visibleTableIds();
+        const state = DataCompareManager.masterState(ids, this.selectedTables);
+        const box = this.el.tableSelectAll;
+        box.checked = state.checked;
+        box.indeterminate = state.indeterminate;
+        box.disabled = ids.length === 0;
+        this.el.tableShown.textContent = this.tablesData
+            ? `${ids.length} of ${this.tablesData.comparable.length} table(s) shown`
+            : '';
+    }
+
+    // The same, for the tables of the result.
+    visibleResultIds() { return this.resultGroups().map(g => g.id); }
+
+    syncResultSelectAll() {
+        const ids = this.visibleResultIds();
+        const state = DataCompareManager.masterState(ids, this.selected);
+        const box = this.el.resultSelectAll;
+        box.checked = state.checked;
+        box.indeterminate = state.indeterminate;
+        box.disabled = ids.length === 0;
+        this.el.resultShown.textContent = this.result
+            ? `${ids.length} of ${this.result.tables.length} table(s) shown`
+            : '';
+    }
+
+    // A group of tables in the picker: a title, the way the schema compare
+    // groups the changes it lists.
+    pickerGroup(label) {
+        const group = document.createElement('div');
+        group.className = 'compare-group';
+        const title = document.createElement('span');
+        title.textContent = label;
+        group.appendChild(title);
+        return group;
+    }
+
     renderPicker() {
         const list = this.el.tableList;
         list.textContent = '';
@@ -271,20 +402,30 @@ class DataCompareManager {
         this.el.pickerEmpty.hidden = !!data;
         this.el.picker.hidden = !data;
         this.el.pickerFooter.hidden = !data;
-        if (!data) return;
+        if (!data) {
+            this.syncPickerSelectAll();
+            return;
+        }
 
-        const matches = id => !this.pickerFilter || id.toLowerCase().includes(this.pickerFilter);
+        const comparableTables = this.visibleTables();
+        const notComparableIds = new Set(DataCompareManager.matching(data.notComparable.map(DataCompareManager.idOf), this.pickerFilter));
+        const notComparableTables = data.notComparable.filter(t => notComparableIds.has(DataCompareManager.idOf(t)));
+        const onlyReference = DataCompareManager.matching(data.onlyInReference || [], this.pickerFilter);
+        const onlyCurrent = DataCompareManager.matching(data.onlyInCurrent || [], this.pickerFilter);
         this.el.tableSummary.textContent = data.support.supported
-            ? `Pick the tables to compare, then "Compare data".`
+            ? 'Pick the tables to compare, then "Compare data".'
             : data.support.reason;
 
-        for (const table of data.comparable) {
-            const id = DataCompareManager.idOf(table);
-            if (matches(id)) list.appendChild(this.pickerRow(table, id, true));
-        }
-        for (const table of data.notComparable) {
-            const id = DataCompareManager.idOf(table);
-            if (matches(id)) list.appendChild(this.pickerRow(table, id, false));
+        if (comparableTables.length > 0) list.appendChild(this.pickerGroup(`Comparable (${comparableTables.length})`));
+        for (const table of comparableTables) list.appendChild(this.pickerRow(table, true));
+        if (notComparableTables.length > 0) list.appendChild(this.pickerGroup(`Not comparable (${notComparableTables.length})`));
+        for (const table of notComparableTables) list.appendChild(this.pickerRow(table, false));
+        // A table that is on one side only has no rows to match: it is shown,
+        // named, rather than left out of the list without a word.
+        if (onlyReference.length > 0 || onlyCurrent.length > 0) {
+            list.appendChild(this.pickerGroup(`On one side only (${onlyReference.length + onlyCurrent.length})`));
+            for (const id of onlyReference) list.appendChild(this.oneSidedRow(id, `Only in the reference: not in ${this.database}.`));
+            for (const id of onlyCurrent) list.appendChild(this.oneSidedRow(id, `Only in ${this.database}: not in the reference.`));
         }
         if (!list.firstChild) {
             const p = document.createElement('p');
@@ -292,13 +433,17 @@ class DataCompareManager {
             p.textContent = 'Nothing matches the filter.';
             list.appendChild(p);
         }
+        this.syncPickerSelectAll();
         this.renderPickerFooter();
     }
 
-    pickerRow(table, id, comparable) {
+    pickerRow(table, comparable) {
+        const id = DataCompareManager.idOf(table);
         const row = document.createElement('div');
-        row.className = 'compare-row';
+        row.className = comparable ? 'compare-row compare-row-picker compare-row-count' : 'compare-row compare-row-picker';
         row.dataset.id = id;
+        row.tabIndex = -1;
+        row.setAttribute('role', 'treeitem');
         const box = document.createElement('input');
         box.type = 'checkbox';
         box.disabled = !comparable || !this.tablesData.support.supported;
@@ -321,13 +466,106 @@ class DataCompareManager {
         return row;
     }
 
+    // A table that is on one side only: named, with the reason, never checked.
+    oneSidedRow(id, reason) {
+        const row = document.createElement('div');
+        row.className = 'compare-row compare-row-picker compare-row-muted';
+        row.dataset.id = id;
+        row.tabIndex = -1;
+        row.setAttribute('role', 'treeitem');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.disabled = true;
+        box.setAttribute('aria-label', `${id} cannot be compared`);
+        row.appendChild(box);
+        const name = document.createElement('span');
+        name.className = 'compare-name';
+        name.textContent = id;
+        row.appendChild(name);
+        const note = document.createElement('span');
+        note.className = 'compare-op-note';
+        note.textContent = reason;
+        row.appendChild(note);
+        return row;
+    }
+
+    // How many rows the tables that are checked are worth: the cost of the
+    // comparison, said before it is run. A table whose count is not known
+    // makes the total a floor, not a count.
+    estimatedRows(ids) {
+        const data = this.tablesData;
+        if (!data) return null;
+        let rows = 0;
+        let unknown = false;
+        for (const table of data.comparable) {
+            if (!ids.has(DataCompareManager.idOf(table))) continue;
+            const ref = table.rowCountReference;
+            const cur = table.rowCountCurrent;
+            if (ref === null || ref === undefined || cur === null || cur === undefined) {
+                unknown = true;
+                continue;
+            }
+            rows += ref + cur;
+        }
+        return { rows, unknown };
+    }
+
     renderPickerFooter() {
         if (!this.tablesData) return;
-        this.el.tableSelected.textContent = `${this.selectedTables.size} of ${this.tablesData.comparable.length} table(s) selected`;
+        const total = this.tablesData.comparable.length;
+        const parts = [`${this.selectedTables.size} of ${total} table(s) selected`];
+        const estimate = this.estimatedRows(this.selectedTables);
+        if (estimate && estimate.rows > 0) {
+            parts.push(`${estimate.unknown ? '≥' : '≈'}${estimate.rows.toLocaleString()} row(s) to read`);
+        }
+        this.el.tableSelected.textContent = parts.join(' · ');
         this.el.runCompare.disabled = this.selectedTables.size === 0 || !this.tablesData.support.supported;
     }
 
+    // The keyboard of the picker: up and down walk the tables, space checks
+    // the one under the cursor.
+    onPickerKey(event) {
+        const rows = [...this.el.tableList.querySelectorAll('.compare-row')];
+        if (rows.length === 0) return;
+        const row = event.target.closest && event.target.closest('.compare-row');
+        const index = row ? rows.indexOf(row) : -1;
+        let target = null;
+        if (event.key === 'ArrowDown') target = rows[Math.min(index + 1, rows.length - 1)];
+        else if (event.key === 'ArrowUp') target = rows[Math.max(index - 1, 0)];
+        else if (event.key === 'Home') target = rows[0];
+        else if (event.key === 'End') target = rows[rows.length - 1];
+        else if (event.key === ' ' && row && event.target === row) {
+            const box = row.querySelector('input[type="checkbox"]');
+            if (box && !box.disabled) {
+                const on = !box.checked;
+                box.checked = on;
+                const id = row.dataset.id;
+                if (on) this.selectedTables.add(id); else this.selectedTables.delete(id);
+                this.syncPickerSelectAll();
+                this.renderPickerFooter();
+            }
+            event.preventDefault();
+            return;
+        } else return;
+        event.preventDefault();
+        if (target) { target.focus(); target.scrollIntoView({ block: 'nearest' }); }
+    }
+
     // === Running the comparison, and its progress ===========================
+
+    // Back to the table list, to compare other tables: the tables that were
+    // compared are kept, so the picker shows them again, checked.
+    backToTables() {
+        if (this.running) return;
+        this.result = null;
+        this.active = null;
+        this.filter = '';
+        this.statuses.clear();
+        this.el.resultFilter.value = '';
+        this.renderResult();
+        this.renderPicker();
+        this.setNote('Pick other tables, then "Compare data".');
+    }
 
     runCompare() {
         if (this.selectedTables.size === 0) return;
@@ -347,7 +585,10 @@ class DataCompareManager {
         if (message.database !== this.database) return;
         this.running = false;
         this.result = message;
-        this.selected = new Set(message.tables.map(DataCompareManager.idOf));
+        // Only the tables whose rows differ are picked: a table with no
+        // difference has nothing to script, and counting it would make the
+        // footer say more than it does.
+        this.selected = new Set(DataCompareManager.differing(message.tables).map(DataCompareManager.idOf));
         this.filter = '';
         this.statuses.clear();
         this.el.resultFilter.value = '';
@@ -441,16 +682,29 @@ class DataCompareManager {
         return rows;
     }
 
+    // The tables of the result that have rows to show, with the rows that
+    // match the filter and the status tags.
+    resultGroups() {
+        if (!this.result) return [];
+        return this.result.tables
+            .map(table => ({ table, id: DataCompareManager.idOf(table), rows: this.rowsOf(table) }))
+            .filter(g => g.rows.length > 0);
+    }
+
     renderResultList() {
         const list = this.el.resultList;
         list.textContent = '';
-        if (!this.result) return;
-        const groups = this.result.tables.map(table => ({ table, id: DataCompareManager.idOf(table), rows: this.rowsOf(table) })).filter(g => g.rows.length > 0);
+        if (!this.result) {
+            this.syncResultSelectAll();
+            return;
+        }
+        const groups = this.resultGroups();
         if (groups.length === 0) {
             const p = document.createElement('p');
             p.className = 'placeholder-text';
             p.textContent = 'Nothing differs, or nothing matches the filter.';
             list.appendChild(p);
+            this.syncResultSelectAll();
             return;
         }
         for (const group of groups) {
@@ -468,6 +722,7 @@ class DataCompareManager {
             list.appendChild(header);
             for (const row of group.rows) list.appendChild(this.rowNode(group.table, group.id, row));
         }
+        this.syncResultSelectAll();
     }
 
     rowNode(table, tableId, row) {
@@ -618,10 +873,12 @@ class DataCompareManager {
 
     renderFooter() {
         if (!this.result) return;
-        const tables = this.result.tables.filter(t => this.selected.has(DataCompareManager.idOf(t)));
-        const removed = tables.reduce((n, t) => n + t.counts.removed, 0);
-        const parts = [`${tables.length} of ${this.result.tables.length} table(s) selected`];
-        if (removed > 0 && !this.el.includeDeletes.checked) parts.push(`${removed} removed row(s) left out`);
+        const differing = DataCompareManager.differing(this.result.tables);
+        const tables = differing.filter(t => this.selected.has(DataCompareManager.idOf(t)));
+        const counts = DataCompareManager.rowCounts(tables);
+        const parts = [`${tables.length} of ${differing.length} table(s) selected`];
+        if (tables.length > 0) parts.push(`${counts.added} to insert · ${counts.modified} to update`);
+        if (counts.removed > 0 && !this.el.includeDeletes.checked) parts.push(`${counts.removed} removed row(s) left out`);
         this.el.selected.textContent = parts.join(' · ');
         const nothing = tables.length === 0;
         this.el.script.disabled = nothing;

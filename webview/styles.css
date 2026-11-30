@@ -4302,6 +4302,10 @@ table.fp-cols .fp-center { text-align: center; }
 
 .compare-result[hidden] { display: none; }
 
+/* The table picker has nothing to show next to it yet: it keeps the width of
+   a list, so the names and the reasons of the tables are read together. */
+.compare-result-wide { grid-template-columns: minmax(300px, 460px); justify-content: start; }
+
 .compare-list-pane,
 .compare-detail-pane {
     min-height: 0;
@@ -4442,6 +4446,24 @@ table.fp-cols .fp-center { text-align: center; }
 .compare-op-text { min-width: 0; overflow-wrap: anywhere; }
 .compare-op-note { margin-left: auto; font-family: var(--vscode-font-family); font-size: 11px; color: var(--vscode-editorWarning-foreground, #cca700); }
 
+/* In the table picker, the note is a reason that can be long: it is said in
+   full, under the name, rather than cut. */
+.compare-row-picker { flex-wrap: wrap; }
+.compare-row-picker .compare-name { flex: 1 1 auto; }
+.compare-row-picker .compare-op-note {
+    flex: 1 1 100%;
+    margin-left: 22px;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+/* The tables that can be compared: the count of rows is short and stays on
+   the line of the name, on the right. */
+.compare-row-picker.compare-row-count .compare-op-note {
+    flex: 0 1 auto;
+    margin-left: auto;
+    text-align: right;
+}
+
 .compare-code { margin-top: 10px; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; overflow-x: auto; }
 .compare-line { white-space: pre; }
 .compare-lineno { flex: 0 0 40px; text-align: right; color: var(--vscode-editorLineNumber-foreground); user-select: none; }
@@ -4460,6 +4482,32 @@ table.fp-cols .fp-center { text-align: center; }
 .compare-selected { flex: 1 1 auto; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .compare-option { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: normal; white-space: nowrap; }
 .compare-option input[type="checkbox"] { width: auto; margin: 0; }
+
+/* The bar that holds the global selection: a master box for the tables the
+   filter shows, a way to clear them all, and how many are shown. */
+.compare-select-bar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--vscode-input-border);
+    font-size: 12px;
+}
+.compare-select-all { font-weight: 600; }
+.compare-link-btn {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--vscode-textLink-foreground);
+    font-size: 12px;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.compare-link-btn:hover { color: var(--vscode-textLink-activeForeground); }
+.compare-row-muted .compare-name { color: var(--vscode-descriptionForeground); }
 
 @media (max-width: 760px) {
     .compare-result { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 40%) 1fr; }

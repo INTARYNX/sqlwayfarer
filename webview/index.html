@@ -390,10 +390,15 @@
                             <p>See which rows differ in chosen tables, between this database and a reference (a snapshot, or another database), and get the script that repeats the difference - the data equivalent of "Compared with a reference".</p>
                             <p>Pick a reference above and list the tables: nothing is read before you choose which ones to compare.</p>
                         </div>
-                        <div id="dataTablePicker" class="compare-result" hidden>
+                        <div id="dataTablePicker" class="compare-result compare-result-wide" hidden>
                             <div class="compare-list-pane">
                                 <div id="dataTableSummary" class="compare-summary"></div>
                                 <input type="text" id="dataTableFilter" class="sql-files-filter" placeholder="Filter the tables…" spellcheck="false">
+                                <div class="compare-select-bar">
+                                    <label class="compare-option compare-select-all" title="Check or uncheck every table the filter shows"><input type="checkbox" id="dataTableSelectAll"> Select all</label>
+                                    <button id="dataTableSelectNoneBtn" class="compare-link-btn" title="Uncheck every table">Uncheck all</button>
+                                    <span id="dataTableShown" class="compare-selected"></span>
+                                </div>
                                 <div id="dataTableList" class="compare-list" tabindex="0" role="tree" aria-label="Tables"></div>
                             </div>
                         </div>
@@ -406,6 +411,11 @@
                                 <div id="dataResultSummary" class="compare-summary"></div>
                                 <div id="dataResultStatusFilter" class="compare-status-filter" role="group" aria-label="Filter by status" hidden></div>
                                 <input type="text" id="dataResultFilter" class="sql-files-filter" placeholder="Filter the rows…" spellcheck="false">
+                                <div class="compare-select-bar">
+                                    <label class="compare-option compare-select-all" title="Check or uncheck every table the filter shows"><input type="checkbox" id="dataResultSelectAll"> Select all</label>
+                                    <button id="dataResultSelectNoneBtn" class="compare-link-btn" title="Uncheck every table">Uncheck all</button>
+                                    <span id="dataResultShown" class="compare-selected"></span>
+                                </div>
                                 <div id="dataResultList" class="compare-list" tabindex="0" role="tree" aria-label="Rows that differ"></div>
                             </div>
                             <div id="dataResultDetail" class="compare-detail-pane"></div>
@@ -413,6 +423,7 @@
                         <div id="dataCompareFooter" class="compare-footer" hidden>
                             <span id="dataSelected" class="compare-selected"></span>
                             <label class="compare-option" title="Rows removed since the reference are left out of the script and the export, and named instead, unless this is on."><input type="checkbox" id="dataIncludeDeletes"> Include deletions</label>
+                            <button id="dataBackToTablesBtn" title="Go back to the table list, to compare other tables"><i class="codicon codicon-arrow-left"></i> Other tables</button>
                             <button id="dataApplyBtn" disabled title="Apply the script to another database, after a confirmation"><i class="codicon codicon-play"></i> Apply…</button>
                             <button id="dataExportBtn" disabled title="Save the picked tables in a zip: the counts and the script"><i class="codicon codicon-file-zip"></i> Export zip…</button>
                             <button id="dataScriptBtn" class="primary" disabled title="Write the script in a new query, to read before it is run"><i class="codicon codicon-file-code"></i> Script to editor</button>
