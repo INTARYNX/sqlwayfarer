@@ -4,6 +4,12 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.21] - 2026-12-01
+
+### Fixed
+
+- **Explorer: the objects that reference a table now say what they do to it.** Selecting a table listed every procedure, view and function that uses it, but the Operations column could only ever say "REFERENCE": a procedure that SELECTs the table and one that UPDATEs it looked exactly the same. The referencing objects are now parsed the way the selected object's own definition already was, and the column says SELECT, INSERT, UPDATE, DELETE or MERGE, as the "Dependencies" side did. An object whose code cannot be read or parsed still says REFERENCE - and so does a dynamic SQL reference, which no static analysis can follow.
+
 ## [0.99.20] - 2026-11-30
 
 ### Changed
