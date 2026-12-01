@@ -76,7 +76,7 @@ class ParserWorkerPool {
         if (!pool) return this._parseInProcess(definition);
 
         try {
-            const result = await pool.run(definition);
+            const result = await pool.run({ mode: 'definition', definition });
             this._consecutiveFailures = 0;
             return result;
         } catch (error) {
@@ -89,6 +89,40 @@ class ParserWorkerPool {
             }
             return this._parseInProcess(definition);
         }
+    }
+
+    // The DML operations (SELECT / INSERT / UPDATE / DELETE / MERGE) each
+    // definition performs on each table: { table (lowercase): [operations] }.
+    // One map per definition, in the order of the definitions.
+    async analyzeOperations(definitions) {
+        const list = (definitions || []).filter(Boolean);
+        if (list.length === 0) return [];
+
+        const pool = this._ensurePool();
+        if (!pool) return list.map(definition => this._parseOperationsInProcess(definition));
+
+        try {
+            const results = await Promise.all(list.map(definition => pool.run({ mode: 'operations', definition })));
+            this._consecutiveFailures = 0;
+            return results;
+        } catch (error) {
+            this._consecutiveFailures++;
+            console.warn(`[ParserWorkerPool] Worker parse failed (${this._consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}):`, error.message);
+            if (this._consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                console.warn('[ParserWorkerPool] Too many failures, disabling the pool for this session; parsing in-process from now on.');
+                await pool.destroy().catch(() => {});
+                this._piscina = null;
+            }
+            return list.map(definition => this._parseOperationsInProcess(definition));
+        }
+    }
+
+    _parseOperationsInProcess(definition) {
+        if (!this._fallbackParser) {
+            this._fallbackParser = new BabelfishSqlParser();
+            this._fallbackParser.setEnabled(true);
+        }
+        return this._fallbackParser.analyzeOperations(definition);
     }
 
     async dispose() {

@@ -213,6 +213,117 @@ suite('DependencyService._resolveExternalTypes', () => {
 	});
 });
 
+// The operations of the objects that reference the selected one: the table
+// has to say what each of them does to it (SELECT, UPDATE...), not only that
+// they reference it.
+suite('DependencyService.getDependencies: the operations of the referencing objects', () => {
+	const OBJECTS = {
+		'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', objectId: 10, dependencies: [] },
+		'dbo.uspRead': { name: 'uspRead', schema: 'dbo', qualifiedName: 'dbo.uspRead', type: 'P', objectId: 11, dependencies: ['dbo.Orders'] },
+		'dbo.uspWrite': { name: 'uspWrite', schema: 'dbo', qualifiedName: 'dbo.uspWrite', type: 'P', objectId: 12, dependencies: ['dbo.Orders'] },
+		'dbo.vOrders': { name: 'vOrders', schema: 'dbo', qualifiedName: 'dbo.vOrders', type: 'V', objectId: 13, dependencies: ['dbo.Orders'] }
+	};
+
+	// The definitions the server would return, and what the parser reads out
+	// of them (the parser is stubbed here, it is tested on its own).
+	function makeService(definitions, analyses, onQuery = null) {
+		const service = new DependencyService();
+		service.setIndexService({
+			peekIndex: async () => ({ objects: OBJECTS }),
+			analyzeOperations: async (defs) => defs.map(d => analyses[d] || null)
+		});
+		service.setConnectionManager({
+			executeQueryInDatabase: async (database, query) => {
+				if (onQuery) onQuery(database, query);
+				return {
+					recordset: Object.entries(definitions).map(([id, definition]) => ({ object_id: Number(id), definition }))
+				};
+			}
+		});
+		return service;
+	}
+
+	test('each referencing object says what it does to the selected object', async () => {
+		const service = makeService({
+			11: 'SELECT * FROM dbo.Orders',
+			12: 'UPDATE dbo.Orders SET Total = 1',
+			13: 'SELECT * FROM dbo.Orders'
+		}, {
+			'SELECT * FROM dbo.Orders': { 'dbo.orders': ['SELECT'] },
+			'UPDATE dbo.Orders SET Total = 1': { 'dbo.orders': ['UPDATE'] }
+		});
+
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+		const byName = Object.fromEntries(result.referencedBy.map(r => [r.referencing_object, r]));
+
+		assert.deepStrictEqual(byName.uspRead.operations, ['SELECT']);
+		assert.deepStrictEqual(byName.uspWrite.operations, ['UPDATE']);
+		assert.deepStrictEqual(byName.vOrders.operations, ['SELECT']);
+		assert.strictEqual(byName.uspRead.is_selected, 1);
+		assert.strictEqual(byName.uspWrite.is_updated, 1);
+		assert.strictEqual(byName.uspWrite.is_selected, 0);
+	});
+
+	test('the operations are found when the source leaves the schema implicit', async () => {
+		// The source writes 'Orders'; the server resolved it to dbo.Orders.
+		const service = makeService({ 11: 'SELECT * FROM Orders' }, { 'SELECT * FROM Orders': { orders: ['SELECT'] } });
+
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.deepStrictEqual(result.referencedBy[0].operations, ['SELECT']);
+	});
+
+	test('every operation of a definition is reported', async () => {
+		const service = makeService({ 11: 'MERGE' }, { MERGE: { 'dbo.orders': ['SELECT', 'MERGE'] } });
+
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.deepStrictEqual(result.referencedBy[0].operations, ['SELECT', 'MERGE']);
+	});
+
+	test('an object whose definition cannot be read keeps the plain REFERENCE', async () => {
+		const service = makeService({}, {});
+
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(result.referencedBy.length, 3);
+		for (const ref of result.referencedBy) {
+			assert.strictEqual(ref.operations, undefined);
+			assert.strictEqual(ref.dependency_type, 'REFERENCE');
+		}
+	});
+
+	test('the definitions of the referencing objects are read in one query', async () => {
+		let queries = 0;
+		const service = makeService({ 11: 'SELECT * FROM dbo.Orders' }, {}, (database, query) => {
+			queries++;
+			assert.ok(query.includes('sys.sql_modules'));
+		});
+
+		await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(queries, 1, 'one round trip for every referencing object');
+	});
+
+	test('no query runs when the SQL parsing is off', async () => {
+		let queries = 0;
+		const service = new DependencyService();
+		service.setIndexService({
+			peekIndex: async () => ({ objects: OBJECTS }),
+			analyzeOperations: async () => []
+		});
+		service.setConnectionManager({
+			executeQueryInDatabase: async () => { queries++; return { recordset: [] }; }
+		});
+		service.setSqlParsingEnabled(false);
+
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(queries, 0);
+		assert.strictEqual(result.referencedBy.length, 3);
+	});
+});
+
 suite('DependencyService.getDependencyTree', () => {
 	const service = new DependencyService();
 	service.setIndexService({

@@ -421,6 +421,14 @@ class IndexService {
         return dependents;
     }
 
+    // The DML operations (SELECT / INSERT / UPDATE / DELETE / MERGE) the given
+    // definitions perform on each table: one map per definition, in the order
+    // of the definitions. Parsed in the worker pool, so the extension host
+    // stays free while the referencing objects of a table are analyzed.
+    async analyzeOperations(definitions) {
+        return this._parserPool.analyzeOperations(definitions);
+    }
+
     // Current object list of the database, shared by full and incremental indexing.
     async _getLiveObjects(database) {
         const result = await this._connectionManager.executeQueryInDatabase(database, `

@@ -354,5 +354,22 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 				await fresh.dispose();
 			}
 		});
+
+		test('the objects that reference a table say what they do to it', async () => {
+			// Wired the way the panel wires it: the definitions of the
+			// referencing objects are parsed, so a procedure that SELECTs the
+			// table and one that UPDATEs it do not look the same.
+			const live = new DependencyService();
+			live.setIndexService(service);
+			live.setConnectionManager(makeConnectionManager());
+
+			const deps = await live.getDependencies(DB, 'dbo.Employees');
+			const byName = Object.fromEntries(deps.referencedBy.map(r => [r.referencing_object, r]));
+
+			assert.deepStrictEqual(byName.uspRaise.operations, ['UPDATE'], 'the procedure that raises the salary writes the table');
+			assert.deepStrictEqual(byName.vOrderTotals.operations, ['SELECT'], 'the view reads it');
+			assert.strictEqual(byName.uspRaise.is_updated, 1);
+			assert.strictEqual(byName.vOrderTotals.is_selected, 1);
+		});
 	});
 });

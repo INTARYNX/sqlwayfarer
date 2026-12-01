@@ -3,6 +3,13 @@
 const BabelfishSqlParser = require('./BabelfishSqlParser');
 const parseObjectName = require('./parseObjectName');
 
+// The object types that have a SQL definition to parse: only those can be
+// told apart from each other by what they do to a table.
+const CODE_TYPES = ['P', 'V', 'FN', 'IF', 'TF', 'TR'];
+
+// The order the operations are shown in, whatever order the parser found them.
+const OPERATION_ORDER = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
+
 class DependencyService {
     constructor() {
         this._indexService = null;
@@ -151,33 +158,143 @@ class DependencyService {
             const bareTarget = cleanName.includes('.') ? null : cleanName.toLowerCase();
 
             const referencedBy = [];
+            // The referencing objects, with the dependencies that matched the
+            // selected one: the operations are read from the parse of their
+            // own definition, under the name they use for the selected object.
+            const referers = [];
             for (const [key, obj] of Object.entries(index.objects)) {
                 if (!obj.dependencies?.length) continue;
-                const matches = obj.dependencies.some(dep => {
-                    const clean = dep.replace(/[\[\]]/g, '');
-                    const cleanLower = clean.toLowerCase();
-                    // A dependency qualified by ANOTHER database refers to that
-                    // database's object, not to this one - even when both carry
-                    // the same name.
-                    if (DependencyService.externalTarget(clean, database)) return false;
-                    return clean === cleanName || cleanLower === cleanName.toLowerCase() ||
-                        dep === objectName || dep === cleanName ||
-                        (bareTarget !== null && cleanLower.split('.').pop() === bareTarget);
-                });
-                if (matches) {
-                    referencedBy.push({
-                        referencing_object: obj.name || key,
-                        referencing_object_type: this._getTypeFromCode(obj.type),
-                        dependency_type: 'REFERENCE'
-                    });
-                }
+                const matched = obj.dependencies.filter(dep =>
+                    this._isDependencyOf(dep, cleanName, objectName, bareTarget, database));
+                if (matched.length === 0) continue;
+                const entry = {
+                    referencing_object: obj.name || key,
+                    referencing_object_type: this._getTypeFromCode(obj.type),
+                    dependency_type: 'REFERENCE'
+                };
+                referencedBy.push(entry);
+                referers.push({ entry, object: obj, matched });
             }
+
+            // What each referencing object does to the selected one: the
+            // mirror image of the "depends on" side, which reads the same
+            // operations from the definition of the selected object.
+            await this._attachReferencingOperations(database, referers);
 
             return { dependsOn, referencedBy };
         } catch (error) {
             console.error('Error getting dependencies:', error);
             return { dependsOn: [], referencedBy: [] };
         }
+    }
+
+    // Whether a dependency of an object is the selected one. A dependency
+    // qualified by ANOTHER database refers to that database's object, not to
+    // this one - even when both carry the same name.
+    _isDependencyOf(dep, cleanName, objectName, bareTarget, database) {
+        const clean = dep.replace(/[\[\]]/g, '');
+        const cleanLower = clean.toLowerCase();
+        if (DependencyService.externalTarget(clean, database)) return false;
+        return clean === cleanName || cleanLower === cleanName.toLowerCase() ||
+            dep === objectName || dep === cleanName ||
+            (bareTarget !== null && cleanLower.split('.').pop() === bareTarget);
+    }
+
+    /**
+     * Attaches to each referencing object the operations it performs on the
+     * selected object (SELECT, INSERT, UPDATE, DELETE, MERGE).
+     *
+     * The "depends on" side reads those operations from the definition of the
+     * selected object; the "referenced by" side has to read them from the
+     * definition of each referencing object - without that, a procedure that
+     * SELECTs the table and one that UPDATEs it look exactly the same, and
+     * the table says nothing but "REFERENCE".
+     *
+     * Best-effort: an object whose definition cannot be read (encrypted) or
+     * parsed keeps the plain "REFERENCE".
+     */
+    async _attachReferencingOperations(database, referers) {
+        if (!referers || referers.length === 0) return;
+        if (!this._sqlParser.isEnabled() || !this._connectionManager) return;
+
+        // Only the objects that have a definition to parse: a table has none.
+        const codeReferers = referers.filter(r => CODE_TYPES.includes(r.object.type) && r.object.objectId);
+        if (codeReferers.length === 0) return;
+
+        let definitions;
+        try {
+            definitions = await this._fetchDefinitions(database, codeReferers.map(r => r.object.objectId));
+        } catch (error) {
+            console.warn(`[DependencyService] Failed to fetch the definitions of the referencing objects: ${error.message}`);
+            return;
+        }
+
+        const sources = codeReferers.filter(r => definitions.has(r.object.objectId));
+        if (sources.length === 0) return;
+
+        const analyses = await this._analyzeOperations(sources.map(r => definitions.get(r.object.objectId)));
+
+        sources.forEach((referer, index) => {
+            const operations = DependencyService._operationsOn(analyses[index], referer.matched);
+            if (operations.length === 0) return;
+            referer.entry.operations = operations;
+            referer.entry.is_selected = operations.includes('SELECT') || operations.includes('MERGE') ? 1 : 0;
+            referer.entry.is_updated = operations.includes('UPDATE') || operations.includes('MERGE') ? 1 : 0;
+            referer.entry.is_insert_all = operations.includes('INSERT') || operations.includes('MERGE') ? 1 : 0;
+            referer.entry.is_delete = operations.includes('DELETE') || operations.includes('MERGE') ? 1 : 0;
+        });
+    }
+
+    // The operations of a parse on the tables named by the dependencies. The
+    // parser qualifies its keys (schema.table) when the source SQL gives the
+    // schema, and knows only the bare name when the source leaves the schema
+    // implicit - so the full name is matched first, and the last segment
+    // after, the same tradeoff the "depends on" side makes.
+    static _operationsOn(opsMap, dependencyNames) {
+        if (!opsMap) return [];
+        const found = new Set();
+        for (const name of dependencyNames || []) {
+            const key = (name || '').replace(/[\[\]]/g, '').toLowerCase();
+            const ops = opsMap[key] || opsMap[key.split('.').pop()] || [];
+            for (const op of ops) found.add(op);
+        }
+        const ordered = OPERATION_ORDER.filter(op => found.has(op));
+        for (const op of found) if (!ordered.includes(op)) ordered.push(op);
+        return ordered;
+    }
+
+    // The definitions of several objects of ONE database, in a single round
+    // trip: the referencing objects of a table are parsed all at once.
+    async _fetchDefinitions(database, objectIds) {
+        const definitions = new Map();
+        const ids = [...new Set(objectIds)].filter(id => Number.isInteger(id) && id > 0);
+        if (ids.length === 0) return definitions;
+        // The ids come from the index: they are integers of this database.
+        const result = await this._connectionManager.executeQueryInDatabase(database,
+            `SELECT object_id, definition FROM sys.sql_modules WHERE object_id IN (${ids.join(',')});`);
+        for (const row of result.recordset || []) {
+            if (row.definition) definitions.set(row.object_id, row.definition);
+        }
+        return definitions;
+    }
+
+    // The DML operations of each definition, parsed where it costs the least:
+    // the worker pool of the index service when there is one (the extension
+    // host stays free), in-process otherwise.
+    async _analyzeOperations(definitions) {
+        if (!definitions || definitions.length === 0) return [];
+        const pool = this._indexService && typeof this._indexService.analyzeOperations === 'function'
+            ? this._indexService
+            : null;
+        if (pool) {
+            try {
+                const results = await pool.analyzeOperations(definitions);
+                if (Array.isArray(results) && results.length === definitions.length) return results;
+            } catch (error) {
+                console.warn(`[DependencyService] Operations analysis failed: ${error.message}`);
+            }
+        }
+        return definitions.map(definition => this._sqlParser.analyzeOperations(definition));
     }
 
     /**

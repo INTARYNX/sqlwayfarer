@@ -7,6 +7,11 @@
 //
 // The worker returns the full analysis of a definition in one parse: the
 // column-level lineage AND the table-level writes.
+//
+// Two modes:
+//   'definition' - the column lineage and the table writes (the index build)
+//   'operations' - the DML operations (SELECT / INSERT / UPDATE / DELETE /
+//                  MERGE) each table is subject to (the dependency view)
 const BabelfishSqlParser = require('./BabelfishSqlParser');
 
 const parser = new BabelfishSqlParser();
@@ -14,7 +19,15 @@ parser.setEnabled(true);
 
 // The time the parse itself took in this worker (parseTimeMs): the caller
 // only sees the total wait, which also holds the time spent in the queue.
-module.exports = function parseDefinition(definition) {
+module.exports = function parseDefinition(task) {
+    const { mode, definition } = typeof task === 'string'
+        ? { mode: 'definition', definition: task }
+        : (task || {});
+
+    if (mode === 'operations') {
+        return parser.analyzeOperations(definition);
+    }
+
     const start = process.hrtime.bigint();
     const analysis = parser.analyzeDefinition(definition);
     if (analysis) analysis.parseTimeMs = Number(process.hrtime.bigint() - start) / 1e6;
