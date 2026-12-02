@@ -181,11 +181,23 @@ class BabelfishSqlParser {
             const visitor = new ColumnLineageVisitor();
             visitor.visit(tree);
             this._followLiterals(visitor, 0);
+            // The tables the definition touches, with the operations done on
+            // them: the column lineage does not name a table that is read
+            // without a named column (a COUNT(*), a SELECT *), and the
+            // fallback on a server that cannot resolve the references of the
+            // module needs those tables too. Same tree, one more walk.
+            let ops = {};
+            try {
+                const opsVisitor = new OpsVisitor();
+                opsVisitor.visit(tree);
+                ops = opsVisitor.getResult();
+            } catch { /* the lineage is what matters most */ }
             return {
                 columns: visitor.getResult(),
                 writes: visitor.getWrites(),
                 writeOps: visitor.getWriteOps(),
                 conditionalWrites: visitor.getConditionalWrites(),
+                ops,
                 errors: errors || []
             };
         } catch (err) {

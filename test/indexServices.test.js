@@ -29,11 +29,23 @@ function makeMockCm(depsByObject, options = {}) {
 		executeQueryInDatabase: async (database, query, params) => {
 			calls++;
 			const objectName = params.objectName;
+			// The DMV call and the read of the definition that follows it when
+			// the DMV fails are two different queries.
+			const isDmv = query.includes('dm_sql_referenced_entities');
+			if (options.failDmvFor && objectName === options.failDmvFor && isDmv) {
+				throw new Error('The dependencies reported for entity might not include references to all columns.');
+			}
 			if (options.failFor && objectName === options.failFor) {
 				throw new Error('Could not resolve references');
 			}
 			const deps = depsByObject[objectName] || [];
 			const definition = options.definitions && options.definitions[objectName];
+			if (!isDmv) {
+				return {
+					recordset: definition ? [{ definition }] : [],
+					recordsets: [[], definition ? [{ definition }] : []]
+				};
+			}
 			return {
 				recordset: deps,
 				recordsets: [deps, definition ? [{ definition }] : []]
@@ -105,10 +117,10 @@ suite('IndexService dependency analysis', () => {
 		), null);
 		registerBuild(service, 'Db');
 
-		const objectsById = new Map([[4242, 'dbo.T1']]);
+		const catalog = service._buildCatalog([{ object_id: 4242, qualified_name: 'dbo.T1' }]);
 		const { dependencies } = await service._analyzeDependencies('Db', [
 			makeObject('dbo', 'P1', 'P')
-		], null, null, null, null, null, null, objectsById);
+		], null, null, null, null, null, null, catalog);
 
 		assert.deepStrictEqual(dependencies, [{
 			object_name: '[dbo].[P1]', dependency: 'dbo.T1', type: 'P', dependency_database: 'Db'
@@ -129,6 +141,56 @@ suite('IndexService dependency analysis', () => {
 		], null, null, null, null, null, null, objectsById);
 
 		assert.deepStrictEqual(dependencies, []);
+	});
+
+	test('an object whose references the server cannot resolve keeps the tables its code uses', async () => {
+		// The server resolves the references of a module as a whole, and fails
+		// entirely when the module calls something that does not exist (a
+		// dropped table, a database that is not on this server). The parser
+		// reads the text all the same: the table the procedure uses is
+		// recovered, so the procedure is not left out of the "referenced by"
+		// list of that table.
+		const service = new IndexService(makeMockCm(
+			{},
+			{
+				failDmvFor: '[dbo].[P1]',
+				definitions: { '[dbo].[P1]': 'SELECT Id FROM dbo.T1' }
+			}
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'T1', 'U'), makeObject('dbo', 'P1', 'P')]);
+		const { dependencies, failedKeys, approximateKeys } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], {}, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(dependencies, [{
+			object_name: '[dbo].[P1]', dependency: 'dbo.T1', type: 'P', dependency_database: 'Db'
+		}]);
+		assert.ok(approximateKeys.has('dbo.P1'), 'the object is flagged as an approximation, not as unknown');
+		assert.ok(!failedKeys.has('dbo.P1'), 'the object is not analyzed again for a server that will not answer');
+	});
+
+	test('a table used without its schema is recovered too', async () => {
+		// The parser knows 'T1' where the source left the schema implicit: the
+		// name is resolved against the objects of the database.
+		const service = new IndexService(makeMockCm(
+			{},
+			{
+				failDmvFor: '[dbo].[P1]',
+				definitions: { '[dbo].[P1]': 'SELECT Id FROM T1' }
+			}
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'T1', 'U'), makeObject('dbo', 'P1', 'P')]);
+		const { dependencies } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], {}, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(dependencies, [{
+			object_name: '[dbo].[P1]', dependency: 'dbo.T1', type: 'P', dependency_database: 'Db'
+		}]);
 	});
 
 	test('an object whose references cannot be resolved is skipped, not fatal', async () => {

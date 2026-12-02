@@ -538,7 +538,7 @@ class IndexService {
         const parseErrors = {};
         const nameMap = this._buildNameMap(objects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildObjectIdMap(objects));
+        const { dependencies, failedKeys, approximateKeys, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects));
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(index.objects, dependencies);
         this._attachColumnRefs(index.objects, columnRefs);
@@ -547,6 +547,7 @@ class IndexService {
         this._attachPossibleRefs(index.objects, possibleRefs);
         this._attachDefinitionHashes(index.objects, definitionHashes);
         this._markIncompleteDependencies(index.objects, failedKeys);
+        this._markApproximateDependencies(index.objects, approximateKeys);
 
         index.totalObjects = Object.keys(index.objects).length;
         debug(`Index complete: ${index.totalObjects} objects`);
@@ -595,7 +596,7 @@ class IndexService {
         // Name map spans ALL live objects so mentions of unchanged tables are caught.
         const nameMap = this._buildNameMap(liveObjects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildObjectIdMap(liveObjects));
+        const { dependencies, failedKeys, approximateKeys, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects));
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(objects, dependencies);
         this._attachColumnRefs(objects, columnRefs);
@@ -604,6 +605,7 @@ class IndexService {
         this._attachPossibleRefs(objects, possibleRefs);
         this._attachDefinitionHashes(objects, definitionHashes);
         this._markIncompleteDependencies(objects, failedKeys);
+        this._markApproximateDependencies(objects, approximateKeys);
 
         return {
             database, server,
@@ -672,6 +674,17 @@ class IndexService {
         }
     }
 
+    // Flags entries whose dependencies the server could not resolve but whose
+    // tables the parser recovered: the list is right for the tables, and
+    // approximate for the rest (the calls between procedures are not
+    // followed). The UI says so, instead of showing a list that looks
+    // complete and is not.
+    _markApproximateDependencies(indexObjects, approximateKeys) {
+        for (const key of approximateKeys) {
+            if (indexObjects[key]) indexObjects[key].dependenciesApproximate = true;
+        }
+    }
+
     // lower(qualified name) -> canonical qualified name, for the possible-ref scan.
     _buildNameMap(objects) {
         const map = new Map();
@@ -690,9 +703,10 @@ class IndexService {
     // The same batch also returns OBJECT_DEFINITION, parsed into per-column
     // lineage (columnRefsOut, keyed by clean qualified name), table-level
     // writes (tableWritesOut) and syntax errors (parseErrorsOut) for code objects.
-    async _analyzeDependencies(database, objects, columnRefsOut = null, nameMap = null, possibleRefsOut = null, tableWritesOut = null, parseErrorsOut = null, stats = null, objectsById = null) {
+    async _analyzeDependencies(database, objects, columnRefsOut = null, nameMap = null, possibleRefsOut = null, tableWritesOut = null, parseErrorsOut = null, stats = null, catalog = null) {
         const dependencies = [];
         const failedKeys = new Set();
+        const approximateKeys = new Set();
         const definitionHashes = {};
         const total = objects.length;
         this._reportProgress(database, 0, total, 'Analyzing dependencies...');
@@ -704,20 +718,26 @@ class IndexService {
 
             const batch = objects.slice(i, i + IndexService.CONCURRENT_BATCH_SIZE);
             const batchResults = await Promise.all(
-                batch.map(obj => this._analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats, objectsById))
+                batch.map(obj => this._analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats, catalog))
             );
             batch.forEach((obj, idx) => {
-                const { dependencies: objDependencies, depsFailed, definitionHash } = batchResults[idx];
+                const { dependencies: objDependencies, depsFailed, depsApproximate, definitionHash } = batchResults[idx];
                 dependencies.push(...objDependencies);
                 if (definitionHash) definitionHashes[this._removeBrackets(obj.qualified_name)] = definitionHash;
-                if (depsFailed) failedKeys.add(this._removeBrackets(obj.qualified_name));
+                const key = this._removeBrackets(obj.qualified_name);
+                // Nothing is known of this object: a later run tries again.
+                // The tables it uses are known, but only by the parser: the
+                // object is not analyzed again for a server that will not
+                // answer, and the UI says the list is an approximation.
+                if (depsApproximate) approximateKeys.add(key);
+                else if (depsFailed) failedKeys.add(key);
             });
 
             const last = batch[batch.length - 1];
             this._reportProgress(database, i + batch.length, total, `${last.schema_name}.${last.name}`);
         }
 
-        return { dependencies, failedKeys, definitionHashes };
+        return { dependencies, failedKeys, approximateKeys, definitionHashes };
     }
 
     // The name of a referenced object, the way the index stores it: 'schema.name',
@@ -733,29 +753,87 @@ class IndexService {
     // Only a LOCAL reference can be resolved this way: the id of a reference
     // to another database is an id of THAT database, and would point at an
     // unrelated local object.
-    _dependencyName(row, objectsById) {
-        // The name the server reported, schema included. It is null when the
-        // source wrote the table without its schema.
+    _dependencyName(row, catalog) {
         if (row.dependency) return row.dependency;
         if (!row.dependency_id || row.dependency_database_name) return null;
-        const local = objectsById ? objectsById.get(row.dependency_id) : null;
+        const local = catalog ? catalog.byId.get(row.dependency_id) : null;
         return local || null;
     }
 
-    // The objects of the database by id: the DMV gives the id of a referenced
-    // object whose name came back without a schema, and the schema is read
-    // from here (see _dependencyName).
-    _buildObjectIdMap(objects) {
-        const map = new Map();
-        for (const obj of objects || []) map.set(obj.object_id, this._removeBrackets(obj.qualified_name));
-        return map;
+    // What the index knows about the objects of the database, to resolve the
+    // names the server and the parser report: by id (the DMV gives the id of
+    // a reference that came back without a schema), by qualified name, and by
+    // bare name (the parser only knows 'Orders' when the source left the
+    // schema implicit).
+    _buildCatalog(objects) {
+        const byId = new Map();
+        const byQualifiedName = new Map();
+        const byBareName = new Map();
+        for (const obj of objects || []) {
+            const canonical = this._removeBrackets(obj.qualified_name);
+            if (!canonical) continue;
+            byId.set(obj.object_id, canonical);
+            byQualifiedName.set(canonical.toLowerCase(), canonical);
+            const bare = canonical.split('.').pop().toLowerCase();
+            if (!byBareName.has(bare)) byBareName.set(bare, []);
+            byBareName.get(bare).push(canonical);
+        }
+        return { byId, byQualifiedName, byBareName };
+    }
+
+    // The tables a definition reads or writes, as the index stores them.
+    //
+    // The parser sees the text of the module whatever the server makes of it:
+    // the names are the ones the source wrote ('dbo.orders', or 'orders' when
+    // the schema is left implicit), and they are resolved here against the
+    // objects of the database. A name that matches nothing is a reference to
+    // something that does not exist - it is left out.
+    //
+    // Only tables are recovered this way: the parser does not follow the
+    // calls between procedures.
+    _parserDependencies(analysis, catalog, selfName = null) {
+        if (!analysis || !catalog) return [];
+        const names = new Set();
+        // The tables the definition touches (the operations tell them all,
+        // even the ones read without a named column), the ones the column
+        // lineage knows, and the ones it writes.
+        for (const key of Object.keys(analysis.ops || {})) names.add(key);
+        for (const key of Object.keys(analysis.columns || {})) names.add(key);
+        for (const table of analysis.writes || []) names.add(table);
+
+        const resolved = [];
+        for (const name of names) {
+            const canonical = this._resolveParserName(name, catalog);
+            if (!canonical) continue;
+            if (selfName && canonical.toLowerCase() === selfName.toLowerCase()) continue;
+            resolved.push(canonical);
+        }
+        return resolved;
+    }
+
+    // The object a name the parser read points at: 'dbo.orders' when the
+    // source qualified the schema, 'orders' when it did not. A bare name that
+    // several objects answer to is left out rather than attributed to the
+    // wrong one - 'dbo' wins when it is among them, the way the default
+    // schema of a login usually does.
+    _resolveParserName(name, catalog) {
+        const clean = (name || '').replace(/[\[\]]/g, '').toLowerCase();
+        if (!clean) return null;
+        if (clean.includes('.')) {
+            return catalog.byQualifiedName.get(clean) || null;
+        }
+        const candidates = catalog.byBareName.get(clean);
+        if (!candidates || candidates.length === 0) return null;
+        if (candidates.length === 1) return candidates[0];
+        const inDbo = candidates.find(c => c.toLowerCase().startsWith('dbo.'));
+        return inDbo || null;
     }
 
     // One object's worth of the old per-object loop body - independent of any
     // other object's processing, so callable concurrently. Writes into the
     // shared columnRefsOut/possibleRefsOut maps under this object's own
     // (unique) key, and returns its dependency rows for the caller to merge.
-    async _analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats = null, objectsById = null) {
+    async _analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats = null, catalog = null) {
         const dependencies = [];
         const qualifiedName = `[${obj.schema_name}].[${obj.name}]`;
         const cleanQN = this._removeBrackets(obj.qualified_name);
@@ -766,6 +844,13 @@ class IndexService {
         // an object that doesn't exist yet) - as opposed to the object simply
         // having no dependencies, which is a normal, cacheable result.
         let depsFailed = false;
+        // Set when the server failed but the parser recovered the tables the
+        // definition uses: the dependencies are known, but they are the
+        // parser's view of the text, not the server's.
+        let depsApproximate = false;
+        // The rows the server answered with: kept aside, because the fallback
+        // below needs the parse of the definition, and the parse comes after.
+        let dmvRows = null;
         // Names this object references confidently (resolver + parser); excluded
         // from the possible-ref scan so we only flag the *extra* text mentions.
         const confidentSet = new Set();
@@ -790,23 +875,16 @@ class IndexService {
                 ${wantsDefinition ? "SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName)) AS definition;" : ''}
             `, { objectName: qualifiedName });
 
-            for (const row of result.recordset) {
-                const dependency = this._dependencyName(row, objectsById);
-                if (!dependency) continue;
-                dependencies.push({
-                    object_name: qualifiedName, dependency,
-                    type: obj.type, dependency_database: row.dependency_database
-                });
-                confidentSet.add(this._removeBrackets(dependency).toLowerCase());
-            }
+            dmvRows = result.recordset;
             definition = result.recordsets?.[1]?.[0]?.definition || null;
             measured.queryMs = IndexBuildStats.now() - queryStart;
         } catch {
             measured.queryMs = IndexBuildStats.now() - queryStart;
-            // Same tolerance as the old server-side BEGIN CATCH: objects with
-            // broken or unresolvable references get no dependencies recorded.
-            // The definition is still worth parsing (dm_sql_referenced_entities
-            // fails on broken references, the parser does not).
+            // The server resolves the references of a module as a whole, and
+            // fails entirely when the module references an object that does not
+            // exist (a table dropped but still called by the code, a database
+            // that is not on this server). The definition is still worth
+            // reading: the parser does not mind a broken reference.
             depsFailed = true;
             measured.depsFailed = true;
             if (wantsDefinition) {
@@ -821,9 +899,9 @@ class IndexService {
             }
         }
 
+        let analysis = null;
         if (wantsDefinition && definition) {
             measured.definitionChars = definition.length;
-            let analysis = null;
             const parseStart = IndexBuildStats.now();
             try {
                 analysis = await this._parserPool.analyzeDefinition(definition);
@@ -863,8 +941,40 @@ class IndexService {
             }
         }
 
+        // The dependencies of this object.
+        if (dmvRows) {
+            for (const row of dmvRows) {
+                const dependency = this._dependencyName(row, catalog);
+                if (!dependency) continue;
+                dependencies.push({
+                    object_name: qualifiedName, dependency,
+                    type: obj.type, dependency_database: row.dependency_database
+                });
+                confidentSet.add(this._removeBrackets(dependency).toLowerCase());
+            }
+        } else if (depsFailed) {
+            // The server could not resolve the references of this module, and
+            // without them the object was left out of every "referenced by"
+            // list - which is how a procedure can be missing from the list of
+            // the table it uses, on a database where its code is perfectly
+            // readable. The parse of the definition is the fallback: the
+            // tables it reads or writes are known all the same.
+            const recovered = this._parserDependencies(analysis, catalog, cleanQN);
+            for (const dependency of recovered) {
+                dependencies.push({
+                    object_name: qualifiedName, dependency,
+                    type: obj.type, dependency_database: database
+                });
+                confidentSet.add(this._removeBrackets(dependency).toLowerCase());
+            }
+            // The tables are known: the object is not left out of the lists,
+            // and the index does not have to analyze it again and again for
+            // a server that will not answer.
+            depsApproximate = recovered.length > 0;
+        }
+
         if (stats) stats.recordObject(measured);
-        return { dependencies, depsFailed, definitionHash: wantsDefinition && definition ? IndexService._hash(definition) : null };
+        return { dependencies, depsFailed, depsApproximate, definitionHash: wantsDefinition && definition ? IndexService._hash(definition) : null };
     }
 
     /**

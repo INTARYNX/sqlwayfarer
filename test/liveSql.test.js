@@ -64,6 +64,9 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 		// schema, and with the name of its own database.
 		await inScratch('CREATE PROCEDURE dbo.uspCountUnqualified AS SELECT COUNT(*) AS C FROM Employees');
 		await inScratch(`CREATE PROCEDURE dbo.uspCountNamedDatabase AS SELECT COUNT(*) AS C FROM ${DB}.dbo.Employees`);
+		// A procedure that calls something that does not exist: the server
+		// cannot resolve its references at all, and it still uses the table.
+		await inScratch('CREATE PROCEDURE dbo.uspBrokenReference AS SELECT COUNT(*) AS C FROM Employees; SELECT 1 FROM dbo.TableThatIsGone');
 	}
 
 	async function dropScratchDatabase() {
@@ -391,6 +394,21 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 
 			assert.deepStrictEqual(byName.uspCountUnqualified.operations, ['SELECT'], 'a reference without a schema is a reference');
 			assert.deepStrictEqual(byName.uspCountNamedDatabase.operations, ['SELECT'], 'a reference that names the database is a reference');
+		});
+
+		test('a procedure that calls something that does not exist still shows the table it uses', async () => {
+			// The server resolves the references of a module as a whole: it
+			// fails when the module calls an object that does not exist, and
+			// the procedure would then be missing from the list of the table
+			// it uses - on a database where its code is perfectly readable.
+			const live = new DependencyService();
+			live.setIndexService(service);
+			live.setConnectionManager(makeConnectionManager());
+
+			const deps = await live.getDependencies(DB, 'dbo.Employees');
+			const byName = Object.fromEntries(deps.referencedBy.map(r => [r.referencing_object, r]));
+
+			assert.deepStrictEqual(byName.uspBrokenReference.operations, ['SELECT'], 'the table it uses is still known');
 		});
 	});
 });
