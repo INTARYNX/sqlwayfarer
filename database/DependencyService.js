@@ -195,9 +195,26 @@ class DependencyService {
         const clean = dep.replace(/[\[\]]/g, '');
         const cleanLower = clean.toLowerCase();
         if (DependencyService.externalTarget(clean, database)) return false;
-        return clean === cleanName || cleanLower === cleanName.toLowerCase() ||
+        if (clean === cleanName || cleanLower === cleanName.toLowerCase() ||
             dep === objectName || dep === cleanName ||
-            (bareTarget !== null && cleanLower.split('.').pop() === bareTarget);
+            (bareTarget !== null && cleanLower.split('.').pop() === bareTarget)) return true;
+        // The source may name the database it belongs to ('MyDb.dbo.Orders'):
+        // the object is the local one, the prefix is dropped. The "depends on"
+        // side already reads it that way (see parseDependencyName), the
+        // "referenced by" side did not - and the object was missing from the
+        // list for as long as the source qualified the database.
+        const local = DependencyService._withoutDatabasePrefix(clean, database);
+        return local !== clean && local.toLowerCase() === cleanName.toLowerCase();
+    }
+
+    // The name of a dependency without the prefix of the database being
+    // browsed: 'MyDb.dbo.Orders' -> 'dbo.Orders'. The name is left alone when
+    // it names another database, or when it carries no database prefix.
+    static _withoutDatabasePrefix(name, currentDatabase) {
+        const parsed = DependencyService.parseDependencyName(name);
+        if (!parsed.database) return name;
+        if (parsed.database.toLowerCase() !== (currentDatabase || '').toLowerCase()) return name;
+        return `${parsed.schema || 'dbo'}.${parsed.object}`;
     }
 
     /**

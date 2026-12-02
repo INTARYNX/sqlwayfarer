@@ -120,6 +120,31 @@ suite('DependencyService.getDependencies', () => {
 		assert.strictEqual(result.dependsOn[0].external_database, null);
 		assert.strictEqual(result.dependsOn[0].referenced_object_type, 'Table');
 	});
+
+	test('an object that names the database it belongs to is listed as "referenced by"', async () => {
+		// The source writes 'MyDb.dbo.Orders': the object is the local one, and
+		// the database prefix must not hide it from the list.
+		const service = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', dependencies: [] },
+			'dbo.uspOrders': { name: 'uspOrders', schema: 'dbo', qualifiedName: 'dbo.uspOrders', type: 'P', dependencies: ['MyDb.dbo.Orders'] }
+		});
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(result.referencedBy.length, 1);
+		assert.strictEqual(result.referencedBy[0].referencing_object, 'uspOrders');
+	});
+
+	test('an object of another database, named with its database, stays out', async () => {
+		// 'OtherDb.dbo.Orders' is the object of another database, even when
+		// the local database holds a table of the same name.
+		const service = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', dependencies: [] },
+			'dbo.uspOrders': { name: 'uspOrders', schema: 'dbo', qualifiedName: 'dbo.uspOrders', type: 'P', dependencies: ['OtherDb.dbo.Orders'] }
+		});
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.deepStrictEqual(result.referencedBy, []);
+	});
 });
 
 suite('DependencyService._resolveExternalTypes', () => {
