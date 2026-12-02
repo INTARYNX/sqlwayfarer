@@ -95,6 +95,42 @@ suite('IndexService dependency analysis', () => {
 		assert.ok(reports.length <= 102, `expected throttled reports, got ${reports.length}`);
 	});
 
+	test('a reference written without its schema is resolved through the id of the object', async () => {
+		// The DMV reports no schema for a reference like 'FROM Orders' - but it
+		// gives the id of the object it points at, so the schema is read from
+		// the catalog and the dependency is kept. Before, the row was dropped
+		// and the procedure was missing from the "referenced by" list.
+		const service = new IndexService(makeMockCm(
+			{ '[dbo].[P1]': [{ dependency: null, dependency_database: 'Db', dependency_database_name: null, dependency_id: 4242 }] }
+		), null);
+		registerBuild(service, 'Db');
+
+		const objectsById = new Map([[4242, 'dbo.T1']]);
+		const { dependencies } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], null, null, null, null, null, null, objectsById);
+
+		assert.deepStrictEqual(dependencies, [{
+			object_name: '[dbo].[P1]', dependency: 'dbo.T1', type: 'P', dependency_database: 'Db'
+		}]);
+	});
+
+	test('a reference to another database is never resolved against the local objects', async () => {
+		// The id of a reference to another database is an id of THAT database:
+		// matching it against the local objects would point at an unrelated one.
+		const service = new IndexService(makeMockCm(
+			{ '[dbo].[P1]': [{ dependency: null, dependency_database: 'OtherDb', dependency_database_name: 'OtherDb', dependency_id: 4242 }] }
+		), null);
+		registerBuild(service, 'Db');
+
+		const objectsById = new Map([[4242, 'dbo.T1']]);
+		const { dependencies } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], null, null, null, null, null, null, objectsById);
+
+		assert.deepStrictEqual(dependencies, []);
+	});
+
 	test('an object whose references cannot be resolved is skipped, not fatal', async () => {
 		const service = new IndexService(makeMockCm(
 			{ '[dbo].[P1]': [{ dependency: 'dbo.X', dependency_database: 'Db' }] },

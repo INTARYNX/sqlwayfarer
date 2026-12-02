@@ -538,7 +538,7 @@ class IndexService {
         const parseErrors = {};
         const nameMap = this._buildNameMap(objects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats);
+        const { dependencies, failedKeys, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildObjectIdMap(objects));
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(index.objects, dependencies);
         this._attachColumnRefs(index.objects, columnRefs);
@@ -595,7 +595,7 @@ class IndexService {
         // Name map spans ALL live objects so mentions of unchanged tables are caught.
         const nameMap = this._buildNameMap(liveObjects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats);
+        const { dependencies, failedKeys, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildObjectIdMap(liveObjects));
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(objects, dependencies);
         this._attachColumnRefs(objects, columnRefs);
@@ -690,7 +690,7 @@ class IndexService {
     // The same batch also returns OBJECT_DEFINITION, parsed into per-column
     // lineage (columnRefsOut, keyed by clean qualified name), table-level
     // writes (tableWritesOut) and syntax errors (parseErrorsOut) for code objects.
-    async _analyzeDependencies(database, objects, columnRefsOut = null, nameMap = null, possibleRefsOut = null, tableWritesOut = null, parseErrorsOut = null, stats = null) {
+    async _analyzeDependencies(database, objects, columnRefsOut = null, nameMap = null, possibleRefsOut = null, tableWritesOut = null, parseErrorsOut = null, stats = null, objectsById = null) {
         const dependencies = [];
         const failedKeys = new Set();
         const definitionHashes = {};
@@ -704,7 +704,7 @@ class IndexService {
 
             const batch = objects.slice(i, i + IndexService.CONCURRENT_BATCH_SIZE);
             const batchResults = await Promise.all(
-                batch.map(obj => this._analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats))
+                batch.map(obj => this._analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats, objectsById))
             );
             batch.forEach((obj, idx) => {
                 const { dependencies: objDependencies, depsFailed, definitionHash } = batchResults[idx];
@@ -720,11 +720,42 @@ class IndexService {
         return { dependencies, failedKeys, definitionHashes };
     }
 
+    // The name of a referenced object, the way the index stores it: 'schema.name',
+    // with the database in front for a reference to another database.
+    //
+    // A reference written WITHOUT its schema ('FROM Orders') comes back from
+    // the DMV with no schema at all - but with the id of the object it points
+    // at: the schema is then read from the catalog, and the reference is kept.
+    // Before, such a reference was dropped, and the objects that used it were
+    // invisible in the "referenced by" list - a whole procedure could be
+    // missing from it.
+    //
+    // Only a LOCAL reference can be resolved this way: the id of a reference
+    // to another database is an id of THAT database, and would point at an
+    // unrelated local object.
+    _dependencyName(row, objectsById) {
+        // The name the server reported, schema included. It is null when the
+        // source wrote the table without its schema.
+        if (row.dependency) return row.dependency;
+        if (!row.dependency_id || row.dependency_database_name) return null;
+        const local = objectsById ? objectsById.get(row.dependency_id) : null;
+        return local || null;
+    }
+
+    // The objects of the database by id: the DMV gives the id of a referenced
+    // object whose name came back without a schema, and the schema is read
+    // from here (see _dependencyName).
+    _buildObjectIdMap(objects) {
+        const map = new Map();
+        for (const obj of objects || []) map.set(obj.object_id, this._removeBrackets(obj.qualified_name));
+        return map;
+    }
+
     // One object's worth of the old per-object loop body - independent of any
     // other object's processing, so callable concurrently. Writes into the
     // shared columnRefsOut/possibleRefsOut maps under this object's own
     // (unique) key, and returns its dependency rows for the caller to merge.
-    async _analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats = null) {
+    async _analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats = null, objectsById = null) {
         const dependencies = [];
         const qualifiedName = `[${obj.schema_name}].[${obj.name}]`;
         const cleanQN = this._removeBrackets(obj.qualified_name);
@@ -744,10 +775,11 @@ class IndexService {
             const result = await this._connectionManager.executeQueryInDatabase(database, `
                 SELECT DISTINCT
                     ISNULL(referenced_database_name + '.', '') + referenced_schema_name + '.' + referenced_entity_name AS dependency,
-                    ISNULL(referenced_database_name, DB_NAME()) AS dependency_database
+                    ISNULL(referenced_database_name, DB_NAME()) AS dependency_database,
+                    referenced_database_name AS dependency_database_name,
+                    referenced_id AS dependency_id
                 FROM sys.dm_sql_referenced_entities(@objectName, N'OBJECT')
                 WHERE referenced_entity_name IS NOT NULL
-                  AND referenced_schema_name IS NOT NULL AND referenced_schema_name != ''
                   AND referenced_entity_name != '' AND referenced_minor_id = 0
                   -- Objects only: a user-defined type (6) or an XML schema collection (10)
                   -- that a parameter or a column uses is not code or a table to follow.
@@ -759,11 +791,13 @@ class IndexService {
             `, { objectName: qualifiedName });
 
             for (const row of result.recordset) {
+                const dependency = this._dependencyName(row, objectsById);
+                if (!dependency) continue;
                 dependencies.push({
-                    object_name: qualifiedName, dependency: row.dependency,
+                    object_name: qualifiedName, dependency,
                     type: obj.type, dependency_database: row.dependency_database
                 });
-                confidentSet.add(this._removeBrackets(row.dependency).toLowerCase());
+                confidentSet.add(this._removeBrackets(dependency).toLowerCase());
             }
             definition = result.recordsets?.[1]?.[0]?.definition || null;
             measured.queryMs = IndexBuildStats.now() - queryStart;
