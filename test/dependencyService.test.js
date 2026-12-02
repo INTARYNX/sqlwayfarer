@@ -106,6 +106,20 @@ suite('DependencyService.getDependencies', () => {
 		assert.deepStrictEqual(result.referencedBy, []);
 	});
 
+	test('the objects the server could not resolve are counted', async () => {
+		// The server fails on a module that calls something that no longer
+		// exists: its dependencies are the parser's best effort, and the UI
+		// says the lists are approximate instead of leaving a silent hole.
+		const service = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', dependencies: [] },
+			'dbo.uspBroken': { name: 'uspBroken', schema: 'dbo', qualifiedName: 'dbo.uspBroken', type: 'P', dependencies: ['dbo.Orders'], dependenciesIncomplete: true },
+			'dbo.uspApprox': { name: 'uspApprox', schema: 'dbo', qualifiedName: 'dbo.uspApprox', type: 'P', dependencies: ['dbo.Orders'], dependenciesApproximate: true }
+		});
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(result.incompleteObjects, 2);
+	});
+
 	test('a local object whose name contains a dot stays local', async () => {
 		// 'dbo.my.table' has enough parts to look database-qualified, but it
 		// is an object of THIS database - the index knows it under that name.

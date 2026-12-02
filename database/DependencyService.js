@@ -181,11 +181,25 @@ class DependencyService {
             // operations from the definition of the selected object.
             await this._attachReferencingOperations(database, referers);
 
-            return { dependsOn, referencedBy };
+            return { dependsOn, referencedBy, incompleteObjects: DependencyService._countIncomplete(index) };
         } catch (error) {
             console.error('Error getting dependencies:', error);
             return { dependsOn: [], referencedBy: [] };
         }
+    }
+
+    // The objects of the database whose references the server could not
+    // resolve: they call something that no longer exists, and the server
+    // fails on the whole module. Their dependencies are the parser's best
+    // effort (see IndexService._analyzeOneObject), so they can be missing
+    // from the lists - the UI says so rather than leaving a silent hole.
+    static _countIncomplete(index) {
+        if (!index?.objects) return 0;
+        let count = 0;
+        for (const obj of Object.values(index.objects)) {
+            if (obj.dependenciesIncomplete || obj.dependenciesApproximate) count++;
+        }
+        return count;
     }
 
     // Whether a dependency of an object is the selected one. A dependency

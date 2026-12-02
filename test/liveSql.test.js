@@ -409,6 +409,7 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			const byName = Object.fromEntries(deps.referencedBy.map(r => [r.referencing_object, r]));
 
 			assert.deepStrictEqual(byName.uspBrokenReference.operations, ['SELECT'], 'the table it uses is still known');
+			assert.ok(deps.incompleteObjects >= 1, 'the object that the server could not resolve is counted');
 		});
 	});
 });
