@@ -163,6 +163,16 @@ class DependencyVisualizer {
         });
     }
 
+    // What an edge says: the operations one object performs on the other
+    // (SELECT, INSERT, ...), the same words as the Operations column of the
+    // lists. dependency_type is a constant ('REFERENCE') on every row, so it
+    // only stands for the edges whose operations could not be read - an object
+    // that calls another one, a trigger on its own table.
+    static edgeLabel(entry, fallback) {
+        if (entry.operations && entry.operations.length > 0) return entry.operations.join(', ');
+        return entry.dependency_type || fallback;
+    }
+
     generateDotSource(objectName, dependencies) {
         let dot = 'digraph Dependencies {\n';
         dot += '  rankdir=LR;\n';
@@ -193,7 +203,7 @@ class DependencyVisualizer {
 
                 const edgeKey = `${objectName}->${depName}`;
                 if (!addedEdges.has(edgeKey)) {
-                    const label = dep.dependency_type || 'depends on';
+                    const label = DependencyVisualizer.edgeLabel(dep, 'depends on');
                     dot += `  "${objectName}" -> "${depName}" [label="${label}", color="#4CAF50", fontcolor="#4CAF50"];\n`;  // NEW: Green arrows
                     addedEdges.add(edgeKey);
                 }
@@ -213,7 +223,7 @@ class DependencyVisualizer {
 
                 const edgeKey = `${refName}->${objectName}`;
                 if (!addedEdges.has(edgeKey)) {
-                    const label = ref.dependency_type || 'references';
+                    const label = DependencyVisualizer.edgeLabel(ref, 'references');
                     dot += `  "${refName}" -> "${objectName}" [label="${label}", color="#FF9800", fontcolor="#FF9800"];\n`;  // NEW: Orange arrows
                     addedEdges.add(edgeKey);
                 }
@@ -243,4 +253,9 @@ class DependencyVisualizer {
                 return '#455A64';
         }
     }
+}
+
+// Allow unit tests to require() this file; in the webview `module` is undefined.
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = DependencyVisualizer;
 }
