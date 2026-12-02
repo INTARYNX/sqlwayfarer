@@ -60,6 +60,10 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			BEGIN UPDATE dbo.Employees SET Salary = Salary * (1 + @Pct / 100.0); SET @Updated = @@ROWCOUNT; END`);
 		await inScratch('CREATE PROCEDURE dbo.uspNoParams AS SELECT 1 AS One');
 		await inScratch('CREATE FUNCTION dbo.fnTax (@amount money) RETURNS money AS BEGIN RETURN @amount * 0.2 END');
+		// The two ways a legacy source names a table it uses: without its
+		// schema, and with the name of its own database.
+		await inScratch('CREATE PROCEDURE dbo.uspCountUnqualified AS SELECT COUNT(*) AS C FROM Employees');
+		await inScratch(`CREATE PROCEDURE dbo.uspCountNamedDatabase AS SELECT COUNT(*) AS C FROM ${DB}.dbo.Employees`);
 	}
 
 	async function dropScratchDatabase() {
@@ -370,6 +374,23 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			assert.deepStrictEqual(byName.vOrderTotals.operations, ['SELECT'], 'the view reads it');
 			assert.strictEqual(byName.uspRaise.is_updated, 1);
 			assert.strictEqual(byName.vOrderTotals.is_selected, 1);
+		});
+
+		test('a reference written without its schema, or with the database name, is still a reference', async () => {
+			// How a legacy source names the tables it uses: 'FROM Employees'
+			// (the schema is left implicit) or 'FROM MyDb.dbo.Employees'. The
+			// server reports the first one without a schema and the second one
+			// with the database in front - neither may hide the procedure from
+			// the list.
+			const live = new DependencyService();
+			live.setIndexService(service);
+			live.setConnectionManager(makeConnectionManager());
+
+			const deps = await live.getDependencies(DB, 'dbo.Employees');
+			const byName = Object.fromEntries(deps.referencedBy.map(r => [r.referencing_object, r]));
+
+			assert.deepStrictEqual(byName.uspCountUnqualified.operations, ['SELECT'], 'a reference without a schema is a reference');
+			assert.deepStrictEqual(byName.uspCountNamedDatabase.operations, ['SELECT'], 'a reference that names the database is a reference');
 		});
 	});
 });
