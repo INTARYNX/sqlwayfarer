@@ -4,6 +4,12 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.22] - 2026-12-02
+
+### Fixed
+
+- **Explorer: the objects that reference a table are all there.** A procedure that reads a table without naming its schema (`FROM Orders`), or naming its database (`FROM ProdDB.dbo.Orders`), was missing from the table's "Referenced by" list - the two ways a legacy source names the tables it uses. Both are now recognized, and the Operations column says what each of them does to the table. A reference through a synonym still points at the synonym, and a procedure of another database is still only known to that database. The dependencies of an existing index are the ones of before: rebuild the index ("Force reindex") to pick them up.
+
 ## [0.99.21] - 2026-12-01
 
 ### Fixed
