@@ -4,6 +4,13 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.24] - 2026-12-02
+
+### Fixed
+
+- **Dependency graph: the arrows say what the object does.** The label of an arrow was always `REFERENCE`, whatever the object did to the other one. It now shows the operations - `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` - like the Operations column of the lists. `REFERENCE` is only left for the arrows whose operations could not be read, such as a procedure that calls another one.
+- **Explorer: the objects the server could not resolve are named.** The Dependencies section said how many objects of the database call something that no longer exists, without saying which. A "Show them" link now lists them, with their type and how much is known of each: the tables read from their code, or no dependency at all.
+
 ## [0.99.23] - 2026-12-02
 
 ### Fixed
