@@ -557,6 +557,11 @@ class ExplorerDetailsMethods {
         const incomplete = dependencies.incompleteObjects || 0;
         if (incomplete > 0) {
             html += `<p class="placeholder-text">${incomplete} object${incomplete > 1 ? 's' : ''} of this database reference${incomplete > 1 ? '' : 's'} something that no longer exists (a dropped table, a database that is not on this server). The server cannot resolve their references, so ${incomplete > 1 ? 'they are' : 'it is'} missing from the lists above. <button class="link-btn" data-index-action="build">Update index</button></p>`;
+            const names = (dependencies.incompleteList || []).map(object => {
+                const how = object.approximate ? 'tables read from its code' : 'no dependency known';
+                return `<li>${this.escapeHtml(object.name)} <small>(${this.escapeHtml(object.type)}, ${how})</small></li>`;
+            });
+            if (names.length > 0) html += `<details><summary>Show ${incomplete > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
         }
 
         return html;

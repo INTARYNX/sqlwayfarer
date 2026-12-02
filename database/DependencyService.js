@@ -181,7 +181,8 @@ class DependencyService {
             // operations from the definition of the selected object.
             await this._attachReferencingOperations(database, referers);
 
-            return { dependsOn, referencedBy, incompleteObjects: DependencyService._countIncomplete(index) };
+            const incompleteList = this._listIncomplete(index);
+            return { dependsOn, referencedBy, incompleteObjects: incompleteList.length, incompleteList };
         } catch (error) {
             console.error('Error getting dependencies:', error);
             return { dependsOn: [], referencedBy: [] };
@@ -192,14 +193,21 @@ class DependencyService {
     // resolve: they call something that no longer exists, and the server
     // fails on the whole module. Their dependencies are the parser's best
     // effort (see IndexService._analyzeOneObject), so they can be missing
-    // from the lists - the UI says so rather than leaving a silent hole.
-    static _countIncomplete(index) {
-        if (!index?.objects) return 0;
-        let count = 0;
-        for (const obj of Object.values(index.objects)) {
-            if (obj.dependenciesIncomplete || obj.dependenciesApproximate) count++;
+    // from the lists - the UI says so rather than leaving a silent hole, and
+    // names them: "9 objects" is not something the user can act on.
+    // approximate: the tables came from the parser; otherwise nothing is known.
+    _listIncomplete(index) {
+        if (!index?.objects) return [];
+        const list = [];
+        for (const [key, obj] of Object.entries(index.objects)) {
+            if (!obj.dependenciesIncomplete && !obj.dependenciesApproximate) continue;
+            list.push({
+                name: obj.qualifiedName || key,
+                type: this._getTypeFromCode(obj.type),
+                approximate: !!obj.dependenciesApproximate
+            });
         }
-        return count;
+        return list.sort((a, b) => a.name.localeCompare(b.name));
     }
 
     // Whether a dependency of an object is the selected one. A dependency

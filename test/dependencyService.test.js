@@ -118,6 +118,11 @@ suite('DependencyService.getDependencies', () => {
 		const result = await service.getDependencies('MyDb', 'dbo.Orders');
 
 		assert.strictEqual(result.incompleteObjects, 2);
+		// ...and named, with how much is known of each.
+		assert.deepStrictEqual(result.incompleteList, [
+			{ name: 'dbo.uspApprox', type: 'Procedure', approximate: true },
+			{ name: 'dbo.uspBroken', type: 'Procedure', approximate: false }
+		]);
 	});
 
 	test('a local object whose name contains a dot stays local', async () => {
