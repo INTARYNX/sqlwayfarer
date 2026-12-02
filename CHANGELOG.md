@@ -4,6 +4,13 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.23] - 2026-12-02
+
+### Fixed
+
+- **Explorer: a procedure the server cannot resolve is not missing from the lists any more.** The server resolves the references of a module as a whole, and fails entirely when the module calls something that does not exist - a table that was dropped but is still called by the code, a database that is not on this server. Nothing was recorded for such an object, so it was missing from the "Referenced by" list of the tables it uses, even when its references were plain (`FROM dbo.Orders`). The code is read as well: the tables the procedure uses are recovered from it, and the procedure is in the list, with what it does to them.
+- **Explorer: the dependencies the server could not resolve are said so.** The Dependencies section counts the objects of the database that call something that no longer exists, and says they may be missing from the lists - instead of a list that looks complete and is not.
+
 ## [0.99.22] - 2026-12-02
 
 ### Fixed
