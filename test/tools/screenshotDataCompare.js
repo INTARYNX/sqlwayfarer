@@ -1,6 +1,5 @@
-// A screenshot of the Data tab of the Compare panel, with the table picker
-// open: what the user complained about (every list checked, no way to uncheck
-// them all) is shown as it is now.
+// A screenshot of the Data tab of the Compare panel: the table picker with
+// the tables to compare ticked (nothing is ticked by default), and the result.
 // Not a test: a tool to look at the page. Run with:
 //   node test/tools/screenshotDataCompare.js [out.png]
 const path = require('path');
@@ -35,6 +34,9 @@ const TABLE = (name, ref, cur) => ({
 		onlyInReference: ['dbo.LegacyOrders'], onlyInCurrent: ['dbo.Staging'],
 		support: { supported: true, reason: '' }
 	});
+	// The tables to compare are the ticked ones: two of them, here.
+	await page.click('#dataTableList .compare-row[data-id="dbo.Customers"] input');
+	await page.click('#dataTableList .compare-row[data-id="dbo.Invoices"] input');
 	await page.waitForTimeout(300);
 	await page.screenshot({ path: out });
 	console.log(`Screenshot: ${out} (${fs.statSync(out).size} bytes)`);

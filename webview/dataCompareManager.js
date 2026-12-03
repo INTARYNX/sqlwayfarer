@@ -28,6 +28,7 @@ class DataCompareManager {
             pickerFooter: document.getElementById('dataPickerFooter'),
             tableSelected: document.getElementById('dataTableSelected'),
             runCompare: document.getElementById('dataRunCompareBtn'),
+            runCompareLabel: document.getElementById('dataRunCompareLabel'),
             result: document.getElementById('dataCompareResult'),
             resultSummary: document.getElementById('dataResultSummary'),
             resultStatusFilter: document.getElementById('dataResultStatusFilter'),
@@ -328,7 +329,10 @@ class DataCompareManager {
         this.running = false;
         this.tablesData = message;
         this.result = null;
-        this.selectedTables = new Set(message.comparable.map(DataCompareManager.idOf));
+        // Nothing is ticked: the tables to compare are the ones the user
+        // ticks. Ticking them all is one click away, and the foot of the
+        // picker says what the comparison will read.
+        this.selectedTables = new Set();
         this.pickerFilter = '';
         this.el.tableFilter.value = '';
         this.updateListButton();
@@ -412,9 +416,7 @@ class DataCompareManager {
         const notComparableTables = data.notComparable.filter(t => notComparableIds.has(DataCompareManager.idOf(t)));
         const onlyReference = DataCompareManager.matching(data.onlyInReference || [], this.pickerFilter);
         const onlyCurrent = DataCompareManager.matching(data.onlyInCurrent || [], this.pickerFilter);
-        this.el.tableSummary.textContent = data.support.supported
-            ? 'Pick the tables to compare, then "Compare data".'
-            : data.support.reason;
+        this.renderPickerSummary();
 
         if (comparableTables.length > 0) list.appendChild(this.pickerGroup(`Comparable (${comparableTables.length})`));
         for (const table of comparableTables) list.appendChild(this.pickerRow(table, true));
@@ -512,14 +514,32 @@ class DataCompareManager {
 
     renderPickerFooter() {
         if (!this.tablesData) return;
-        const total = this.tablesData.comparable.length;
-        const parts = [`${this.selectedTables.size} of ${total} table(s) selected`];
+        const ticked = this.selectedTables.size;
+        const parts = [`${ticked} table(s) to compare`];
         const estimate = this.estimatedRows(this.selectedTables);
         if (estimate && estimate.rows > 0) {
             parts.push(`${estimate.unknown ? '≥' : '≈'}${estimate.rows.toLocaleString()} row(s) to read`);
         }
         this.el.tableSelected.textContent = parts.join(' · ');
-        this.el.runCompare.disabled = this.selectedTables.size === 0 || !this.tablesData.support.supported;
+        this.el.runCompare.disabled = ticked === 0 || !this.tablesData.support.supported;
+        // The button says what it is going to do: read the ticked tables.
+        this.el.runCompareLabel.textContent = ticked === 0
+            ? 'Compare data'
+            : (ticked === 1 ? 'Compare 1 table' : `Compare ${ticked} tables`);
+        this.renderPickerSummary();
+    }
+
+    // What the picker is for, in one line: the ticked tables are the ones
+    // that are read and compared - the filter only narrows the list.
+    renderPickerSummary() {
+        const data = this.tablesData;
+        if (!data) { this.el.tableSummary.textContent = ''; return; }
+        if (!data.support.supported) { this.el.tableSummary.textContent = data.support.reason; return; }
+        const ticked = this.selectedTables.size;
+        const total = data.comparable.length;
+        this.el.tableSummary.textContent = ticked === 0
+            ? 'Tick the tables to compare: only the ticked ones are read. Nothing is ticked yet.'
+            : `Only the ticked tables are read and compared: ${ticked} of ${total}.`;
     }
 
     // The keyboard of the picker: up and down walk the tables, space checks
@@ -621,7 +641,8 @@ class DataCompareManager {
         summary.textContent = '';
         const heading = document.createElement('div');
         heading.className = 'compare-heading';
-        heading.textContent = `${result.reference} → ${result.database}`;
+        heading.textContent = `Current: ${result.database}  ·  Reference: ${result.reference}`;
+        heading.title = 'The rows of the current database, compared with the reference';
         summary.appendChild(heading);
         const counts = document.createElement('div');
         counts.className = 'compare-counts';
@@ -631,6 +652,14 @@ class DataCompareManager {
             ? 'Identical, for the tables compared.'
             : `${total.added} added · ${total.modified} modified · ${total.removed} removed`;
         summary.appendChild(counts);
+        // How many tables were compared: the list below only shows the ones
+        // that differ, and the ones that are identical would be lost.
+        const compared = document.createElement('div');
+        compared.className = 'compare-counts';
+        const differingTables = DataCompareManager.differing(result.tables).length;
+        compared.textContent = `${result.tables.length} table(s) compared`;
+        if (result.tables.length > differingTables) compared.textContent += ` · ${result.tables.length - differingTables} identical`;
+        summary.appendChild(compared);
         const truncated = result.tables.filter(t => t.truncated);
         if (truncated.length > 0) {
             const note = document.createElement('div');
@@ -876,7 +905,7 @@ class DataCompareManager {
         const differing = DataCompareManager.differing(this.result.tables);
         const tables = differing.filter(t => this.selected.has(DataCompareManager.idOf(t)));
         const counts = DataCompareManager.rowCounts(tables);
-        const parts = [`${tables.length} of ${differing.length} table(s) selected`];
+        const parts = [`Script: ${tables.length} of ${differing.length} table(s)`];
         if (tables.length > 0) parts.push(`${counts.added} to insert · ${counts.modified} to update`);
         if (counts.removed > 0 && !this.el.includeDeletes.checked) parts.push(`${counts.removed} removed row(s) left out`);
         this.el.selected.textContent = parts.join(' · ');

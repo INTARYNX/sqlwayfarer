@@ -15,18 +15,33 @@ function columnRow(name, type_name, column_id, extra = {}) {
 	}, sized, extra);
 }
 
-const COLUMNS = [columnRow('id', 'int', 1, { is_nullable: 0 }), columnRow('name', 'nvarchar', 2), columnRow('amount', 'decimal', 3)];
-const INDEXES = [{
-	schema_name: 'dbo', table_name: 'T', index_id: 1, index_name: 'PK', type_desc: 'CLUSTERED',
-	is_unique: 1, is_primary_key: 1, is_unique_constraint: 0, has_filter: 0, filter_definition: null, is_disabled: 0,
-	constraint_system_named: 0, key_ordinal: 1, is_descending_key: 0, is_included_column: 0, column_name: 'id'
-}];
+// The columns and the key of a table of the fake server.
+function columnsFor(table) {
+	return [columnRow('id', 'int', 1, { is_nullable: 0, table_name: table }), columnRow('name', 'nvarchar', 2, { table_name: table }), columnRow('amount', 'decimal', 3, { table_name: table })];
+}
+function indexFor(table) {
+	return {
+		schema_name: 'dbo', table_name: table, index_id: 1, index_name: 'PK', type_desc: 'CLUSTERED',
+		is_unique: 1, is_primary_key: 1, is_unique_constraint: 0, has_filter: 0, filter_definition: null, is_disabled: 0,
+		constraint_system_named: 0, key_ordinal: 1, is_descending_key: 0, is_included_column: 0, column_name: 'id'
+	};
+}
 
 // A server with one table dbo.T(id PK, name, amount) in every database named
 // in `rows`, each with its own data. `rowCounts` feeds the best-effort row
 // count query; a database left out of it behaves as if VIEW DATABASE STATE
 // were missing (no count).
-function fakeManager({ rows = {}, version = '16.0.1000.6', rowCounts = {} } = {}) {
+function fakeManager({ rows = {}, version = '16.0.1000.6', rowCounts = {}, tables = ['T'] } = {}) {
+	// The table a query reads: the rows of the other tables are not its rows.
+	const tableOf = sql => {
+		const found = /FROM \[(\w+)\]\.\[(\w+)\]/.exec(sql);
+		return found ? found[2] : null;
+	};
+	const rowsOf = (db, table) => {
+		const perTable = rows[db];
+		if (Array.isArray(perTable)) return table === 'T' ? perTable : [];
+		return (perTable && perTable[table]) || [];
+	};
 	return {
 		getServerName: () => 'srv',
 		connectWithSaved: async () => {},
@@ -38,12 +53,14 @@ function fakeManager({ rows = {}, version = '16.0.1000.6', rowCounts = {} } = {}
 					batch: async text => {
 						const use = /^USE \[(.*?)\]/.exec(text);
 						if (use) db = use[1];
+						const table = tableOf(text);
+						const rows = rowsOf(db, table);
 						if (/HASHBYTES/.test(text)) {
-							return { recordsets: [(rows[db] || []).map(r => ({ id: r.id, __hash: Buffer.from(JSON.stringify([r.name, r.amount])) }))] };
+							return { recordsets: [rows.map(r => ({ id: r.id, __hash: Buffer.from(JSON.stringify([r.name, r.amount])) }))] };
 						}
-						if (/WHERE \[id\]/.test(text)) return { recordsets: [rows[db] || []] };
+						if (/WHERE \[id\]/.test(text)) return { recordsets: [rows] };
 						if (!use || !/SELECT/.test(text)) return { recordsets: [[]] };
-						return { recordsets: [[{ version, collation: 'C' }], [], COLUMNS, INDEXES, [], [], [], []] };
+						return { recordsets: [[{ version, collation: 'C' }], [], tables.flatMap(columnsFor), tables.map(indexFor), [], [], [], []] };
 					}
 				}),
 				release: () => {}
@@ -122,6 +139,25 @@ suite('DataCompareHandlers', () => {
 		assert.ok(result);
 		assert.strictEqual(result.tables.length, 1);
 		assert.strictEqual(result.tables[0].counts.added, 1);
+	});
+
+	test('only the tables that are picked are compared', async () => {
+		const { handlers, posts } = setup({
+			tables: ['T', 'U'],
+			rows: {
+				Ref: { T: [{ id: 1, name: 'Alice', amount: 10 }], U: [{ id: 1, name: 'Same', amount: 1 }] },
+				Db: { T: [{ id: 1, name: 'Alice', amount: 10 }], U: [{ id: 1, name: 'Other', amount: 1 }] }
+			}
+		});
+		await handlers.handleGetDataTables('Db', 'Ref');
+		const listed = posts.find(p => p.command === 'dataCompareTables');
+		assert.deepStrictEqual(listed.comparable.map(t => t.name), ['T', 'U']);
+		posts.length = 0;
+		await handlers.handleCompareData('Db', 'Ref', ['dbo.U']);
+		const result = posts.find(p => p.command === 'dataCompareResult');
+		assert.ok(result);
+		assert.deepStrictEqual(result.tables.map(t => t.name), ['U'], 'only the picked table is compared');
+		assert.strictEqual(result.tables[0].counts.modified, 1);
 	});
 
 	test('the script of the picked table needs the data compared first', () => {

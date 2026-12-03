@@ -54,10 +54,18 @@ suite('e2e: the Compare tab, Data mode', function () {
 		check(await p.isVisible('#dataTablePicker'), 'the table picker shows');
 		const rows = await p.$$eval('#dataTableList .compare-row', rs => rs.map(r => r.dataset.id));
 		check(JSON.stringify(rows) === JSON.stringify(['dbo.Customers', 'dbo.Log']), `both the comparable and not-comparable tables are listed (${rows})`);
-		check(await p.isChecked('#dataTableList .compare-row[data-id="dbo.Customers"] input'), 'the comparable table is checked by default');
+		check(!(await p.isChecked('#dataTableList .compare-row[data-id="dbo.Customers"] input')), 'no table is checked by default');
 		check(await p.isDisabled('#dataTableList .compare-row[data-id="dbo.Log"] input'), 'the not-comparable table cannot be checked');
+		check(await p.isDisabled('#dataRunCompareBtn'), 'nothing to compare while no table is ticked');
+		check((await p.textContent('#dataTableSelected')).startsWith('0 table(s) to compare'), `the foot says what will be compared (${await p.textContent('#dataTableSelected')})`);
+		check((await p.textContent('#dataTableSummary')).includes('Nothing is ticked yet'), 'the picker says what the ticks are for');
+
+		// Ticking a table: the comparison is on the ticked tables only.
+		await p.click('#dataTableList .compare-row[data-id="dbo.Customers"] input');
+		check(await p.isChecked('#dataTableList .compare-row[data-id="dbo.Customers"] input'), 'the table is ticked');
 		check(!(await p.isDisabled('#dataRunCompareBtn')), 'Compare data is available');
-		check(await p.isChecked('#dataTableSelectAll'), 'the master box is on when every table is checked');
+		check(await p.textContent('#dataRunCompareLabel') === 'Compare 1 table', `the button says what it will do (${await p.textContent('#dataRunCompareLabel')})`);
+		check(await p.isChecked('#dataTableSelectAll'), 'the master box is on when every table shown is ticked');
 
 		// Unchecking every table at once, then checking them again.
 		await p.click('#dataTableSelectNoneBtn');
