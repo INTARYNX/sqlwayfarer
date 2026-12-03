@@ -4,6 +4,16 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.25] - 2026-12-03
+
+### Fixed
+
+- **Compare tab, Data mode: the comparison runs on the tables that are ticked.** The filter only hid rows, and every comparable table was ticked by default: narrowing the list to one table still compared all of them, and read the whole database for nothing. No table is ticked any more - the tables to compare are the ones you tick - and the foot of the picker says what the comparison will read (`2 table(s) to compare`, `≈26,970 row(s) to read`), the button says how many tables it is about to read (`Compare 2 tables`), and the result names the two sides (`Current: Sales · Reference: SalesCopy`), the tables compared and the ones that are identical.
+
+### Changed
+
+- **Compare tab: the database to compare is chosen in the tab.** The tab took the database of the toolbar - and even the one of the "Run on" field of the query tab - so the two sides of a comparison were never named, and changing the database of the panel moved the comparison under the user's feet. The tab now has its own **Database** selector, moved into the toolbar of the mode that is showing: the sides are named (`Database`, `Compare with`). The selector of the toolbar is greyed out while the Compare tab is showing, and the tab keeps the database it was given.
+
 ## [0.99.24] - 2026-12-02
 
 ### Fixed
