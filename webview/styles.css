@@ -4265,6 +4265,10 @@ table.fp-cols .fp-center { text-align: center; }
 
 .compare-label { color: var(--vscode-descriptionForeground); white-space: nowrap; }
 
+/* The database the Compare tab compares: the source of the comparison, not
+   the reference it is compared with - it stands out a little. */
+.compare-source-field .compare-label { color: var(--vscode-foreground); font-weight: 600; }
+
 .compare-toolbar select {
     min-width: 220px;
     max-width: 420px;

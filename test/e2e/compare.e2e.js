@@ -453,4 +453,48 @@ suite('e2e: the Compare tab', function () {
 		await p.close();
 		check.done();
 	});
+
+	test('the Compare tab has its own database: the one of the toolbar is greyed out', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 720 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		const sent = () => p.evaluate(() => window.__sent.slice());
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['Sales', 'SalesCopy', 'Archive'], currentDatabase: 'Sales' });
+		check(!(await p.isDisabled('#databaseSelect')), 'outside the Compare tab, the toolbar picks the database');
+
+		await p.evaluate(() => { window.__sent.length = 0; });
+		await p.click('[data-tab=compare]');
+		check(await p.isDisabled('#databaseSelect'), 'the database of the toolbar is greyed out in the Compare tab');
+		const options = await p.$$eval('#compareDatabase option', os => os.map(o => o.value));
+		check(options.join() === ',Sales,SalesCopy,Archive', `the tab has its own list of databases (${options})`);
+		check(await p.inputValue('#compareDatabase') === 'Sales', 'it starts on the database of the toolbar');
+		check((await sent()).some(m => m.command === 'getCompareSources' && m.database === 'Sales'), 'the sources are asked for that database');
+
+		// The database of the toolbar changes: the Compare tab keeps its own.
+		await p.evaluate(() => {
+			const select = document.getElementById('databaseSelect');
+			select.value = 'Archive';
+			select.dispatchEvent(new Event('change'));
+		});
+		await p.waitForTimeout(100);
+		check(await p.inputValue('#compareDatabase') === 'Sales', 'the Compare tab does not follow the database of the toolbar');
+		check(await p.inputValue('#databaseSelect') === 'Archive', 'the toolbar shows the database of the panel');
+
+		// The tab picks another database: the sources are asked for it.
+		await p.evaluate(() => { window.__sent.length = 0; });
+		await p.selectOption('#compareDatabase', 'Archive');
+		check((await sent()).some(m => m.command === 'getCompareSources' && m.database === 'Archive'), 'the sources are asked for the database of the tab');
+		check(await p.inputValue('#compareDatabase') === 'Archive', 'the tab keeps the database it was given');
+
+		// The selector belongs to the mode that shows.
+		await p.click('#compareModeData');
+		check(await p.evaluate(() => document.getElementById('compareSourceField').parentElement.id === 'compareDataToolbar'), 'the database selector moves to the mode that is showing');
+		await p.click('#compareModeRecent');
+		check(await p.evaluate(() => document.getElementById('compareSourceField').parentElement.id === 'compareRecentToolbar'), 'and to the other one');
+
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });

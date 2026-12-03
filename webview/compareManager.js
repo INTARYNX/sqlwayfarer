@@ -26,6 +26,8 @@ const COMPARE_RISK_TITLE = {
 class CompareManager {
     constructor() {
         this.el = {
+            source: document.getElementById('compareDatabase'),
+            sourceField: document.getElementById('compareSourceField'),
             reference: document.getElementById('compareReference'),
             run: document.getElementById('compareRunBtn'),
             snapshot: document.getElementById('compareSnapshotBtn'),
@@ -61,6 +63,11 @@ class CompareManager {
         this.applying = false;
         this.targetReady = false;
         this.mode = 'ref';
+        this.modeToolbars = {
+            ref: document.getElementById('compareRefToolbar'),
+            recent: document.getElementById('compareRecentToolbar'),
+            data: document.getElementById('compareDataToolbar')
+        };
         this.modeRef = document.getElementById('compareModeRef');
         this.modeRecent = document.getElementById('compareModeRecent');
         this.modeData = document.getElementById('compareModeData');
@@ -71,6 +78,8 @@ class CompareManager {
         this.modeRecent.addEventListener('click', () => this.setMode('recent'));
         this.modeData.addEventListener('click', () => this.setMode('data'));
         this.database = null;     // the database the sources were listed for
+        this.sourceFixed = false; // the Compare tab has a database of its own
+        this.loaded = null;       // the database the sources were last asked for
         this.sources = null;
         this.result = null;       // { database, reference, diff, ... }
         this.selected = new Set();
@@ -82,6 +91,7 @@ class CompareManager {
         this.running = false;
         this.chosen = new Map();  // database -> the reference picked last
 
+        this.el.source.addEventListener('change', () => this.onSourceChanged());
         this.el.reference.addEventListener('change', () => {
             this.chosen.set(this.database, this.el.reference.value);
             this.el.reference.title = this.el.reference.selectedOptions[0] ? this.el.reference.selectedOptions[0].textContent : '';
@@ -157,8 +167,18 @@ class CompareManager {
         this.refView.hidden = mode !== 'ref';
         this.recentView.hidden = mode !== 'recent';
         this.dataView.hidden = mode !== 'data';
+        this.moveSourceField(mode);
         if (mode === 'recent' && window.recentChanges) window.recentChanges.onActivated(this.database);
         if (mode === 'data' && window.dataCompareManager) window.dataCompareManager.onActivated(this.database);
+    }
+
+    // The database selector belongs to the mode that is showing: it is moved
+    // into its toolbar, so there is only one of them.
+    moveSourceField(mode) {
+        const toolbar = this.modeToolbars[mode];
+        const field = this.el.sourceField;
+        if (!toolbar || !field || field.parentElement === toolbar) return;
+        toolbar.insertBefore(field, toolbar.firstChild);
     }
 
     // === Pure helpers (also used by the tests) ==============================
@@ -270,33 +290,88 @@ class CompareManager {
     // === Sources and the comparison =========================================
 
     onActivated() {
-        const database = window.queryManager ? window.queryManager.targetDatabase() : appState.currentDatabase;
-        if (database !== this.database) {
-            this.database = database;
+        // The first time, the tab starts on the database of the toolbar; after
+        // that it keeps the one it was given, whatever the toolbar does.
+        if (!this.sourceFixed) {
+            const current = appState.currentDatabase || '';
+            if (current) {
+                this.database = current;
+                this.sourceFixed = true;
+            }
+        }
+        this.renderSourceSelect();
+        if (this.database !== this.loaded) {
+            this.loaded = this.database;
             this.result = null;
             this.sources = null;
             this.renderResult();
+            this.renderSources();
             this.setNote('');
             // The snapshots of the other database are not periods of this one.
             if (window.recentChanges) window.recentChanges.setSnapshots([]);
             if (window.dataCompareManager) window.dataCompareManager.setSources(null);
         }
-        vscode.postMessage({ command: 'getCompareSources', database: database || null });
+        vscode.postMessage({ command: 'getCompareSources', database: this.database || null });
+        if (this.mode === 'recent' && window.recentChanges) window.recentChanges.onActivated(this.database);
+        if (this.mode === 'data' && window.dataCompareManager) window.dataCompareManager.onActivated(this.database);
+    }
+
+    // The database of the Compare tab was changed in its own selector: the
+    // reference, the result and the tables listed are all for the other one.
+    onSourceChanged() {
+        const database = this.el.source.value;
+        if (!database || database === this.database) return;
+        this.database = database;
+        this.sourceFixed = true;
+        this.loaded = null;
+        this.result = null;
+        this.sources = null;
+        this.renderResult();
+        this.renderSources();
+        this.setNote('');
+        if (window.recentChanges) window.recentChanges.setSnapshots([]);
+        if (window.dataCompareManager) window.dataCompareManager.setSources(null);
+        vscode.postMessage({ command: 'getCompareSources', database });
         if (this.mode === 'recent' && window.recentChanges) window.recentChanges.onActivated(database);
         if (this.mode === 'data' && window.dataCompareManager) window.dataCompareManager.onActivated(database);
     }
 
-    // The database of the tab changed while the Compare tab is showing: what it lists is for the other one.
+    // The databases of the connection: the one to compare is picked here.
+    renderSourceSelect() {
+        const select = this.el.source;
+        const kept = this.database;
+        select.textContent = '';
+        const add = (value, label) => { const o = document.createElement('option'); o.value = value; o.textContent = label; select.appendChild(o); };
+        add('', 'Select a database...');
+        for (const name of appState.databases || []) add(name, name);
+        if ([...select.options].some(o => o.value === kept)) select.value = kept;
+        select.title = kept
+            ? kept + ' is compared with the reference. The database of the toolbar is not used here.'
+            : 'Pick the database to compare with the reference.';
+    }
+
+    // The list of databases changed (a new connection): the selector is rebuilt.
+    onDatabasesLoaded() {
+        this.renderSourceSelect();
+    }
+
+    // The database of the toolbar changed: the Compare tab has its own, so
+    // nothing moves here - only a tab that has none yet follows it.
     onDatabaseChanged() {
-        if (appState.activeTab === 'compare' && !this.applying) this.onActivated();
+        if (appState.activeTab !== 'compare' || this.applying) return;
+        if (this.sourceFixed) return;
+        this.onActivated();
     }
 
     // A new connection: what was listed belongs to the previous one.
     reset() {
         this.database = null;
+        this.sourceFixed = false;
+        this.loaded = null;
         this.sources = null;
         this.result = null;
         this.chosen = new Map();
+        this.renderSourceSelect();
         this.renderSources();
         this.renderResult();
         this.setNote('');

@@ -77,6 +77,20 @@ class TabManager {
         if (this.queryToolbarActions) {
             this.queryToolbarActions.style.display = tabName === 'query' ? '' : 'none';
         }
+        this.updateDatabaseSelector(tabName);
+    }
+
+    // The Compare tab has a database of its own, chosen in the tab: the
+    // selector of the toolbar is greyed out there, so that the comparison
+    // never changes with the database of the Explorer or of the queries.
+    updateDatabaseSelector(tabName) {
+        const select = document.getElementById('databaseSelect');
+        if (!select) return;
+        const compare = (tabName || appState.activeTab) === 'compare';
+        select.disabled = compare || !(appState.databases || []).length;
+        select.title = compare
+            ? 'The Compare tab has its own database: pick it in the tab.'
+            : 'The database the Explorer and the queries work on';
     }
 
     onExplorerTabActivated() {

@@ -453,7 +453,10 @@ class ExplorerManager {
 
     onDatabasesLoaded(databases, currentDatabase) {
         appState.databases = databases || [];
-        this.elements.databaseSelect.disabled = false;
+        // The Compare tab greys the selector out: the tab manager knows which
+        // tab is showing, and keeps the state of the selector right.
+        if (window.tabManager) window.tabManager.updateDatabaseSelector();
+        else this.elements.databaseSelect.disabled = false;
         this.elements.databaseSelect.innerHTML = '<option value="">Select a database...</option>';
 
         databases.forEach(db => {
