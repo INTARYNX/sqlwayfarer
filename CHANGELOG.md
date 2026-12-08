@@ -4,6 +4,17 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.26] - 2026-12-08
+
+### Added
+
+- **Explorer: the system databases are listed with the others.** `master`, `model`, `msdb` and `tempdb` were left out of the list of databases, so the Explorer could not work on them at all. They are listed now, first and in a group of their own (**System databases**), the databases of the user in another (**Databases**).
+- **Explorer: master is the database when nothing is selected.** A fresh connection opened on an empty selector, and the Explorer had nothing to show until a database was picked. It opens on `master` now, so the objects, the foreign keys and the autocompletion have a database to work on right away. A database that was already selected is kept, and a server that has no master (Azure SQL) keeps the selector as it is.
+
+### Changed
+
+- **Schema: the table that was acted on stays in view.** "Add adjacent tables (+1 level)" pulled the new tables into the pane, which then jumped back to the whole graph and lost the table the user had asked about. The table that was acted on is selected now, and the pane zooms to it and to the tables that were just added around it - the Fit button zooms to that very selection. The focus is let go as soon as the user pans the pane, zooms it or changes the tables on screen.
+
 ## [0.99.25] - 2026-12-03
 
 ### Fixed
