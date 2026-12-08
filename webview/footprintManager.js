@@ -43,6 +43,11 @@ class FootprintManager {
         // _mergeRelated), so an earlier find survives a later Expand.
         this._related = [];
         this._expandRequested = false;
+        // The table the Schema tab is focused on, and the tables that were
+        // just added around it: set when "Add adjacent tables (+1 level)" is
+        // used, so the pane keeps the table that was acted on in view
+        // instead of jumping back to the whole graph - see _applySchemaFocus.
+        this._schemaFocus = null;
         // Tables the user picked by hand through the tables panel.
         this._manual = [];
         // Schema tab undo/redo: each entry snapshots what was shown (related +
@@ -135,6 +140,14 @@ class FootprintManager {
             const btn = e.target.closest('.graph-zoom-btn');
             if (btn) this._graphZoomAction(btn.closest('.graph-zoom-controls').dataset.for, btn.dataset.zoomAction);
         });
+
+        // The user takes the Schema tab's view into their own hands (a pan
+        // or a zoom of the pane): the focused table is let go, so the next
+        // redraw does not pull the pane back to it.
+        if (this.schemaEl) {
+            this.schemaEl.addEventListener('wheel', () => { this._schemaFocus = null; }, { passive: true });
+            this.schemaEl.addEventListener('mousedown', () => { this._schemaFocus = null; });
+        }
 
         document.getElementById('writeFootprintCloseBtn').addEventListener('click', () => this.close());
         // Stays open until explicitly closed (the × button or Escape) - a
@@ -566,6 +579,7 @@ class FootprintManager {
     _resetRelated() {
         this._related = [];
         this._expandRequested = false;
+        this._schemaFocus = null;
         this._manual = [];
         this._relationships = null;
         this._schemaHistory = [];
@@ -610,6 +624,8 @@ class FootprintManager {
     _expandRelated() {
         if (!this._fp || !this._fp.tables.length || this._expandRequested) return;
         this._expandRequested = true;
+        // The whole graph is shown again: no table is focused.
+        this._schemaFocus = null;
         this._setExpandButtonState('loading');
         vscode.postMessage({
             command: 'getRelatedTables', database: appState.currentDatabase,
@@ -622,6 +638,9 @@ class FootprintManager {
     _expandOneTable(qualifiedName) {
         if (this._expandRequested) return;
         this._expandRequested = true;
+        // The table that was acted on stays in view: the pane selects it and
+        // zooms to it once the new tables are drawn (see _applySchemaFocus).
+        this._schemaFocus = { name: qualifiedName, added: [], animated: true };
         this._setExpandButtonState('loading');
         vscode.postMessage({
             command: 'getRelatedTables', database: appState.currentDatabase,
@@ -661,6 +680,9 @@ class FootprintManager {
                 : 'No new related tables found - no FK neighbor at this depth, and no shared usage in other procedures/views.';
         }
         if (added.length === 0) return;
+        // The tables that were just added are shown around the table that was
+        // acted on, so the focus covers both of them (see _applySchemaFocus).
+        if (this._schemaFocus) this._schemaFocus.added = added.map(r => r.qualifiedName);
         // The doc of the newly found tables is fetched before re-rendering,
         // so their PK/FK columns show the first time they appear, not a
         // bare name that re-renders a moment later once the doc arrives.
@@ -700,6 +722,8 @@ class FootprintManager {
         const clean = (s) => (s || '').replace(/\[|\]/g, '').toLowerCase();
         const already = new Set(this._shownTableNames().map(clean));
         if (already.has(clean(qualifiedName))) return;
+        // Another table joins the view: no table is focused anymore.
+        this._schemaFocus = null;
         this._manual.push(qualifiedName);
         this._fetchDoc([qualifiedName]);
         this._refreshRelationships(this._pushSchemaHistory());
@@ -713,6 +737,8 @@ class FootprintManager {
     _removeFromSchema(qualifiedName) {
         const clean = (s) => (s || '').replace(/\[|\]/g, '').toLowerCase();
         const target = clean(qualifiedName);
+        // The set of tables changes: no table is focused anymore.
+        this._schemaFocus = null;
         this._manual = this._manual.filter(n => clean(n) !== target);
         this._related = this._related.filter(r => clean(r.qualifiedName) !== target);
         if (this._relationships) {
@@ -789,6 +815,8 @@ class FootprintManager {
         if (!this._fp || index < 0 || index >= this._schemaHistory.length) return;
         const entry = this._schemaHistory[index];
         this._schemaHistoryIndex = index;
+        // The view goes back to a past state: no table is focused.
+        this._schemaFocus = null;
         this._related = FootprintManager._cloneRelated(entry.related);
         this._manual = [...entry.manual];
         this._relationships = FootprintManager._cloneRelationships(entry.relationships);
@@ -988,6 +1016,7 @@ class FootprintManager {
                 this._schemaLayoutEngine = 'elk';
                 this._setSchemaPending(false);
                 this._fitCapped(cy, undefined, 30);
+                await this._applySchemaFocus(cy);
                 this._captureLayoutSnapshot(cy);
                 return;
             }
@@ -998,7 +1027,48 @@ class FootprintManager {
         this._schemaLayoutEngine = 'dagre';
         this._setSchemaPending(false);
         this._fitCapped(cy, undefined, 30);
+        await this._applySchemaFocus(cy);
         this._captureLayoutSnapshot(cy);
+    }
+
+    // Selects the table the user acted on and the tables that were just
+    // added around it, and zooms the pane to them: after "Add adjacent
+    // tables (+1 level)" the table that was acted on stays in view, instead
+    // of the pane jumping back to the whole graph. The selection also gives
+    // the Fit button something to zoom to.
+    //
+    // Applied by every layout that draws the schema, not only by the first
+    // one after the expand: the tables are drawn again when the doc of the
+    // new ones and their relationships arrive, and the focus has to survive
+    // those redraws.
+    async _applySchemaFocus(cy) {
+        const focus = this._schemaFocus;
+        if (!focus || !cy) return;
+        const origin = cy.getElementById(`s::${focus.name}`);
+        if (!origin || origin.empty()) { this._schemaFocus = null; return; }
+        const nodes = [origin];
+        for (const name of focus.added || []) {
+            const node = cy.getElementById(`s::${name}`);
+            if (node && !node.empty()) nodes.push(node);
+        }
+        cy.nodes().unselect();
+        for (const node of nodes) node.select();
+        if (!focus.animated) {
+            // The tables are drawn again when the doc of the new ones and
+            // their relationships arrive: the focus is kept, but the pane
+            // does not zoom again - it is already where the user left it.
+            cy.fit(nodes, 80);
+            return;
+        }
+        focus.animated = false;
+        // The animation is waited for, but not forever: it only runs while
+        // the pane is on screen. The layout snapshot taken after it (see
+        // _captureLayoutSnapshot) has to hold the focused view, not the one
+        // the pane had before.
+        const animation = cy.animation({ fit: { eles: nodes, padding: 80 } }, { duration: 250 });
+        const done = animation.promise();
+        animation.play();
+        await Promise.race([done, new Promise(resolve => setTimeout(resolve, 400))]);
     }
 
     // While ELK places the tables, the pane stays empty: the tables piled up
@@ -1090,6 +1160,9 @@ class FootprintManager {
         }
         const cy = forWhich === 'schema' ? this._schemaCy : this._cy;
         if (!cy) return;
+        // The user takes the view into their own hands: the focused table is
+        // let go, so the next redraw does not pull the pane back to it.
+        this._schemaFocus = null;
         const center = { x: cy.width() / 2, y: cy.height() / 2 };
         if (action === 'in') cy.zoom({ level: cy.zoom() * 1.25, renderedPosition: center });
         else if (action === 'out') cy.zoom({ level: cy.zoom() / 1.25, renderedPosition: center });

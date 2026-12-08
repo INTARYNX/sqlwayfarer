@@ -45,6 +45,24 @@ const DOC_RELATED = {
 	}
 };
 
+
+// Where a node of the schema graph is on the screen, to right-click it.
+async function nodeScreenPos(p, id) {
+	return p.evaluate((nodeId) => {
+		const n = window.footprintManager._schemaCy.getElementById(nodeId);
+		const rb = n.renderedBoundingBox();
+		const r = document.getElementById('footprintSchemaGraph').getBoundingClientRect();
+		return { x: r.left + (rb.x1 + rb.x2) / 2, y: r.top + (rb.y1 + rb.y2) / 2 };
+	}, id);
+}
+
+// The tables of the Schema tab are placed by ELK, asynchronously: the pane
+// has to be laid out before its zoom level and its node positions mean
+// anything.
+const waitForLayout = (p) => p.waitForFunction(
+	() => !document.getElementById('footprintSchemaGraph').classList.contains('fp-layout-pending'),
+	null, { timeout: 60000 }
+);
 suite('e2e: the Schema tab\'s Expand related tables', function () {
 	this.timeout(120000);
 	let browser;
@@ -101,6 +119,50 @@ suite('e2e: the Schema tab\'s Expand related tables', function () {
 
 		check(await p.$eval('#footprintSchemaMeta', el => el.textContent.includes('2')), '2 related tables found is reported');
 		check(await p.$eval('#footprintExpandBtn', b => !b.disabled), 'the button is usable again once the result is in');
+
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
+
+	test('the table that was acted on stays selected and in view', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		await post(p, { command: 'connectionStatus', success: true, message: 'ok' });
+		await post(p, { command: 'databasesLoaded', databases: ['master'], currentDatabase: 'master' });
+		await p.evaluate(() => window.footprintManager.openQueryGraph('select 1'));
+		await post(p, QUERY_GRAPH);
+
+		await p.click('.fp-tab[data-fptab="schema"]');
+		await post(p, DOC_SEEDS);
+		await waitForLayout(p);
+
+		// Right-click a table and pull in its own neighbors.
+		const pos = await nodeScreenPos(p, 's::dbo.Orders');
+		await p.mouse.click(pos.x, pos.y, { button: 'right' });
+		await p.click('.script-menu-item:has-text("Add adjacent tables (+1 level)")');
+		const request = (await p.evaluate(() => window.__sent)).find(m => m.command === 'getRelatedTables');
+		check(!!request && JSON.stringify(request.tableNames) === JSON.stringify(['dbo.Orders']),
+			'only the table that was acted on is asked for: ' + JSON.stringify(request && request.tableNames));
+		check(request && request.depth === 1, 'one level only: ' + JSON.stringify(request && request.depth));
+
+		await post(p, RELATED);
+		await post(p, DOC_RELATED);
+		await waitForLayout(p);
+		// The pane zooms to the table that was acted on: the zoom is animated.
+		await p.waitForTimeout(600);
+
+		const selected = await p.evaluate(() => window.footprintManager._schemaCy.$(':selected').map(n => n.id()));
+		check(selected.includes('s::dbo.Orders'), 'the table that was acted on is selected: ' + JSON.stringify(selected));
+
+		const inView = await p.evaluate(() => {
+			const cy = window.footprintManager._schemaCy;
+			const node = cy.getElementById('s::dbo.Orders');
+			const box = node.renderedBoundingBox();
+			const pane = document.getElementById('footprintSchemaGraph').getBoundingClientRect();
+			return box.x1 >= pane.left && box.x2 <= pane.right && box.y1 >= pane.top && box.y2 <= pane.bottom;
+		});
+		check(inView, 'the table that was acted on is in view');
 
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		check.done();
