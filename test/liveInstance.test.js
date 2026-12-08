@@ -68,10 +68,12 @@ suite('live SQL Server: instance tree actions', function () {
 		await manager.dispose();
 	});
 
-	test('the databases and the objects are listed, system databases left out', async () => {
+	test('the databases and the objects are listed, the system ones too', async () => {
 		await handlers.handleGetInstanceDatabases();
 		assert.ok(posts[0].databases.includes(DB));
-		assert.ok(!posts[0].databases.includes('master'));
+		// The system databases of the instance are listed like the others:
+		// the tree is a way to browse them.
+		assert.ok(posts[0].databases.includes('master'));
 		await handlers.handleGetInstanceObjects(DB);
 		const names = posts[1].objects.map(o => `${o.object_type}:${o.qualified_name}`).sort();
 		assert.deepStrictEqual(names, ['Table:dbo.Victim', 'View:dbo.vUses']);
