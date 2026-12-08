@@ -487,6 +487,17 @@ class ExplorerManager {
                 // extension, it must not keep querying it.
                 vscode.postMessage({ command: 'setCurrentDatabase', database: '' });
             }
+        } else {
+            // Nothing was selected: master is the default, so the Explorer
+            // has a database to work on right away. An Azure SQL database
+            // has no master - there the selector is left as it is.
+            const master = (databases || []).find(db => db.toLowerCase() === 'master');
+            if (master) {
+                this.elements.databaseSelect.value = master;
+                // Dispatched, like a database picked by hand: the objects,
+                // the foreign keys and the autocompletion follow.
+                this.elements.databaseSelect.dispatchEvent(new Event('change'));
+            }
         }
     }
 
