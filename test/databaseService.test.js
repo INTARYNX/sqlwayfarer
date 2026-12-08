@@ -189,7 +189,7 @@ suite('DatabaseService.getDatabases', () => {
 				const listed = query.includes('NOT IN') ? names.filter(n => !SYSTEM.includes(n)) : names;
 				return { recordset: listed.map(name => ({ name })) };
 			},
-			executeQueryInDatabase: async (database, query, params) => {
+			executeQueryInDatabase: async (database) => {
 				if (read) read.push(database);
 				return { recordset: [] };
 			}

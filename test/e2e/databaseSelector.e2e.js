@@ -1,4 +1,4 @@
-const { loadPlaywright, openPage, post, sent, checker } = require('./harness');
+const { loadPlaywright, openPage, post, checker } = require('./harness');
 
 const playwright = loadPlaywright();
 
