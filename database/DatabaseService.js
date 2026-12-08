@@ -8,6 +8,12 @@ const { findMatches } = require('./textSearch');
 // hits, the same way QueryFileHandlers' file search caps at SEARCH_MAX_FILES.
 const INSTANCE_SEARCH_MAX_RESULTS = 500;
 
+// The four databases every SQL Server instance has. They are listed with the
+// others - the Explorer works on master as well as on any database of the
+// user's own - but first and apart, so one of them is never mistaken for a
+// database of the user's own.
+const SYSTEM_DATABASES = ['master', 'model', 'msdb', 'tempdb'];
+
 // "nvarchar" + max_length 100 -> "nvarchar(50)". max_length is in bytes (-1 = max).
 function formatSqlType(type, maxLength, precision, scale) {
     const t = String(type || '').toLowerCase();
@@ -23,7 +29,22 @@ class DatabaseService {
         this._connectionManager = connectionManager;
     }
 
+    // Every database of the connection, the system ones included: the
+    // Explorer works on master as well as on any database of the user's own.
     async getDatabases() {
+        if (!this._connectionManager.isConnected()) throw new Error('No active connection');
+
+        const result = await this._connectionManager.executeQuery(`
+            SELECT name FROM sys.databases
+            ORDER BY name
+        `);
+        return DatabaseService.sortDatabases(result.recordset.map(row => row.name));
+    }
+
+    // The same list without the system databases: the instance-wide search
+    // runs over these. A search in the definitions of msdb is a rarity, and
+    // its hits would come first, ahead of the databases of the user.
+    async getUserDatabases() {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
         const result = await this._connectionManager.executeQuery(`
@@ -32,6 +53,25 @@ class DatabaseService {
             ORDER BY name
         `);
         return result.recordset.map(row => row.name);
+    }
+
+    // One of the four databases every SQL Server instance has?
+    static isSystemDatabase(name) {
+        return SYSTEM_DATABASES.includes(String(name || '').toLowerCase());
+    }
+
+    // The system databases first, in their usual order, then the databases of
+    // the user by name: the list the Explorer shows starts with master, the
+    // database it opens on when nothing is selected.
+    static sortDatabases(names) {
+        const system = [];
+        const own = [];
+        for (const name of names || []) {
+            const at = SYSTEM_DATABASES.indexOf(String(name).toLowerCase());
+            if (at >= 0) system[at] = name;
+            else own.push(name);
+        }
+        return [...system.filter(Boolean), ...own.sort((a, b) => a.localeCompare(b))];
     }
 
     async getObjects(database) {
@@ -130,7 +170,7 @@ class DatabaseService {
     async searchInstanceObjects(pattern, inCode) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const databases = await this.getDatabases();
+        const databases = await this.getUserDatabases();
         const outcomes = await Promise.allSettled(
             databases.map(database => inCode
                 ? this._searchDefinitionsOf(database, pattern)

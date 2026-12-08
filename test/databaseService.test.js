@@ -177,6 +177,61 @@ suite('DatabaseService.searchInstanceObjects', () => {
 // A SQL login is needed: the mssql driver cannot use the Windows token the
 // way sqlcmd -E does.
 
+suite('DatabaseService.getDatabases', () => {
+	// The fake answers the list query the way SQL Server would: the system
+	// databases are left out when the query asks for that.
+	const SYSTEM = ['master', 'tempdb', 'model', 'msdb'];
+
+	function makeService(names, read) {
+		const connectionManager = {
+			isConnected: () => true,
+			executeQuery: async (query) => {
+				const listed = query.includes('NOT IN') ? names.filter(n => !SYSTEM.includes(n)) : names;
+				return { recordset: listed.map(name => ({ name })) };
+			},
+			executeQueryInDatabase: async (database, query, params) => {
+				if (read) read.push(database);
+				return { recordset: [] };
+			}
+		};
+		return new DatabaseService(connectionManager);
+	}
+
+	test('the system databases are listed with the others, the system ones first', async () => {
+		const service = makeService(['Sales', 'master', 'AdventureWorks', 'tempdb', 'msdb', 'model']);
+
+		const databases = await service.getDatabases();
+
+		assert.deepStrictEqual(databases, ['master', 'model', 'msdb', 'tempdb', 'AdventureWorks', 'Sales']);
+	});
+
+	test('the databases of the user alone leave the system ones out', async () => {
+		const service = makeService(['Sales', 'master', 'tempdb']);
+
+		const databases = await service.getUserDatabases();
+
+		assert.deepStrictEqual(databases, ['Sales']);
+	});
+
+	test('the four databases of a SQL Server instance are the system ones', () => {
+		assert.deepStrictEqual(
+			['master', 'model', 'msdb', 'tempdb'].map(DatabaseService.isSystemDatabase),
+			[true, true, true, true]
+		);
+		assert.strictEqual(DatabaseService.isSystemDatabase('AdventureWorks'), false);
+		assert.strictEqual(DatabaseService.isSystemDatabase(''), false);
+	});
+
+	test('the instance-wide search reads the databases of the user alone', async () => {
+		const read = [];
+		const service = makeService(['Sales', 'master', 'msdb'], read);
+
+		await service.searchInstanceObjects(/orders/i, false);
+
+		assert.deepStrictEqual(read, ['Sales']);
+	});
+});
+
 const LIVE_CONFIG = process.env.SQLWAYFARER_TEST_SQL;
 const SCRATCH_DB = 'sqlwf_test_object_types';
 

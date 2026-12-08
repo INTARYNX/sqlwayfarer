@@ -451,7 +451,7 @@ class ExplorerManager {
         }
     }
 
-    onDatabasesLoaded(databases, currentDatabase) {
+    onDatabasesLoaded(databases, currentDatabase, systemDatabases) {
         appState.databases = databases || [];
         // The Compare tab greys the selector out: the tab manager knows which
         // tab is showing, and keeps the state of the selector right.
@@ -459,12 +459,17 @@ class ExplorerManager {
         else this.elements.databaseSelect.disabled = false;
         this.elements.databaseSelect.innerHTML = '<option value="">Select a database...</option>';
 
-        databases.forEach(db => {
-            const option = document.createElement('option');
-            option.value = db;
-            option.textContent = db;
-            this.elements.databaseSelect.appendChild(option);
-        });
+        // The system databases of the instance are listed apart from the
+        // databases of the user, so one of them is never mistaken for the
+        // other.
+        const system = new Set((systemDatabases || []).map(db => db.toLowerCase()));
+        const systemNames = [];
+        const ownNames = [];
+        for (const db of databases || []) {
+            (system.has(db.toLowerCase()) ? systemNames : ownNames).push(db);
+        }
+        if (systemNames.length) this._addDatabaseGroup('System databases', systemNames);
+        if (ownNames.length) this._addDatabaseGroup('Databases', ownNames);
 
         // The list above replaced the whole selector, so the selection went
         // with it: put it back when the panel tells us which database this
@@ -483,6 +488,20 @@ class ExplorerManager {
                 vscode.postMessage({ command: 'setCurrentDatabase', database: '' });
             }
         }
+    }
+
+    // A group of databases in the selector: the system ones apart from the
+    // databases of the user.
+    _addDatabaseGroup(label, names) {
+        const group = document.createElement('optgroup');
+        group.label = label;
+        for (const name of names) {
+            const option = document.createElement('option');
+            option.value = name;
+            option.textContent = name;
+            group.appendChild(option);
+        }
+        this.elements.databaseSelect.appendChild(group);
     }
 
     // The extension moved this tab to another database (another saved

@@ -1,6 +1,7 @@
 'use strict';
 
 const debug = require('../../database/debugLog');
+const DatabaseService = require('../../database/DatabaseService');
 
 class DatabaseHandlers {
     constructor(postMessage, databaseService, dependencyService, indexService, getCurrentDatabase) {
@@ -14,7 +15,13 @@ class DatabaseHandlers {
     async handleGetDatabases() {
         try {
             const databases = await this._databaseService.getDatabases();
-            this._post({ command: 'databasesLoaded', databases });
+            this._post({
+                command: 'databasesLoaded',
+                databases,
+                // The system databases of the instance, so the page can list
+                // them apart from the databases of the user.
+                systemDatabases: databases.filter(db => DatabaseService.isSystemDatabase(db))
+            });
 
             // Do NOT clear the index of the current database here: getDatabases
             // is called on every (re)connection, and _currentSelectedDatabase

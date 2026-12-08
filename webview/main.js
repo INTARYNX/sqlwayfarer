@@ -78,7 +78,7 @@ class MessageHandler {
                 break;
 
             case 'databasesLoaded':
-                this.explorerManager.onDatabasesLoaded(message.databases, message.currentDatabase);
+                this.explorerManager.onDatabasesLoaded(message.databases, message.currentDatabase, message.systemDatabases);
                 // The Compare tab picks its own database: its selector follows the list.
                 if (window.compareManager) window.compareManager.onDatabasesLoaded();
                 if (this.queryFileManager) this.queryFileManager.onDatabasesLoaded();
