@@ -161,7 +161,7 @@ suite('DependencyService.getDependencies', () => {
 		assert.strictEqual(result.unresolvedObjects, 0, 'a reference to another database is not a table of this one');
 		assert.strictEqual(result.externalUnresolvedObjects, 1);
 		assert.deepStrictEqual(result.externalUnresolvedList, [
-			{ name: 'dbo.uspTmp', type: 'Procedure', references: ['tempdb.dbo.Tmp'] }
+			{ name: 'dbo.uspTmp', type: 'Procedure', references: ['tempdb.dbo.Tmp'], databases: ['tempdb'] }
 		]);
 	});
 
@@ -491,5 +491,85 @@ suite('DependencyService.getDependencyTree', () => {
 	test('the depth limit does not hide that a node is external', async () => {
 		const tree = await service.getDependencyTree('MyDb', 'dbo.vTotals', 1);
 		assert.ok(tree.dependencies.find(node => node.name === 'OtherDb.dbo.Orders').external);
+	});
+});
+
+// The report of a database: what the server could not resolve, and the other
+// databases this one points at. It belongs to the Index window - in the
+// details of every object it would be repeated on every one of them, for
+// nothing.
+suite('DependencyService.getIndexReport', () => {
+	function makeService(objects, options = {}) {
+		const service = new DependencyService();
+		service.setIndexService({
+			peekIndex: async (database) => {
+				if (options.indexes && options.indexes[database]) return { objects: options.indexes[database] };
+				return database === 'MyDb' ? { objects } : null;
+			}
+		});
+		if (options.databases) service.setDatabaseService({ getDatabases: async () => options.databases });
+		return service;
+	}
+
+	test('names the objects that call something this database does not hold', async () => {
+		const service = makeService({
+			'dbo.uspGone': {
+				name: 'uspGone', schema: 'dbo', qualifiedName: 'dbo.uspGone', type: 'P', dependencies: [],
+				unresolvedRefs: [{ name: 'dbo.TableThatIsGone', database: 'MyDb', local: true }]
+			}
+		});
+		const report = await service.getIndexReport('MyDb');
+
+		assert.deepStrictEqual(report.unresolved, [
+			{ name: 'dbo.uspGone', type: 'Procedure', references: ['dbo.TableThatIsGone'] }
+		], 'the missing object is named');
+		assert.deepStrictEqual(report.unbound, []);
+	});
+
+	test('a reference the server could not name a schema for is told apart', async () => {
+		const service = makeService({
+			'dbo.uspUnknown': {
+				name: 'uspUnknown', schema: 'dbo', qualifiedName: 'dbo.uspUnknown', type: 'P', dependencies: [],
+				unresolvedRefs: [{ name: 'TableThatIsGone', database: 'MyDb', local: true }]
+			}
+		});
+		const report = await service.getIndexReport('MyDb');
+
+		assert.deepStrictEqual(report.unresolved, [], 'its absence cannot be proven');
+		assert.deepStrictEqual(report.unbound, [
+			{ name: 'dbo.uspUnknown', type: 'Procedure', references: ['TableThatIsGone'] }
+		]);
+	});
+
+	test('a reference to another database is not a hole in this one', async () => {
+		const service = makeService({
+			'dbo.uspOther': {
+				name: 'uspOther', schema: 'dbo', qualifiedName: 'dbo.uspOther', type: 'P',
+				dependencies: ['OtherDb.dbo.Orders'], unresolvedRefs: []
+			}
+		}, { databases: ['MyDb', 'OtherDb'] });
+		const report = await service.getIndexReport('MyDb');
+
+		assert.deepStrictEqual(report.unresolved, []);
+		assert.strictEqual(report.externalDatabases.length, 1);
+		assert.strictEqual(report.externalDatabases[0].database, 'OtherDb');
+		assert.deepStrictEqual(report.externalDatabases[0].objects, ['dbo.uspOther']);
+		assert.strictEqual(report.externalDatabases[0].onServer, true, 'the database is on the server');
+		assert.strictEqual(report.externalDatabases[0].indexBuilt, false, 'its index is not built');
+	});
+
+	test('a database whose index is built is said so', async () => {
+		const service = makeService({
+			'dbo.uspOther': {
+				name: 'uspOther', schema: 'dbo', qualifiedName: 'dbo.uspOther', type: 'P',
+				dependencies: ['OtherDb.dbo.Orders'], unresolvedRefs: []
+			}
+		}, {
+			databases: ['MyDb', 'OtherDb'],
+			indexes: { OtherDb: { 'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U' } } }
+		});
+		const report = await service.getIndexReport('MyDb');
+
+		assert.strictEqual(report.externalDatabases[0].indexBuilt, true);
 	});
 });

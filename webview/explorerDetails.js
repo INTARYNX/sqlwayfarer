@@ -550,49 +550,37 @@ class ExplorerDetailsMethods {
             html += '<p>No objects reference this object.</p>';
         }
 
-        // The references the server could not resolve. Three cases, told
-        // apart because they are not the same problem: nothing known at all,
-        // a reference to a table of THIS database that is really gone, and a
-        // reference to another database (a temporary table, a database that is
-        // not on this server) - which says nothing about this database.
-        const incomplete = dependencies.incompleteObjects || 0;
-        if (incomplete > 0) {
-            html += `<p class="placeholder-text">${incomplete} object${incomplete > 1 ? 's' : ''} of this database: the server could not resolve ${incomplete > 1 ? 'their' : 'its'} references at all (an encrypted module, or a database that cannot be read). Nothing is known of ${incomplete > 1 ? 'them' : 'it'}, so ${incomplete > 1 ? 'they are' : 'it is'} missing from the lists above. <button class="link-btn" data-index-action="build">Update index</button></p>`;
-            const names = (dependencies.incompleteList || []).map(object => {
-                const how = object.approximate ? 'tables read from its code' : 'no dependency known';
-                return `<li>${this.escapeHtml(object.name)} <small>(${this.escapeHtml(object.type)}, ${how})</small></li>`;
+        // The references of THIS object the server could not bind. It is
+        // said here, for this object only: what the other objects of the
+        // database are concerned about is a matter of the database, and it
+        // belongs to the Index window - repeated in the details of every
+        // object, it says nothing about the one being read.
+        const own = dependencies.unresolvedReferences || [];
+        if (own.length > 0) {
+            const names = own.map(ref => {
+                const where = ref.local
+                    ? (ref.name.includes('.')
+                        ? 'it is not in this database'
+                        : 'the server did not say which schema it is in')
+                    : `it is in the ${ref.database || 'other'} database`;
+                return `<li>${this.escapeHtml(ref.name)} <small>(${this.escapeHtml(where)})</small></li>`;
             });
-            if (names.length > 0) html += `<details><summary>Show ${incomplete > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
+            html += '<h4>References the server could not bind:</h4>'
+                + '<p>The module keeps a reference it could not resolve. It does not mean the object is missing: a module compiled before the object existed keeps it too.</p>'
+                + `<ul>${names.join('')}</ul>`;
         }
 
-        // A table of this database that no longer exists: the other references
-        // of the object are known, only that one is not.
-        const unresolved = dependencies.unresolvedObjects || 0;
-        if (unresolved > 0) {
-            html += `<p class="placeholder-text">${unresolved} object${unresolved > 1 ? 's' : ''} of this database reference${unresolved > 1 ? '' : 's'} a table that no longer exists. Everything else they reference is known. <button class="link-btn" data-index-action="build">Update index</button></p>`;
-            const names = (dependencies.unresolvedList || []).map(object => this._unresolvedItem(object));
-            if (names.length > 0) html += `<details><summary>Show ${unresolved > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
-        }
-
-        // A reference to another database: a temporary table that only exists
-        // while the module runs, or an object of a database that is not on
-        // this server. Nothing is wrong with this database - the reference
-        // simply cannot be resolved here.
-        const external = dependencies.externalUnresolvedObjects || 0;
-        if (external > 0) {
-            html += `<p class="placeholder-text">${external} object${external > 1 ? 's' : ''} reference${external > 1 ? '' : 's'} an object of another database that this server cannot resolve (a temporary table that only exists while the module runs, or a database that is not on this server). Nothing is wrong with this database - those references are simply not known here.</p>`;
-            const names = (dependencies.externalUnresolvedList || []).map(object => this._unresolvedItem(object));
-            if (names.length > 0) html += `<details><summary>Show ${external > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
+        // The references of this object are not known at all: the module is
+        // encrypted, or the database it reads cannot be read. What is listed
+        // above then comes from its code.
+        if (dependencies.dependenciesIncomplete) {
+            const how = dependencies.dependenciesApproximate
+                ? 'The server could not resolve the references of this object: the tables it uses were read from its code, and they may be incomplete.'
+                : 'The server could not resolve the references of this object at all (an encrypted module, or a database that cannot be read).';
+            html += `<p class="placeholder-text">${how}</p>`;
         }
 
         return html;
-    }
-
-    // One line of the "references it could not resolve" lists: the object,
-    // its type, and the names the server could not resolve.
-    _unresolvedItem(object) {
-        const references = (object.references || []).join(', ');
-        return `<li>${this.escapeHtml(object.name)} <small>(${this.escapeHtml(object.type)}, ${this.escapeHtml(references)})</small></li>`;
     }
 
     // A dependency living in another database is a link: clicking it opens

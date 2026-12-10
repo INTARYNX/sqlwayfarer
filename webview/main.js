@@ -186,6 +186,13 @@ class MessageHandler {
 
             case 'footprintIndexBuilt':
                 if (window.footprintManager) window.footprintManager.onIndexBuilt(message);
+                // The Index window offers the same build: its report says
+                // which databases are missing their index.
+                if (window.objectsTabManager) window.objectsTabManager.onExternalIndexBuilt(message);
+                break;
+
+            case 'indexReport':
+                if (window.objectsTabManager) window.objectsTabManager.onIndexReport(message);
                 break;
 
             case 'footprintIndexProgress':

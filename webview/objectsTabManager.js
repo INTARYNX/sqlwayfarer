@@ -124,8 +124,12 @@ class ObjectsTabManager {
         this._rawIndexData = null; // last index received, formatted lazily (see _renderJsonIfNeeded)
         this._jsonRendered = false;
         this.statsContent = document.getElementById('indexStatsContent');
-        this.view = 'json'; // json | stats - which part of the Index window is shown
+        this.referencesContent = document.getElementById('indexReferencesContent');
+        this.view = 'json'; // json | stats | references - which part of the Index window is shown
         this._statsMarkdown = '';
+        // The report of the database: the references the server could not
+        // resolve, and the other databases this one points at.
+        this._indexReport = null;
         this.initEventListeners();
     }
 
@@ -148,7 +152,16 @@ class ObjectsTabManager {
             const tab = e.target.closest('[data-index-view]');
             if (tab) { this.showView(tab.dataset.indexView); return; }
             const action = e.target.closest('[data-index-stats-action]');
-            if (action && action.dataset.indexStatsAction === 'copy') this.copyStatsReport();
+            if (action && action.dataset.indexStatsAction === 'copy') { this.copyStatsReport(); return; }
+            // The index of another database: built when the user clicks, like
+            // every other build - the report offers it, it does not do it.
+            const build = e.target.closest('[data-index-report-action]');
+            if (build && build.dataset.indexReportAction === 'build') {
+                const database = build.dataset.database;
+                build.disabled = true;
+                build.textContent = `Building the index of ${database}…`;
+                vscode.postMessage({ command: 'buildExternalIndex', database });
+            }
         });
         if (this.modalCloseBtn) {
             this.modalCloseBtn.addEventListener('click', () => this.closeModal());
@@ -169,19 +182,23 @@ class ObjectsTabManager {
         this.modalOverlay.classList.add('visible');
         this._renderJsonIfNeeded();
         if (this.view === 'stats') this.requestStats();
+        if (this.view === 'references') this.requestReport();
     }
 
     closeModal() {
         this.modalOverlay.classList.remove('visible');
     }
 
-    // Switches the Index window between the raw index and the statistics of the builds.
+    // Switches the Index window between the raw index, the statistics of the
+    // builds, and the report of what the server could not resolve.
     showView(view) {
         this.view = view;
         this.modalOverlay.querySelectorAll('[data-index-view]').forEach(tab => tab.classList.toggle('active', tab.dataset.indexView === view));
         this.objectsJsonContent.hidden = view !== 'json';
         if (this.statsContent) this.statsContent.hidden = view !== 'stats';
+        if (this.referencesContent) this.referencesContent.hidden = view !== 'references';
         if (view === 'stats') this.requestStats();
+        if (view === 'references') this.requestReport();
     }
 
     requestStats() {
@@ -192,6 +209,98 @@ class ObjectsTabManager {
         if (message.database !== this.currentDatabase || !this.statsContent) return;
         this._statsMarkdown = message.markdown || '';
         this.statsContent.innerHTML = IndexStatsView.html({ runs: message.runs });
+    }
+
+    // The report of the database: asked for when the tab is shown, and
+    // again after the index of another database has been built.
+    requestReport() {
+        if (this.currentDatabase) vscode.postMessage({ command: 'getIndexReport', database: this.currentDatabase });
+    }
+
+    onIndexReport(message) {
+        if (message.database !== this.currentDatabase || !this.referencesContent) return;
+        this._indexReport = message.report || null;
+        this._renderIndexReport();
+    }
+
+    // The index of another database has just been built: the report says so.
+    onExternalIndexBuilt(message) {
+        if (!message || !message.success) return;
+        if (this.view === 'references') this.requestReport();
+    }
+
+    // What the server could not resolve, and the other databases this one
+    // points at. A report about the DATABASE belongs here: in the details of
+    // every object it would be repeated on every one of them, for nothing.
+    _renderIndexReport() {
+        if (!this.referencesContent) return;
+        const report = this._indexReport;
+        if (!report) {
+            this.referencesContent.innerHTML = '<p class="placeholder-text">The report of this database is not available.</p>';
+            return;
+        }
+        const esc = value => this.escapeHtml(String(value));
+        const parts = [];
+
+        // The objects whose references the server could not resolve AT ALL:
+        // the module is encrypted, or the database it reads cannot be read.
+        const incomplete = report.incomplete || [];
+        if (incomplete.length > 0) {
+            const names = incomplete.map(o => {
+                const how = o.approximate ? 'the tables it uses were read from its code' : 'no dependency is known';
+                return `<li>${esc(o.name)} <small>(${esc(o.type)}, ${how})</small></li>`;
+            });
+            parts.push(`<h4>The server could not resolve the references of ${incomplete.length} object${incomplete.length > 1 ? 's' : ''}</h4>
+                <p>The module is encrypted, or the database it reads cannot be read: what is known of their references comes from their code.</p>
+                <ul class="index-report-list">${names.join('')}</ul>`);
+        }
+
+        // The references that name nothing in this database: the object they
+        // call is really not there. They are named - "3 objects" is not
+        // something the user can act on.
+        const unresolved = report.unresolved || [];
+        if (unresolved.length > 0) {
+            const names = unresolved.map(o => `<li>${esc(o.name)} <small>(${esc(o.type)}) - ${esc((o.references || []).join(', '))}</small></li>`);
+            parts.push(`<h4>${unresolved.length} object${unresolved.length > 1 ? 's call' : ' calls'} something this database does not hold</h4>
+                <p>The name of what is missing is given: the module calls it, and no object of this database carries that name.</p>
+                <ul class="index-report-list">${names.join('')}</ul>`);
+        }
+
+        // The references the server could not bind, and could not name a
+        // schema for: nothing is said about them being missing - the object
+        // may well be in another schema.
+        const unbound = report.unbound || [];
+        if (unbound.length > 0) {
+            const names = unbound.map(o => `<li>${esc(o.name)} <small>(${esc(o.type)}) - ${esc((o.references || []).join(', '))}</small></li>`);
+            parts.push(`<h4>${unbound.length} object${unbound.length > 1 ? 's reference' : ' references'} something the server could not name a schema for</h4>
+                <p>The server did not say which schema the object is in, so it may well exist in this database.</p>
+                <ul class="index-report-list">${names.join('')}</ul>`);
+        }
+
+        // The other databases this one points at: their references are
+        // resolved in their own index.
+        const external = report.externalDatabases || [];
+        if (external.length > 0) {
+            const rows = external.map(entry => {
+                const action = !entry.indexBuilt && entry.onServer
+                    ? `<button class="index-report-action" data-index-report-action="build" data-database="${esc(entry.database)}">Build the index of ${esc(entry.database)}</button>`
+                    : (entry.indexBuilt
+                        ? '<span class="index-report-state">its index is built</span>'
+                        : '<span class="index-report-state">it is not on this server</span>');
+                const objects = entry.objects || [];
+                const shown = objects.slice(0, 8).map(name => esc(name)).join(', ');
+                const more = objects.length > 8 ? ` and ${objects.length - 8} more` : '';
+                return `<li><strong>${esc(entry.database)}</strong> - ${objects.length} object${objects.length > 1 ? 's' : ''} point${objects.length > 1 ? '' : 's'} at it${shown ? ` (${shown}${more})` : ''}. ${action}</li>`;
+            });
+            parts.push('<h4>The other databases this one points at</h4>'
+                + '<p>The references to them are resolved in their own index - build it and the references are known.</p>'
+                + `<ul class="index-report-list">${rows.join('')}</ul>`);
+        }
+
+        if (parts.length === 0) {
+            parts.push('<p class="placeholder-text">Everything is known: every reference of this database is resolved.</p>');
+        }
+        this.referencesContent.innerHTML = parts.join('');
     }
 
     copyStatsReport() {

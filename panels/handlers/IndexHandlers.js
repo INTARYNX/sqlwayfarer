@@ -101,6 +101,20 @@ class IndexHandlers {
         }
     }
 
+    // The report of the database: the references the server could not
+    // resolve, and the other databases this one points at - with the ones
+    // whose index is not built, so the Index window can offer to build it.
+    async handleGetIndexReport(database) {
+        if (!database) return;
+        try {
+            const report = await this._dependencyService.getIndexReport(database);
+            this._post({ command: 'indexReport', database, report });
+        } catch (error) {
+            console.warn('Could not read the report of the index:', error.message);
+            this._post({ command: 'indexReport', database, report: null });
+        }
+    }
+
     // Where the index of the database stands (none / ready / stale / building),
     // for the Explorer notice. Reads only - never builds anything.
     async handleGetIndexStatus(database) {

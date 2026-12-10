@@ -3844,6 +3844,60 @@ table.fp-cols .fp-center { text-align: center; }
     font-weight: 600;
 }
 
+/* The References view of the Index window: what the server could not
+   resolve, and the other databases this one points at. */
+.index-references-content {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 4px 2px 12px;
+}
+
+.index-references-content h4 {
+    margin: 16px 0 6px;
+    font-weight: 600;
+}
+
+.index-references-content p {
+    margin: 0 0 8px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.index-report-list {
+    margin: 0;
+    padding-left: 20px;
+}
+
+.index-report-list li {
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+}
+
+.index-report-list small {
+    color: var(--vscode-descriptionForeground);
+}
+
+/* The button that builds the index of another database. */
+.index-report-action {
+    width: auto;
+    margin: 0 0 0 8px;
+    padding: 2px 10px;
+    cursor: pointer;
+}
+
+.index-report-action:disabled {
+    cursor: default;
+    opacity: 0.7;
+}
+
+/* The state of another database: its index is built, or it is not on this
+   server. */
+.index-report-state {
+    margin-left: 8px;
+    color: var(--vscode-descriptionForeground);
+    font-style: italic;
+}
+
 .stats-toolbar {
     display: flex;
     align-items: center;

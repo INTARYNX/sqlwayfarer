@@ -183,8 +183,24 @@ class DependencyService {
 
             const incompleteList = this._listIncomplete(index);
             const unresolved = this._listUnresolved(index);
+            // The references THIS object could not bind: its own, and only
+            // its own. What the other objects of the database are concerned
+            // about is a matter of the database, and belongs to the Index
+            // window - in the details of every object it would be repeated
+            // on every one of them, for nothing.
+            const ownReferences = (objectData.unresolvedRefs || []).map(ref => ({
+                name: ref.name,
+                database: ref.database || null,
+                local: !!ref.local
+            }));
             return {
                 dependsOn, referencedBy,
+                // What the server could not bind for this object, and whether
+                // its references are known at all.
+                unresolvedReferences: ownReferences,
+                dependenciesIncomplete: !!(objectData.dependenciesIncomplete || objectData.dependenciesApproximate),
+                dependenciesApproximate: !!objectData.dependenciesApproximate,
+                // The database as a whole: the Index window reports it.
                 incompleteObjects: incompleteList.length, incompleteList,
                 unresolvedObjects: unresolved.local.length, unresolvedList: unresolved.local,
                 externalUnresolvedObjects: unresolved.external.length, externalUnresolvedList: unresolved.external
@@ -196,11 +212,11 @@ class DependencyService {
     }
 
     // The objects of the database whose references the server could not
-    // resolve: they call something that no longer exists, and the server
-    // fails on the whole module. Their dependencies are the parser's best
-    // effort (see IndexService._analyzeOneObject), so they can be missing
-    // from the lists - the UI says so rather than leaving a silent hole, and
-    // names them: "9 objects" is not something the user can act on.
+    // resolve AT ALL: the module is encrypted, or its database cannot be
+    // read. Their dependencies are the parser's best effort (see
+    // IndexService._analyzeOneObject), so they can be missing from the
+    // lists - the UI says so rather than leaving a silent hole, and names
+    // them: "9 objects" is not something the user can act on.
     // approximate: the tables came from the parser; otherwise nothing is known.
     _listIncomplete(index) {
         if (!index?.objects) return [];
@@ -237,11 +253,119 @@ class DependencyService {
             const base = { name: obj.qualifiedName || key, type: this._getTypeFromCode(obj.type) };
             const localRefs = refs.filter(ref => ref.local).map(ref => ref.name);
             const externalRefs = refs.filter(ref => !ref.local).map(ref => ref.name);
+            // The databases these references point at: the index of one of
+            // them is what resolves them.
+            const externalDatabases = [...new Set(refs.filter(ref => !ref.local && ref.database).map(ref => ref.database))];
             if (localRefs.length > 0) local.push({ ...base, references: localRefs });
-            if (externalRefs.length > 0) external.push({ ...base, references: externalRefs });
+            if (externalRefs.length > 0) external.push({ ...base, references: externalRefs, databases: externalDatabases });
         }
         const sort = list => list.sort((a, b) => a.name.localeCompare(b.name));
         return { local: sort(local), external: sort(external) };
+    }
+
+    // What the index knows about the references the server could not resolve,
+    // and about the other databases this one points at. A report about the
+    // DATABASE belongs in the Index window - in the details of every object
+    // it would be repeated on every one of them, for nothing.
+    //
+    // The other databases are the point of the report: the references to them
+    // cannot be resolved here, and the index of one of them is what resolves
+    // them. The user is told which ones are missing it, and offered to build
+    // it.
+    async getIndexReport(database) {
+        const empty = { incomplete: [], unresolved: [], unbound: [], externalDatabases: [] };
+        if (!this._indexService) return empty;
+        let index = null;
+        try {
+            index = await this._indexService.peekIndex(database);
+        } catch (error) {
+            console.warn(`[DependencyService] Could not read the index of ${database}: ${error.message}`);
+            return empty;
+        }
+        if (!index || !index.objects) return empty;
+
+        // The objects whose references the server could not resolve AT ALL:
+        // the module is encrypted, or the database it reads cannot be read.
+        // Their references are the parser's best effort - nothing more is
+        // known of them.
+        const incomplete = this._listIncomplete(index).map(entry => ({
+            name: entry.name,
+            type: entry.type,
+            approximate: entry.approximate
+        }));
+
+        // The references the server could not bind, and that name nothing in
+        // this database. They are named, because "3 objects" is not something
+        // the user can act on. Two cases, told apart: a reference named with
+        // its schema, that no object of the database carries, is a hole in
+        // this database; a reference the server could not name a schema for
+        // is only "could not bind" - the object may be in another schema.
+        const missing = [];
+        const unbound = [];
+        for (const entry of this._listUnresolved(index).local) {
+            const named = entry.references.filter(ref => ref.includes('.'));
+            const unnamed = entry.references.filter(ref => !ref.includes('.'));
+            if (named.length) missing.push({ name: entry.name, type: entry.type, references: named });
+            if (unnamed.length) unbound.push({ name: entry.name, type: entry.type, references: unnamed });
+        }
+
+        // The other databases this one points at: their references are
+        // resolved in their own index.
+        const byDatabase = new Map();
+        const pointAt = (other, objectName) => {
+            const key = other.toLowerCase();
+            if (!byDatabase.has(key)) byDatabase.set(key, { database: other, objects: new Set() });
+            byDatabase.get(key).objects.add(objectName);
+        };
+        for (const [key, obj] of Object.entries(index.objects)) {
+            const name = obj.qualifiedName || key;
+            for (const dep of obj.dependencies || []) {
+                const parsed = DependencyService.parseDependencyName(dep);
+                if (!parsed.database) continue;
+                if (parsed.database.toLowerCase() === String(database || '').toLowerCase()) continue;
+                pointAt(parsed.database, name);
+            }
+            for (const ref of obj.unresolvedRefs || []) {
+                if (!ref.database || ref.local) continue;
+                pointAt(ref.database, name);
+            }
+        }
+
+        // The databases of the server: the index of one of them can be built,
+        // the index of a database that is not on the server cannot.
+        let onServer = null;
+        if (this._databaseService) {
+            try {
+                const names = await this._databaseService.getDatabases();
+                onServer = new Set((names || []).map(name => String(name).toLowerCase()));
+            } catch (error) {
+                console.warn(`[DependencyService] Could not read the databases of the server: ${error.message}`);
+            }
+        }
+
+        const externalDatabases = [];
+        for (const entry of byDatabase.values()) {
+            let indexBuilt = false;
+            try {
+                indexBuilt = !!(await this._indexService.peekIndex(entry.database));
+            } catch {
+                indexBuilt = false;
+            }
+            externalDatabases.push({
+                database: entry.database,
+                objects: [...entry.objects].sort((a, b) => a.localeCompare(b)),
+                onServer: onServer ? onServer.has(entry.database.toLowerCase()) : null,
+                indexBuilt
+            });
+        }
+        externalDatabases.sort((a, b) => a.database.localeCompare(b.database));
+
+        return {
+            incomplete,
+            unresolved: missing,
+            unbound,
+            externalDatabases
+        };
     }
 
     // Whether a dependency of an object is the selected one. A dependency
