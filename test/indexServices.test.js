@@ -259,6 +259,55 @@ suite('IndexService dependency analysis', () => {
 		]);
 	});
 
+	test('the pseudo-tables of a trigger are not objects this database is missing', async () => {
+		// The server reports the 'inserted' and 'deleted' pseudo-tables of a
+		// trigger as references it could not bind - they are not objects at
+		// all, and saying that a table of this database is missing would be
+		// a lie.
+		const service = new IndexService(makeMockCm(
+			{
+				'[dbo].[TR1]': [
+					{ dependency: null, dependency_database: 'Db', dependency_database_name: null, dependency_id: null, is_unresolved: 1, dependency_schema: null, dependency_entity: 'deleted' }
+				]
+			},
+			{ dmvErrorFor: '[dbo].[TR1]' }
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'TR1', 'TR')]);
+		const { dependencies, unresolvedRefs } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'TR1', 'TR')
+		], null, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(dependencies, [], 'the pseudo-table is not a dependency');
+		assert.strictEqual(unresolvedRefs['dbo.TR1'], undefined, 'and it is not a hole in the database');
+	});
+
+	test('a reference the server could not bind but that names an object of the database is a dependency', async () => {
+		// The module was compiled before the table existed: the server kept
+		// the reference unbound. The table is there - saying that this
+		// database is missing it would be a lie.
+		const service = new IndexService(makeMockCm(
+			{
+				'[dbo].[P1]': [
+					{ dependency: 'dbo.T1', dependency_database: 'Db', dependency_id: null, is_unresolved: 1, dependency_schema: 'dbo', dependency_entity: 'T1' }
+				]
+			},
+			{ dmvErrorFor: '[dbo].[P1]' }
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'T1', 'U'), makeObject('dbo', 'P1', 'P')]);
+		const { dependencies, unresolvedRefs } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], null, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(dependencies, [{
+			object_name: '[dbo].[P1]', dependency: 'dbo.T1', type: 'P', dependency_database: 'Db'
+		}], 'the table it calls is a dependency');
+		assert.strictEqual(unresolvedRefs['dbo.P1'], undefined, 'it is not a hole in the database');
+	});
+
 	test('a table used without its schema is recovered too', async () => {
 		// The parser knows 'T1' where the source left the schema implicit: the
 		// name is resolved against the objects of the database.
@@ -483,10 +532,38 @@ suite('IndexService incremental indexing', () => {
 		assert.ok(!index.objects['dbo.P1'].dependenciesIncomplete, 'a successful re-analysis clears the flag');
 	});
 
-	test('an entry whose reference to a table of this database could not be resolved is analyzed again', async () => {
+	test('an entry whose missing table now exists is analyzed again', async () => {
 		// The table the procedure calls may have been created since, without
 		// the procedure itself changing at all: the cached "unresolved" answer
-		// must not be trusted forever.
+		// must not be trusted forever. The server binds the reference as soon
+		// as the table is there, so the module is analyzed again.
+		const service0 = new IndexService(makeMockCm({}), null);
+		const objP1 = makeObject('dbo', 'P1', 'P');
+		const objT1 = makeObject('dbo', 'T1', 'U');
+
+		const cachedIndex = {
+			database: 'Db', lastFullIndex: 'x', schemaChecksum: 'old',
+			objects: {
+				'dbo.P1': { ...service0._makeIndexEntry(objP1), dependencies: [], unresolvedRefs: [{ name: 'dbo.T1', database: 'Db', local: true }] }
+			}
+		};
+
+		const cm = makeMockCm({ '[dbo].[P1]': [{ dependency: 'dbo.T1', dependency_database: 'Db', dependency_id: 10 }] });
+		const service = new IndexService(cm, null);
+
+		// The table is there now: it is a new object, and the procedure that
+		// could not bind it is analyzed again.
+		const index = await service._updateIndexIncrementally('Db', cachedIndex, [objP1, objT1], 'new');
+
+		assert.deepStrictEqual(index.objects['dbo.P1'].dependencies, ['dbo.T1']);
+		assert.deepStrictEqual(index.objects['dbo.P1'].unresolvedRefs, [], 'the reference resolves now');
+	});
+
+	test('an entry whose missing table is still missing is not analyzed again', async () => {
+		// The other way round: the table the procedure calls is still not
+		// there. Nothing changed for that module, so it is not analyzed
+		// again - the index has to settle down, or every update would
+		// re-analyze the same objects for ever.
 		const service0 = new IndexService(makeMockCm({}), null);
 		const objP1 = makeObject('dbo', 'P1', 'P');
 
@@ -502,9 +579,8 @@ suite('IndexService incremental indexing', () => {
 
 		const index = await service._updateIndexIncrementally('Db', cachedIndex, [objP1], 'new');
 
-		assert.strictEqual(cm.calls(), 1, 'the entry must be analyzed again despite its checksum matching');
-		assert.deepStrictEqual(index.objects['dbo.P1'].dependencies, ['dbo.T1']);
-		assert.deepStrictEqual(index.objects['dbo.P1'].unresolvedRefs, [], 'the reference resolves now');
+		assert.strictEqual(cm.calls(), 0, 'nothing changed for that module');
+		assert.deepStrictEqual(index.objects['dbo.P1'].unresolvedRefs, [{ name: 'dbo.T1', database: 'Db', local: true }]);
 	});
 
 	test('no changes means zero database calls for dependencies', async () => {
@@ -627,6 +703,74 @@ suite('IndexService cache path migration', () => {
 		await service.clearIndex('Db');
 
 		assert.ok(!await exists(legacyFile), 'the old file should be gone, not migrated back later');
+	});
+});
+
+// The format version tells which SHAPE an index file has. It is bumped when
+// the shape of an entry changes - but a version that only ADDS what is
+// missing can still be read by the next ones. Throwing a cached index away
+// forces every user to rebuild every index, on every database: that is a
+// breaking change, and it has to be earned.
+suite('IndexService cached index formats', () => {
+	let tempDir;
+
+	setup(async () => {
+		tempDir = path.join(os.tmpdir(), `sqlwayfarer-test-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+		await fs.mkdir(tempDir, { recursive: true });
+	});
+
+	teardown(async () => {
+		await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+	});
+
+	function makeService() {
+		const service = new IndexService(makeMockCm({}), null);
+		service._indexDir = tempDir;
+		return service;
+	}
+
+	async function writeIndex(content) {
+		const file = path.join(tempDir, 'testserver', 'Db.json');
+		await fs.mkdir(path.dirname(file), { recursive: true });
+		await fs.writeFile(file, JSON.stringify(content), 'utf8');
+		return file;
+	}
+
+	test('an index of an older format is still read, not thrown away', async () => {
+		const service = makeService();
+		await writeIndex({
+			database: 'Db', server: 'testserver', formatVersion: 12,
+			schemaChecksum: 'x', totalObjects: 1,
+			objects: { 'dbo.T1': { name: 'T1', schema: 'dbo', qualifiedName: 'dbo.T1', type: 'U', dependencies: [] } }
+		});
+
+		const index = await service.peekIndex('Db');
+
+		assert.ok(index, 'the cached index is read');
+		assert.strictEqual(index.totalObjects, 1);
+	});
+
+	test('an index that could not tell its references apart is repaired, not rebuilt', async () => {
+		const service = makeService();
+		await writeIndex({
+			database: 'Db', server: 'testserver', formatVersion: 13,
+			schemaChecksum: 'x', totalObjects: 2,
+			objects: {
+				'dbo.T1': { name: 'T1', schema: 'dbo', qualifiedName: 'dbo.T1', type: 'U', dependencies: [] },
+				'dbo.P1': {
+					name: 'P1', schema: 'dbo', qualifiedName: 'dbo.P1', type: 'P', dependencies: [],
+					unresolvedRefs: [
+						{ name: 'dbo.T1', database: 'Db', local: true },
+						{ name: 'deleted', database: 'Db', local: true }
+					]
+				}
+			}
+		});
+
+		const index = await service.peekIndex('Db');
+
+		assert.deepStrictEqual(index.objects['dbo.P1'].unresolvedRefs, [], 'a reference that names an object of the database is not a hole');
+		assert.deepStrictEqual(index.objects['dbo.P1'].dependencies, ['dbo.T1'], 'the object it names is a dependency');
 	});
 });
 

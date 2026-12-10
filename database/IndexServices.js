@@ -18,9 +18,18 @@ const { stripCommentsAndStrings } = require('./QueryRiskAnalyzer');
 // literal in EXEC are analyzed, 12 = tableWriteConditional: the tables written only in a CATCH
 // or in a branch picked by UPDATE() / inserted / deleted, and the statements held by a variable
 // that is given a literal once, 13 = unresolvedRefs: the references the server could not
-// resolve, told apart from the dependencies);
-// older cached files rebuild.
+// bind, told apart from the dependencies).
+// Bumping it invalidates every cached index on every user's machine, so it
+// is only for a change the next versions CANNOT read: a field that is
+// simply absent is read as empty, and does not need a new format.
 const INDEX_FORMAT_VERSION = 13;
+
+// The formats this version can READ. A format is added here when the entries
+// it writes stay readable by the next ones - a field that is simply absent
+// is read as empty. Throwing a cached index away forces every user to
+// rebuild it, on every database, for nothing: a format that only adds a
+// field does not need that.
+const SUPPORTED_INDEX_VERSIONS = [13, 12];
 
 // Counts the temporary files written in this process, so that two writes
 // that run at the same time - two builds of the same database, or a build
@@ -189,12 +198,17 @@ class IndexService {
         const modified = [];
         const added = [];
         const seen = new Set();
+        // The objects that exist now: a reference the server could not bind
+        // may have become bindable since the last build.
+        const exists = this._liveNameLookup(liveObjects);
         for (const obj of liveObjects) {
             const key = this._removeBrackets(obj.qualified_name);
             seen.add(key);
             const cached = cachedObjects[key];
             if (!cached) added.push(key);
-            else if ((cached.checksum !== this._entryChecksum(obj) && !confirmed.has(key)) || cached.dependenciesIncomplete || this._hasUnresolvedLocal(cached)) modified.push(key);
+            else if ((cached.checksum !== this._entryChecksum(obj) && !confirmed.has(key))
+                || cached.dependenciesIncomplete
+                || this._hasResolvableRef(cached, exists)) modified.push(key);
         }
         const removed = Object.keys(cachedObjects).filter(key => !seen.has(key));
         const sort = list => list.sort((a, b) => a.localeCompare(b));
@@ -224,7 +238,7 @@ class IndexService {
         for (const obj of liveObjects) {
             const key = this._removeBrackets(obj.qualified_name);
             const cached = cachedObjects[key];
-            if (!cached || obj.type === 'U' || !cached.definitionHash || cached.dependenciesIncomplete || this._hasUnresolvedLocal(cached)) continue;
+            if (!cached || obj.type === 'U' || !cached.definitionHash || cached.dependenciesIncomplete) continue;
             if (cached.checksum !== this._entryChecksum(obj) && Number.isInteger(obj.object_id)) candidates.push({ key, obj, hash: cached.definitionHash });
         }
         const BATCH = 200;
@@ -263,6 +277,29 @@ class IndexService {
         const entity = row.dependency_entity || '';
         if (!entity) return null;
         return row.dependency_schema ? `${row.dependency_schema}.${entity}` : entity;
+    }
+
+    // Whether a reference the server could not bind is the pseudo-table of a
+    // trigger: 'inserted' and 'deleted' are reported as unresolved objects
+    // - sometimes without a schema, sometimes with one - and they are not
+    // objects at all. The last segment of the name is what tells them apart.
+    static _isPseudoTable(row) {
+        const entity = String(row.dependency_entity || '').toLowerCase();
+        return entity === 'inserted' || entity === 'deleted';
+    }
+
+    // The object of THIS database a name points at, when the catalog knows
+    // it: the canonical name, or null when no object carries that name.
+    static _catalogName(catalog, name) {
+        if (!catalog || !name) return null;
+        const clean = String(name).replace(/[\[\]]/g, '').toLowerCase();
+        if (!clean) return null;
+        if (clean.includes('.')) return catalog.byQualifiedName.get(clean) || null;
+        // A bare name ('FROM Orders') is only the object it names when no
+        // other one answers to it - the same rule the parser follows.
+        const candidates = catalog.byBareName.get(clean);
+        if (!candidates || candidates.length !== 1) return null;
+        return candidates[0];
     }
 
     _entryChecksum(obj) {
@@ -531,9 +568,12 @@ class IndexService {
             // Qualified names of known objects mentioned in the module text but not
             // resolved confidently — best-effort dynamic-SQL usage (low confidence).
             possibleRefs: [],
-            // The references the server could not resolve: { name, database, local }.
-            // They are NOT dependencies (the object they name is not there), but
-            // they say what is missing from the object's own references.
+            // The references the server could not BIND, and that name
+            // nothing in this database: { name, database, local }. They are
+            // NOT dependencies (the object they name is not there), but they
+            // say what is missing from the object's own references. A
+            // reference the server could not bind but that DOES name an
+            // object of this database is a dependency, not one of these.
             unresolvedRefs: []
         };
     }
@@ -585,6 +625,9 @@ class IndexService {
         const objectsByType = {};
         const changed = [];
         const confirmed = await this._confirmUnchanged(database, cachedIndex.objects, liveObjects);
+        // The objects that exist now: a reference the server could not bind
+        // may have become bindable since the last build.
+        const exists = this._liveNameLookup(liveObjects);
 
         for (const obj of liveObjects) {
             const key = this._removeBrackets(obj.qualified_name);
@@ -598,10 +641,11 @@ class IndexService {
             // be reused forever - re-analyze flagged entries on every incremental
             // update until a run actually succeeds.
             //
-            // The same goes for a reference the server could not resolve to an
-            // object of THIS database: the missing table may have been created
-            // since, and the module itself did not change at all.
-            if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete && !this._hasUnresolvedLocal(cached)) {
+            // The same goes for a reference the server could not bind to an
+            // object of THIS database: the missing table may have been
+            // created since, and the module itself did not change at all.
+            if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete
+                && !this._hasResolvableRef(cached, exists)) {
                 objects[key] = cached;
             } else if (confirmed.has(key)) {
                 // The date moved, the text did not: nothing to analyze again.
@@ -679,24 +723,44 @@ class IndexService {
         }
     }
 
-    // The references the server could not resolve: the objects they name are
-    // not there (a table that was dropped, a temporary table that only exists
-    // while the module runs, an object of a database that is not on this
-    // server). They are not dependencies - the object they name does not
-    // exist - but they are what is missing from the object's references, and
-    // the UI says so instead of leaving a silent hole.
+    // The references the server could not bind, and that name nothing in
+    // this database: the object they name is really not there (a table that
+    // was dropped, or one that was never created). They are not
+    // dependencies - the object they name does not exist - but they are what
+    // is missing from the object's references, and the UI says so instead of
+    // leaving a silent hole.
     _attachUnresolvedRefs(indexObjects, unresolvedRefsByKey) {
         for (const [key, refs] of Object.entries(unresolvedRefsByKey || {})) {
             if (indexObjects[key]) indexObjects[key].unresolvedRefs = refs;
         }
     }
 
-    // Whether an entry carries a reference the server could not resolve to an
-    // object of THIS database - a table that is really gone. Such an entry is
-    // analyzed again on every update: the missing table may have been created
-    // since, without the module itself changing at all.
-    _hasUnresolvedLocal(entry) {
-        return (entry?.unresolvedRefs || []).some(ref => ref.local);
+    // Whether an entry holds a reference the server could not bind to an
+    // object of THIS database, and that object now exists: the server binds
+    // it as soon as it is there, so the module is analyzed again. The other
+    // references of the module are known and its text did not change - but
+    // the table it was missing may have been created since.
+    //
+    // Only a reference NAMED with its schema counts: without one, the
+    // server did not say which schema the object was in, and the object may
+    // have been there all along.
+    _hasResolvableRef(entry, exists) {
+        for (const ref of entry?.unresolvedRefs || []) {
+            if (!ref.local || !ref.name || !ref.name.includes('.')) continue;
+            if (exists(ref.name)) return true;
+        }
+        return false;
+    }
+
+    // The lookup that says whether an object of the database exists under a
+    // given (qualified) name: the live objects of the database, lowercased.
+    _liveNameLookup(liveObjects) {
+        const names = new Set();
+        for (const obj of liveObjects || []) {
+            const key = this._removeBrackets(obj.qualified_name || '').toLowerCase();
+            if (key) names.add(key);
+        }
+        return name => names.has(String(name).replace(/[\[\]]/g, '').toLowerCase());
     }
 
     // The hash of the text of a module, kept to tell a real change from a date
@@ -938,10 +1002,11 @@ class IndexService {
                         -- written without one), and the name is then all it has.
                         referenced_schema_name AS dependency_schema,
                         referenced_entity_name AS dependency_entity,
-                        -- The server could not resolve this reference: the object
-                        -- it names is not there (a dropped table, a temporary
-                        -- table that only exists while the module runs, an object
-                        -- of a database that is not on this server).
+                        -- The server could not BIND this reference: the module
+                        -- keeps a reference it could not resolve (it was
+                        -- compiled before the object existed, or the object is
+                        -- really gone). It says nothing by itself about the
+                        -- object being missing - see _analyzeOneObject.
                         CASE WHEN referenced_id IS NULL THEN 1 ELSE 0 END AS is_unresolved
                     FROM sys.dm_sql_referenced_entities(@objectName, N'OBJECT')
                     WHERE referenced_entity_name IS NOT NULL
@@ -1044,25 +1109,50 @@ class IndexService {
         if (dmvRows) {
             for (const row of dmvRows) {
                 if (row.is_unresolved) {
-                    // The server could not resolve this reference: the object
-                    // it names is not there - a table that was dropped, a
-                    // temporary table that only exists while the module runs,
-                    // an object of a database that is not on this server. It
-                    // is not a dependency of this object (it does not exist),
-                    // but it is what is missing from the object's references,
-                    // and it is kept apart so the UI can tell the two cases
-                    // apart: a table of THIS database that is really gone,
-                    // and a reference to another database.
-                    // The name is not always known: a table written without
-                    // its schema is named by the entity alone.
+                    // The server could not BIND this reference. That is NOT
+                    // the same as the object being missing:
+                    //  - a module compiled before the object existed keeps
+                    //    an unbound reference to it (deferred name
+                    //    resolution): the object is there, the module was
+                    //    simply compiled too early - and it is by far the
+                    //    most common case;
+                    //  - the 'inserted' / 'deleted' pseudo-tables of a
+                    //    trigger are reported the same way, and they are
+                    //    not objects at all;
+                    //  - a reference to another database cannot be bound
+                    //    here, and it says nothing about this one.
+                    // So an unbound reference is a hole in THIS database
+                    // only when it names a schema and no object carries
+                    // that name - never merely because the server could not
+                    // bind it.
+                    if (IndexService._isPseudoTable(row)) continue;
                     const name = this._dependencyName(row, catalog) || IndexService._unresolvedName(row);
-                    if (name) {
-                        unresolvedRefs.push({
-                            name,
-                            database: row.dependency_database || null,
-                            local: IndexService._isSameDatabase(row.dependency_database, database)
-                        });
+                    if (!name) continue;
+                    const local = IndexService._isSameDatabase(row.dependency_database, database);
+                    if (local) {
+                        // The object exists: the reference is real, the
+                        // server just could not bind it. It is a dependency.
+                        const known = IndexService._catalogName(catalog, name);
+                        if (known) {
+                            dependencies.push({
+                                object_name: qualifiedName,
+                                dependency: known,
+                                type: obj.type,
+                                dependency_database: row.dependency_database
+                            });
+                            confidentSet.add(this._removeBrackets(known).toLowerCase());
+                            continue;
+                        }
                     }
+                    // A reference the server could not name a schema for is
+                    // kept as it is: its absence cannot be proven - the
+                    // object may be in another schema - but the reference is
+                    // still worth naming.
+                    unresolvedRefs.push({
+                        name,
+                        database: row.dependency_database || null,
+                        local
+                    });
                     continue;
                 }
                 const dependency = this._dependencyName(row, catalog);
@@ -1230,8 +1320,8 @@ class IndexService {
             const data = JSON.parse(await fs.readFile(indexFile, 'utf8'));
             // Older formats lack per-object columnRefs: treat as no index so
             // every read path (getIndex, getIndexStats) triggers/report rebuild
-            if (data.formatVersion !== INDEX_FORMAT_VERSION) {
-                debug(`Index format ${data.formatVersion || 1} != ${INDEX_FORMAT_VERSION} for ${data.database}, ignoring cached file`);
+            if (!SUPPORTED_INDEX_VERSIONS.includes(data.formatVersion)) {
+                debug(`Index format ${data.formatVersion || 1} is not read by this version for ${data.database}, ignoring cached file`);
                 return null;
             }
             let dirty = false;
@@ -1241,6 +1331,10 @@ class IndexService {
                     dirty = true;
                 }
             }
+            // The references the server could not bind: an index built
+            // before they were told apart is repaired here, from the objects
+            // the index itself holds. No rebuild, no query on the server.
+            if (this._repairUnresolvedRefs(data)) dirty = true;
             if (dirty) await this._saveIndex(indexFile, data);
             debug(`Loaded existing index for ${data.database}: ${Object.keys(data.objects || {}).length} objects`);
             return data;
@@ -1248,6 +1342,57 @@ class IndexService {
             if (error.code !== 'ENOENT') console.warn('Failed to load index:', error.message);
             return null;
         }
+    }
+
+    // Repairs the references an older index could not tell apart:
+    //  - a reference the server could not bind, but that names an object of
+    //    the database, is a dependency - the module was simply compiled
+    //    before the object existed. It is not a hole in the database;
+    //  - the 'inserted' / 'deleted' pseudo-tables of a trigger are not
+    //    objects at all.
+    // The index holds the objects of the database, so the check costs
+    // nothing: an index that says otherwise is corrected in place, and the
+    // user is never asked to rebuild it.
+    _repairUnresolvedRefs(index) {
+        const objects = index.objects || {};
+        const entries = Object.entries(objects);
+        // The qualified name of every object, as the index knows it.
+        const known = new Map(entries.map(([key]) => [key.toLowerCase(), key]));
+        let repaired = false;
+        for (const [, obj] of entries) {
+            const refs = obj.unresolvedRefs;
+            if (!Array.isArray(refs) || refs.length === 0) continue;
+            const kept = [];
+            for (const ref of refs) {
+                const name = (ref && ref.name) || '';
+                const clean = name.replace(/[\[\]]/g, '').toLowerCase();
+                // The pseudo-tables of a trigger: they are not objects, and
+                // the server reports them as unresolved references.
+                const last = clean.split('.').pop();
+                if (last === 'inserted' || last === 'deleted') {
+                    repaired = true;
+                    continue;
+                }
+                // The target exists in this database: the reference is real.
+                if (ref.local && known.has(clean)) {
+                    repaired = true;
+                    const canonical = known.get(clean);
+                    // It is a dependency of the object, after all.
+                    const deps = Array.isArray(obj.dependencies) ? obj.dependencies : [];
+                    if (!deps.some(dep => String(dep).replace(/[\[\]]/g, '').toLowerCase() === clean)) {
+                        deps.push(canonical);
+                        obj.dependencies = deps;
+                    }
+                    continue;
+                }
+                kept.push(ref);
+            }
+            if (kept.length !== refs.length) {
+                obj.unresolvedRefs = kept;
+                repaired = true;
+            }
+        }
+        return repaired;
     }
 
     _statsFilePath(indexFile) {

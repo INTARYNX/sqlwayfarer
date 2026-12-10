@@ -300,9 +300,11 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			const status = await service.getIndexStatus(DB);
 			assert.strictEqual(status.state, 'stale');
 			// The procedure whose reference the server could not resolve is
-			// analyzed again on every update: the table it names may have been
-			// created since, without the procedure itself changing at all.
-			assert.deepStrictEqual(status.changes, { modified: ['dbo.uspBrokenReference', 'Sales.vOrderTotals'], added: [], removed: [] });
+			// NOT analyzed again while the table it names is still missing:
+			// nothing changed for it, and analyzing it again on every update
+			// would rebuild the same answer for ever. It is analyzed again as
+			// soon as the table exists.
+			assert.deepStrictEqual(status.changes, { modified: ['Sales.vOrderTotals'], added: [], removed: [] });
 			assert.strictEqual((await service.peekIndex(DB)).lastFullIndex, before.lastFullIndex);
 			assert.strictEqual((await service.getIndexStatus(DB)).state, 'stale', 'still stale: nothing updated it');
 		});
@@ -320,7 +322,7 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			await inScratch('CREATE VIEW dbo.vExtra AS SELECT ID FROM dbo.Employees');
 			const status = await service.getIndexStatus(DB);
 			assert.strictEqual(status.state, 'stale');
-			assert.deepStrictEqual(status.changes, { modified: ['dbo.uspBrokenReference'], added: ['dbo.vExtra'], removed: [] });
+			assert.deepStrictEqual(status.changes, { modified: [], added: ['dbo.vExtra'], removed: [] });
 			const rebuilt = await service.forceReindex(DB);
 			assert.ok(rebuilt.objects['dbo.vExtra']);
 			assert.strictEqual((await service.getIndexStatus(DB)).state, 'ready');
@@ -419,6 +421,21 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			const unresolved = deps.unresolvedList.find(o => o.name === 'dbo.uspBrokenReference');
 			assert.ok(unresolved, 'the object is named');
 			assert.ok(unresolved.references.includes('dbo.TableThatIsGone'), 'the missing table is named');
+		});
+
+		test('a module whose table was missing is analyzed again once the table exists', async () => {
+			// The procedure calls a table that does not exist: the server
+			// cannot bind that reference, and says so. When the table is
+			// created, the server binds it - so the module is analyzed again,
+			// even though its own text did not change at all.
+			await inScratch('CREATE TABLE dbo.TableThatIsGone (C int)');
+			const status = await service.getIndexStatus(DB);
+			assert.deepStrictEqual(status.changes.modified, ['dbo.uspBrokenReference'], 'the module is analyzed again');
+
+			await service.getIndex(DB);
+			const index = await service.peekIndex(DB);
+			assert.deepStrictEqual(index.objects['dbo.uspBrokenReference'].unresolvedRefs, [], 'the reference binds now');
+			assert.ok(index.objects['dbo.uspBrokenReference'].dependencies.includes('dbo.TableThatIsGone'), 'the table it calls is a dependency');
 		});
 	});
 });
