@@ -17,9 +17,10 @@ const { stripCommentsAndStrings } = require('./QueryRiskAnalyzer');
 // dependency, 10 = TRUNCATE TABLE among the table writes, 11 = the statements written as a
 // literal in EXEC are analyzed, 12 = tableWriteConditional: the tables written only in a CATCH
 // or in a branch picked by UPDATE() / inserted / deleted, and the statements held by a variable
-// that is given a literal once);
+// that is given a literal once, 13 = unresolvedRefs: the references the server could not
+// resolve, told apart from the dependencies);
 // older cached files rebuild.
-const INDEX_FORMAT_VERSION = 12;
+const INDEX_FORMAT_VERSION = 13;
 
 // Counts the temporary files written in this process, so that two writes
 // that run at the same time - two builds of the same database, or a build
@@ -193,7 +194,7 @@ class IndexService {
             seen.add(key);
             const cached = cachedObjects[key];
             if (!cached) added.push(key);
-            else if ((cached.checksum !== this._entryChecksum(obj) && !confirmed.has(key)) || cached.dependenciesIncomplete) modified.push(key);
+            else if ((cached.checksum !== this._entryChecksum(obj) && !confirmed.has(key)) || cached.dependenciesIncomplete || this._hasUnresolvedLocal(cached)) modified.push(key);
         }
         const removed = Object.keys(cachedObjects).filter(key => !seen.has(key));
         const sort = list => list.sort((a, b) => a.localeCompare(b));
@@ -223,7 +224,7 @@ class IndexService {
         for (const obj of liveObjects) {
             const key = this._removeBrackets(obj.qualified_name);
             const cached = cachedObjects[key];
-            if (!cached || obj.type === 'U' || !cached.definitionHash || cached.dependenciesIncomplete) continue;
+            if (!cached || obj.type === 'U' || !cached.definitionHash || cached.dependenciesIncomplete || this._hasUnresolvedLocal(cached)) continue;
             if (cached.checksum !== this._entryChecksum(obj) && Number.isInteger(obj.object_id)) candidates.push({ key, obj, hash: cached.definitionHash });
         }
         const BATCH = 200;
@@ -245,6 +246,23 @@ class IndexService {
 
     static _hash(text) {
         return crypto.createHash('md5').update(text).digest('hex');
+    }
+
+    // Whether a database named in a reference is the database being analyzed:
+    // a reference to another one (a temporary table, a database that is not on
+    // this server) says nothing about the objects of THIS database.
+    static _isSameDatabase(referenceDatabase, currentDatabase) {
+        if (!referenceDatabase) return true;
+        return String(referenceDatabase).toLowerCase() === String(currentDatabase || '').toLowerCase();
+    }
+
+    // The name of a reference the server could not resolve, when it could not
+    // be built: the schema of a table written without one is unknown to the
+    // server too, so the name of the table is all it says.
+    static _unresolvedName(row) {
+        const entity = row.dependency_entity || '';
+        if (!entity) return null;
+        return row.dependency_schema ? `${row.dependency_schema}.${entity}` : entity;
     }
 
     _entryChecksum(obj) {
@@ -512,7 +530,11 @@ class IndexService {
             parseErrors: [],
             // Qualified names of known objects mentioned in the module text but not
             // resolved confidently — best-effort dynamic-SQL usage (low confidence).
-            possibleRefs: []
+            possibleRefs: [],
+            // The references the server could not resolve: { name, database, local }.
+            // They are NOT dependencies (the object they name is not there), but
+            // they say what is missing from the object's own references.
+            unresolvedRefs: []
         };
     }
 
@@ -538,13 +560,14 @@ class IndexService {
         const parseErrors = {};
         const nameMap = this._buildNameMap(objects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, approximateKeys, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects));
+        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects));
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(index.objects, dependencies);
         this._attachColumnRefs(index.objects, columnRefs);
         this._attachTableWrites(index.objects, tableWrites);
         this._attachParseErrors(index.objects, parseErrors);
         this._attachPossibleRefs(index.objects, possibleRefs);
+        this._attachUnresolvedRefs(index.objects, unresolvedRefs);
         this._attachDefinitionHashes(index.objects, definitionHashes);
         this._markIncompleteDependencies(index.objects, failedKeys);
         this._markApproximateDependencies(index.objects, approximateKeys);
@@ -574,7 +597,11 @@ class IndexService {
             // without this flag the empty, cached "no dependencies" result would
             // be reused forever - re-analyze flagged entries on every incremental
             // update until a run actually succeeds.
-            if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete) {
+            //
+            // The same goes for a reference the server could not resolve to an
+            // object of THIS database: the missing table may have been created
+            // since, and the module itself did not change at all.
+            if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete && !this._hasUnresolvedLocal(cached)) {
                 objects[key] = cached;
             } else if (confirmed.has(key)) {
                 // The date moved, the text did not: nothing to analyze again.
@@ -596,13 +623,14 @@ class IndexService {
         // Name map spans ALL live objects so mentions of unchanged tables are caught.
         const nameMap = this._buildNameMap(liveObjects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, approximateKeys, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects));
+        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects));
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(objects, dependencies);
         this._attachColumnRefs(objects, columnRefs);
         this._attachTableWrites(objects, tableWrites);
         this._attachParseErrors(objects, parseErrors);
         this._attachPossibleRefs(objects, possibleRefs);
+        this._attachUnresolvedRefs(objects, unresolvedRefs);
         this._attachDefinitionHashes(objects, definitionHashes);
         this._markIncompleteDependencies(objects, failedKeys);
         this._markApproximateDependencies(objects, approximateKeys);
@@ -649,6 +677,26 @@ class IndexService {
         for (const [key, errors] of Object.entries(parseErrorsByKey)) {
             if (indexObjects[key]) indexObjects[key].parseErrors = errors;
         }
+    }
+
+    // The references the server could not resolve: the objects they name are
+    // not there (a table that was dropped, a temporary table that only exists
+    // while the module runs, an object of a database that is not on this
+    // server). They are not dependencies - the object they name does not
+    // exist - but they are what is missing from the object's references, and
+    // the UI says so instead of leaving a silent hole.
+    _attachUnresolvedRefs(indexObjects, unresolvedRefsByKey) {
+        for (const [key, refs] of Object.entries(unresolvedRefsByKey || {})) {
+            if (indexObjects[key]) indexObjects[key].unresolvedRefs = refs;
+        }
+    }
+
+    // Whether an entry carries a reference the server could not resolve to an
+    // object of THIS database - a table that is really gone. Such an entry is
+    // analyzed again on every update: the missing table may have been created
+    // since, without the module itself changing at all.
+    _hasUnresolvedLocal(entry) {
+        return (entry?.unresolvedRefs || []).some(ref => ref.local);
     }
 
     // The hash of the text of a module, kept to tell a real change from a date
@@ -707,6 +755,8 @@ class IndexService {
         const dependencies = [];
         const failedKeys = new Set();
         const approximateKeys = new Set();
+        // The references the server could not resolve, per object.
+        const unresolvedByKey = {};
         const definitionHashes = {};
         const total = objects.length;
         this._reportProgress(database, 0, total, 'Analyzing dependencies...');
@@ -721,10 +771,13 @@ class IndexService {
                 batch.map(obj => this._analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats, catalog))
             );
             batch.forEach((obj, idx) => {
-                const { dependencies: objDependencies, depsFailed, depsApproximate, definitionHash } = batchResults[idx];
+                const { dependencies: objDependencies, depsFailed, depsApproximate, unresolvedRefs, definitionHash } = batchResults[idx];
                 dependencies.push(...objDependencies);
                 if (definitionHash) definitionHashes[this._removeBrackets(obj.qualified_name)] = definitionHash;
                 const key = this._removeBrackets(obj.qualified_name);
+                // The references the server could not resolve: kept out of the
+                // dependencies, and said as such.
+                if (unresolvedRefs && unresolvedRefs.length) unresolvedByKey[key] = unresolvedRefs;
                 // Nothing is known of this object: a later run tries again.
                 // The tables it uses are known, but only by the parser: the
                 // object is not analyzed again for a server that will not
@@ -737,7 +790,7 @@ class IndexService {
             this._reportProgress(database, i + batch.length, total, `${last.schema_name}.${last.name}`);
         }
 
-        return { dependencies, failedKeys, approximateKeys, definitionHashes };
+        return { dependencies, failedKeys, approximateKeys, unresolvedRefs: unresolvedByKey, definitionHashes };
     }
 
     // The name of a referenced object, the way the index stores it: 'schema.name',
@@ -851,32 +904,78 @@ class IndexService {
         // The rows the server answered with: kept aside, because the fallback
         // below needs the parse of the definition, and the parse comes after.
         let dmvRows = null;
+        // The references the server could not resolve: { name, database, local }.
+        // The object they name is not there (a table that was dropped, a
+        // temporary table that only exists while the module runs, an object of
+        // a database that is not on this server) - they are not dependencies,
+        // but they are what is missing from the object's own references.
+        let unresolvedRefs = [];
         // Names this object references confidently (resolver + parser); excluded
         // from the possible-ref scan so we only flag the *extra* text mentions.
         const confidentSet = new Set();
         const measured = { name: cleanQN, type: obj.type, queryMs: 0, parseMs: 0, queueMs: 0, scanMs: 0, definitionChars: 0, parseErrors: 0, depsFailed: false };
         let queryStart = IndexBuildStats.now();
         try {
+            // The server resolves the references of a module as a whole, and
+            // fails entirely (error 2020) when ONE of them cannot be
+            // resolved - a table that was dropped, a temporary table that only
+            // exists while the module runs, an object of a database that is
+            // not on this server. The rows it had already produced were lost
+            // with the query, so the references that ARE known disappeared
+            // too, and the object was counted among the ones the server
+            // "could not resolve". The TRY/CATCH keeps those rows: what is
+            // known stays known, and the marker says what was not.
             const result = await this._connectionManager.executeQueryInDatabase(database, `
-                SELECT DISTINCT
-                    ISNULL(referenced_database_name + '.', '') + referenced_schema_name + '.' + referenced_entity_name AS dependency,
-                    ISNULL(referenced_database_name, DB_NAME()) AS dependency_database,
-                    referenced_database_name AS dependency_database_name,
-                    referenced_id AS dependency_id
-                FROM sys.dm_sql_referenced_entities(@objectName, N'OBJECT')
-                WHERE referenced_entity_name IS NOT NULL
-                  AND referenced_entity_name != '' AND referenced_minor_id = 0
-                  -- Objects only: a user-defined type (6) or an XML schema collection (10)
-                  -- that a parameter or a column uses is not code or a table to follow.
-                  AND referenced_class = 1
-                  -- An ambiguous reference the server could not resolve is a method call
-                  -- (xml.value(), hierarchyid.GetAncestor()...), not an object.
-                  AND NOT (is_ambiguous = 1 AND referenced_id IS NULL);
+                DECLARE @marker nvarchar(20);
+                BEGIN TRY
+                    SELECT DISTINCT
+                        ISNULL(referenced_database_name + '.', '') + referenced_schema_name + '.' + referenced_entity_name AS dependency,
+                        ISNULL(referenced_database_name, DB_NAME()) AS dependency_database,
+                        referenced_database_name AS dependency_database_name,
+                        referenced_id AS dependency_id,
+                        -- The two halves of the name, for a reference the server
+                        -- could not resolve: it may not know the schema (a table
+                        -- written without one), and the name is then all it has.
+                        referenced_schema_name AS dependency_schema,
+                        referenced_entity_name AS dependency_entity,
+                        -- The server could not resolve this reference: the object
+                        -- it names is not there (a dropped table, a temporary
+                        -- table that only exists while the module runs, an object
+                        -- of a database that is not on this server).
+                        CASE WHEN referenced_id IS NULL THEN 1 ELSE 0 END AS is_unresolved
+                    FROM sys.dm_sql_referenced_entities(@objectName, N'OBJECT')
+                    WHERE referenced_entity_name IS NOT NULL
+                      AND referenced_entity_name != '' AND referenced_minor_id = 0
+                      -- Objects only: a user-defined type (6) or an XML schema collection (10)
+                      -- that a parameter or a column uses is not code or a table to follow.
+                      AND referenced_class = 1
+                      -- An ambiguous reference the server could not resolve is a method call
+                      -- (xml.value(), hierarchyid.GetAncestor()...), not an object.
+                      AND NOT (is_ambiguous = 1 AND referenced_id IS NULL);
+                    SET @marker = N'OK';
+                END TRY
+                BEGIN CATCH
+                    SET @marker = N'ERR';
+                END CATCH;
+                SELECT @marker AS marker;
                 ${wantsDefinition ? "SELECT OBJECT_DEFINITION(OBJECT_ID(@objectName)) AS definition;" : ''}
             `, { objectName: qualifiedName });
 
-            dmvRows = result.recordset;
-            definition = result.recordsets?.[1]?.[0]?.definition || null;
+            const sets = result.recordsets || [];
+            const rows = sets[0] || result.recordset || [];
+            const marker = sets[1] && sets[1][0] ? sets[1][0].marker : null;
+            const definitionRow = sets[2] && sets[2][0] ? sets[2][0] : null;
+            // The server could not resolve every reference AND produced no row
+            // at all (an encrypted module, for one): nothing is known of this
+            // object, and the parser takes over.
+            if (marker === 'ERR' && rows.length === 0) {
+                dmvRows = null;
+                depsFailed = true;
+                measured.depsFailed = true;
+            } else {
+                dmvRows = rows;
+            }
+            definition = definitionRow ? definitionRow.definition || null : null;
             measured.queryMs = IndexBuildStats.now() - queryStart;
         } catch {
             measured.queryMs = IndexBuildStats.now() - queryStart;
@@ -944,6 +1043,28 @@ class IndexService {
         // The dependencies of this object.
         if (dmvRows) {
             for (const row of dmvRows) {
+                if (row.is_unresolved) {
+                    // The server could not resolve this reference: the object
+                    // it names is not there - a table that was dropped, a
+                    // temporary table that only exists while the module runs,
+                    // an object of a database that is not on this server. It
+                    // is not a dependency of this object (it does not exist),
+                    // but it is what is missing from the object's references,
+                    // and it is kept apart so the UI can tell the two cases
+                    // apart: a table of THIS database that is really gone,
+                    // and a reference to another database.
+                    // The name is not always known: a table written without
+                    // its schema is named by the entity alone.
+                    const name = this._dependencyName(row, catalog) || IndexService._unresolvedName(row);
+                    if (name) {
+                        unresolvedRefs.push({
+                            name,
+                            database: row.dependency_database || null,
+                            local: IndexService._isSameDatabase(row.dependency_database, database)
+                        });
+                    }
+                    continue;
+                }
                 const dependency = this._dependencyName(row, catalog);
                 if (!dependency) continue;
                 dependencies.push({
@@ -974,7 +1095,7 @@ class IndexService {
         }
 
         if (stats) stats.recordObject(measured);
-        return { dependencies, depsFailed, depsApproximate, definitionHash: wantsDefinition && definition ? IndexService._hash(definition) : null };
+        return { dependencies, depsFailed, depsApproximate, unresolvedRefs, definitionHash: wantsDefinition && definition ? IndexService._hash(definition) : null };
     }
 
     /**

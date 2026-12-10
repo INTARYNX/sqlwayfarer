@@ -299,7 +299,10 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			const before = await service.peekIndex(DB);
 			const status = await service.getIndexStatus(DB);
 			assert.strictEqual(status.state, 'stale');
-			assert.deepStrictEqual(status.changes, { modified: ['Sales.vOrderTotals'], added: [], removed: [] });
+			// The procedure whose reference the server could not resolve is
+			// analyzed again on every update: the table it names may have been
+			// created since, without the procedure itself changing at all.
+			assert.deepStrictEqual(status.changes, { modified: ['dbo.uspBrokenReference', 'Sales.vOrderTotals'], added: [], removed: [] });
 			assert.strictEqual((await service.peekIndex(DB)).lastFullIndex, before.lastFullIndex);
 			assert.strictEqual((await service.getIndexStatus(DB)).state, 'stale', 'still stale: nothing updated it');
 		});
@@ -317,7 +320,7 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			await inScratch('CREATE VIEW dbo.vExtra AS SELECT ID FROM dbo.Employees');
 			const status = await service.getIndexStatus(DB);
 			assert.strictEqual(status.state, 'stale');
-			assert.deepStrictEqual(status.changes, { modified: [], added: ['dbo.vExtra'], removed: [] });
+			assert.deepStrictEqual(status.changes, { modified: ['dbo.uspBrokenReference'], added: ['dbo.vExtra'], removed: [] });
 			const rebuilt = await service.forceReindex(DB);
 			assert.ok(rebuilt.objects['dbo.vExtra']);
 			assert.strictEqual((await service.getIndexStatus(DB)).state, 'ready');
@@ -409,7 +412,13 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 			const byName = Object.fromEntries(deps.referencedBy.map(r => [r.referencing_object, r]));
 
 			assert.deepStrictEqual(byName.uspBrokenReference.operations, ['SELECT'], 'the table it uses is still known');
-			assert.ok(deps.incompleteObjects >= 1, 'the object that the server could not resolve is counted');
+			// The reference it could not resolve is named, and told apart from
+			// the objects whose references are not known at all.
+			assert.strictEqual(deps.incompleteObjects, 0, 'the object is not left out of the lists');
+			assert.ok(deps.unresolvedObjects >= 1, 'the object that references a table that no longer exists is counted');
+			const unresolved = deps.unresolvedList.find(o => o.name === 'dbo.uspBrokenReference');
+			assert.ok(unresolved, 'the object is named');
+			assert.ok(unresolved.references.includes('dbo.TableThatIsGone'), 'the missing table is named');
 		});
 	});
 });

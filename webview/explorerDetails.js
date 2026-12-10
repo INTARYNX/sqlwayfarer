@@ -550,13 +550,14 @@ class ExplorerDetailsMethods {
             html += '<p>No objects reference this object.</p>';
         }
 
-        // The objects the server could not resolve the references of (they
-        // call something that no longer exists) are the ones that can be
-        // missing from the lists above: the extension says so, instead of
-        // leaving a silent hole.
+        // The references the server could not resolve. Three cases, told
+        // apart because they are not the same problem: nothing known at all,
+        // a reference to a table of THIS database that is really gone, and a
+        // reference to another database (a temporary table, a database that is
+        // not on this server) - which says nothing about this database.
         const incomplete = dependencies.incompleteObjects || 0;
         if (incomplete > 0) {
-            html += `<p class="placeholder-text">${incomplete} object${incomplete > 1 ? 's' : ''} of this database reference${incomplete > 1 ? '' : 's'} something that no longer exists (a dropped table, a database that is not on this server). The server cannot resolve their references, so ${incomplete > 1 ? 'they are' : 'it is'} missing from the lists above. <button class="link-btn" data-index-action="build">Update index</button></p>`;
+            html += `<p class="placeholder-text">${incomplete} object${incomplete > 1 ? 's' : ''} of this database: the server could not resolve ${incomplete > 1 ? 'their' : 'its'} references at all (an encrypted module, or a database that cannot be read). Nothing is known of ${incomplete > 1 ? 'them' : 'it'}, so ${incomplete > 1 ? 'they are' : 'it is'} missing from the lists above. <button class="link-btn" data-index-action="build">Update index</button></p>`;
             const names = (dependencies.incompleteList || []).map(object => {
                 const how = object.approximate ? 'tables read from its code' : 'no dependency known';
                 return `<li>${this.escapeHtml(object.name)} <small>(${this.escapeHtml(object.type)}, ${how})</small></li>`;
@@ -564,7 +565,34 @@ class ExplorerDetailsMethods {
             if (names.length > 0) html += `<details><summary>Show ${incomplete > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
         }
 
+        // A table of this database that no longer exists: the other references
+        // of the object are known, only that one is not.
+        const unresolved = dependencies.unresolvedObjects || 0;
+        if (unresolved > 0) {
+            html += `<p class="placeholder-text">${unresolved} object${unresolved > 1 ? 's' : ''} of this database reference${unresolved > 1 ? '' : 's'} a table that no longer exists. Everything else they reference is known. <button class="link-btn" data-index-action="build">Update index</button></p>`;
+            const names = (dependencies.unresolvedList || []).map(object => this._unresolvedItem(object));
+            if (names.length > 0) html += `<details><summary>Show ${unresolved > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
+        }
+
+        // A reference to another database: a temporary table that only exists
+        // while the module runs, or an object of a database that is not on
+        // this server. Nothing is wrong with this database - the reference
+        // simply cannot be resolved here.
+        const external = dependencies.externalUnresolvedObjects || 0;
+        if (external > 0) {
+            html += `<p class="placeholder-text">${external} object${external > 1 ? 's' : ''} reference${external > 1 ? '' : 's'} an object of another database that this server cannot resolve (a temporary table that only exists while the module runs, or a database that is not on this server). Nothing is wrong with this database - those references are simply not known here.</p>`;
+            const names = (dependencies.externalUnresolvedList || []).map(object => this._unresolvedItem(object));
+            if (names.length > 0) html += `<details><summary>Show ${external > 1 ? 'them' : 'it'}</summary><ul>${names.join('')}</ul></details>`;
+        }
+
         return html;
+    }
+
+    // One line of the "references it could not resolve" lists: the object,
+    // its type, and the names the server could not resolve.
+    _unresolvedItem(object) {
+        const references = (object.references || []).join(', ');
+        return `<li>${this.escapeHtml(object.name)} <small>(${this.escapeHtml(object.type)}, ${this.escapeHtml(references)})</small></li>`;
     }
 
     // A dependency living in another database is a link: clicking it opens

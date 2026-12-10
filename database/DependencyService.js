@@ -182,7 +182,13 @@ class DependencyService {
             await this._attachReferencingOperations(database, referers);
 
             const incompleteList = this._listIncomplete(index);
-            return { dependsOn, referencedBy, incompleteObjects: incompleteList.length, incompleteList };
+            const unresolved = this._listUnresolved(index);
+            return {
+                dependsOn, referencedBy,
+                incompleteObjects: incompleteList.length, incompleteList,
+                unresolvedObjects: unresolved.local.length, unresolvedList: unresolved.local,
+                externalUnresolvedObjects: unresolved.external.length, externalUnresolvedList: unresolved.external
+            };
         } catch (error) {
             console.error('Error getting dependencies:', error);
             return { dependsOn: [], referencedBy: [] };
@@ -208,6 +214,34 @@ class DependencyService {
             });
         }
         return list.sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    // The references the server could not resolve, told apart - they are not
+    // the same problem:
+    //   - a reference to an object of THIS database that the server cannot
+    //     find: the table it names is really gone (it was dropped, or it was
+    //     never created). That is a hole in THIS database.
+    //   - a reference to another database: a temporary table that only exists
+    //     while the module runs, or an object of a database that is not on
+    //     this server. The object of this database is perfectly fine - its
+    //     reference to the other database simply cannot be resolved here.
+    // The two are counted apart, so a database whose procedures call into
+    // tempdb is not reported as a database full of broken references.
+    _listUnresolved(index) {
+        const local = [];
+        const external = [];
+        if (!index?.objects) return { local, external };
+        for (const [key, obj] of Object.entries(index.objects)) {
+            const refs = obj.unresolvedRefs || [];
+            if (refs.length === 0) continue;
+            const base = { name: obj.qualifiedName || key, type: this._getTypeFromCode(obj.type) };
+            const localRefs = refs.filter(ref => ref.local).map(ref => ref.name);
+            const externalRefs = refs.filter(ref => !ref.local).map(ref => ref.name);
+            if (localRefs.length > 0) local.push({ ...base, references: localRefs });
+            if (externalRefs.length > 0) external.push({ ...base, references: externalRefs });
+        }
+        const sort = list => list.sort((a, b) => a.name.localeCompare(b.name));
+        return { local: sort(local), external: sort(external) };
     }
 
     // Whether a dependency of an object is the selected one. A dependency

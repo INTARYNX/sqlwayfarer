@@ -125,6 +125,46 @@ suite('DependencyService.getDependencies', () => {
 		]);
 	});
 
+	test('a reference the server could not resolve to a table of this database is told apart', async () => {
+		// The table it names is really gone (it was dropped, or it was never
+		// created): that is a hole in THIS database, and it is said as such.
+		const service = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', dependencies: [] },
+			'dbo.uspGone': {
+				name: 'uspGone', schema: 'dbo', qualifiedName: 'dbo.uspGone', type: 'P', dependencies: ['dbo.Orders'],
+				unresolvedRefs: [{ name: 'dbo.t_Gone', database: 'MyDb', local: true }]
+			}
+		});
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(result.incompleteObjects, 0, 'the object is not left out of the lists');
+		assert.strictEqual(result.unresolvedObjects, 1);
+		assert.deepStrictEqual(result.unresolvedList, [
+			{ name: 'dbo.uspGone', type: 'Procedure', references: ['dbo.t_Gone'] }
+		]);
+		assert.strictEqual(result.externalUnresolvedObjects, 0);
+	});
+
+	test('a reference to another database is not a hole in this database', async () => {
+		// A temporary table that only exists while the procedure runs cannot be
+		// resolved by the server - but nothing is wrong with this database, and
+		// its objects are not counted among the broken ones.
+		const service = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', dependencies: [] },
+			'dbo.uspTmp': {
+				name: 'uspTmp', schema: 'dbo', qualifiedName: 'dbo.uspTmp', type: 'P', dependencies: ['dbo.Orders'],
+				unresolvedRefs: [{ name: 'tempdb.dbo.Tmp', database: 'tempdb', local: false }]
+			}
+		});
+		const result = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(result.unresolvedObjects, 0, 'a reference to another database is not a table of this one');
+		assert.strictEqual(result.externalUnresolvedObjects, 1);
+		assert.deepStrictEqual(result.externalUnresolvedList, [
+			{ name: 'dbo.uspTmp', type: 'Procedure', references: ['tempdb.dbo.Tmp'] }
+		]);
+	});
+
 	test('a local object whose name contains a dot stays local', async () => {
 		// 'dbo.my.table' has enough parts to look database-qualified, but it
 		// is an object of THIS database - the index knows it under that name.

@@ -46,9 +46,15 @@ function makeMockCm(depsByObject, options = {}) {
 					recordsets: [[], definition ? [{ definition }] : []]
 				};
 			}
+			// The query answers with the dependencies, then with the marker that
+			// says whether the server resolved them all (it could not, when one
+			// of them does not exist), then with the definition of the object.
+			// An object the server could not resolve at all (an encrypted module)
+			// answers with the marker ERR and no row.
+			const marker = options.dmvErrorFor && objectName === options.dmvErrorFor ? 'ERR' : 'OK';
 			return {
 				recordset: deps,
-				recordsets: [deps, definition ? [{ definition }] : []]
+				recordsets: [deps, [{ marker }], definition ? [{ definition }] : []]
 			};
 		}
 	};
@@ -169,6 +175,88 @@ suite('IndexService dependency analysis', () => {
 		}]);
 		assert.ok(approximateKeys.has('dbo.P1'), 'the object is flagged as an approximation, not as unknown');
 		assert.ok(!failedKeys.has('dbo.P1'), 'the object is not analyzed again for a server that will not answer');
+	});
+
+	test('a reference the server could not resolve does not lose the ones it did resolve', async () => {
+		// The server resolves the references of a module as a whole, and fails
+		// entirely (error 2020) when ONE of them cannot be resolved - a table
+		// that was dropped, a temporary table that only exists while the module
+		// runs, an object of a database that is not on this server. The rows it
+		// had already produced were lost with the query, so the references that
+		// ARE known disappeared too, and the object was counted among the ones
+		// the server "could not resolve".
+		const service = new IndexService(makeMockCm(
+			{
+				'[dbo].[P1]': [
+					{ dependency: 'dbo.T1', dependency_database: 'Db', dependency_id: 10 },
+					{ dependency: 'dbo.T_Gone', dependency_database: 'Db', dependency_id: null, is_unresolved: 1 }
+				]
+			},
+			{ dmvErrorFor: '[dbo].[P1]' }
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'T1', 'U'), makeObject('dbo', 'P1', 'P')]);
+		const { dependencies, failedKeys, approximateKeys, unresolvedRefs } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], null, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(dependencies, [{
+			object_name: '[dbo].[P1]', dependency: 'dbo.T1', type: 'P', dependency_database: 'Db'
+		}], 'the reference the server did resolve is kept');
+		assert.deepStrictEqual(unresolvedRefs['dbo.P1'], [
+			{ name: 'dbo.T_Gone', database: 'Db', local: true }
+		], 'the one it could not resolve is said, apart from the dependencies');
+		assert.ok(!failedKeys.has('dbo.P1'), 'the object is not left out of the lists');
+		assert.ok(!approximateKeys.has('dbo.P1'), 'its dependencies are the server\'s, not the parser\'s');
+	});
+
+	test('a reference to another database is not a hole in this database', async () => {
+		// A table of tempdb that only exists while the procedure runs cannot be
+		// resolved by the server: the reference is not a broken table of THIS
+		// database, and it says nothing about the objects of this database.
+		const service = new IndexService(makeMockCm(
+			{
+				'[dbo].[P1]': [
+					{ dependency: 'tempdb.dbo.Tmp', dependency_database: 'tempdb', dependency_database_name: 'tempdb', dependency_id: null, is_unresolved: 1 }
+				]
+			},
+			{ dmvErrorFor: '[dbo].[P1]' }
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'P1', 'P')]);
+		const { unresolvedRefs } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], null, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(unresolvedRefs['dbo.P1'], [
+			{ name: 'tempdb.dbo.Tmp', database: 'tempdb', local: false }
+		], 'the reference is to another database, not to this one');
+	});
+
+	test('a reference the server could not resolve is named even without its schema', async () => {
+		// A table written without its schema: the server does not know the
+		// schema either, so the name of the table is all it can say - and it
+		// is worth saying.
+		const service = new IndexService(makeMockCm(
+			{
+				'[dbo].[P1]': [
+					{ dependency: null, dependency_database: 'Db', dependency_database_name: null, dependency_id: null, is_unresolved: 1, dependency_schema: null, dependency_entity: 't_Gone' }
+				]
+			},
+			{ dmvErrorFor: '[dbo].[P1]' }
+		), null);
+		registerBuild(service, 'Db');
+
+		const catalog = service._buildCatalog([makeObject('dbo', 'P1', 'P')]);
+		const { unresolvedRefs } = await service._analyzeDependencies('Db', [
+			makeObject('dbo', 'P1', 'P')
+		], null, null, null, null, null, null, catalog);
+
+		assert.deepStrictEqual(unresolvedRefs['dbo.P1'], [
+			{ name: 't_Gone', database: 'Db', local: true }
+		]);
 	});
 
 	test('a table used without its schema is recovered too', async () => {
@@ -393,6 +481,30 @@ suite('IndexService incremental indexing', () => {
 		assert.strictEqual(cm.calls(), 1, 'the flagged entry must be re-analyzed despite its checksum matching');
 		assert.deepStrictEqual(index.objects['dbo.P1'].dependencies, ['dbo.T1']);
 		assert.ok(!index.objects['dbo.P1'].dependenciesIncomplete, 'a successful re-analysis clears the flag');
+	});
+
+	test('an entry whose reference to a table of this database could not be resolved is analyzed again', async () => {
+		// The table the procedure calls may have been created since, without
+		// the procedure itself changing at all: the cached "unresolved" answer
+		// must not be trusted forever.
+		const service0 = new IndexService(makeMockCm({}), null);
+		const objP1 = makeObject('dbo', 'P1', 'P');
+
+		const cachedIndex = {
+			database: 'Db', lastFullIndex: 'x', schemaChecksum: 'old',
+			objects: {
+				'dbo.P1': { ...service0._makeIndexEntry(objP1), dependencies: [], unresolvedRefs: [{ name: 'dbo.T1', database: 'Db', local: true }] }
+			}
+		};
+
+		const cm = makeMockCm({ '[dbo].[P1]': [{ dependency: 'dbo.T1', dependency_database: 'Db', dependency_id: 10 }] });
+		const service = new IndexService(cm, null);
+
+		const index = await service._updateIndexIncrementally('Db', cachedIndex, [objP1], 'new');
+
+		assert.strictEqual(cm.calls(), 1, 'the entry must be analyzed again despite its checksum matching');
+		assert.deepStrictEqual(index.objects['dbo.P1'].dependencies, ['dbo.T1']);
+		assert.deepStrictEqual(index.objects['dbo.P1'].unresolvedRefs, [], 'the reference resolves now');
 	});
 
 	test('no changes means zero database calls for dependencies', async () => {
@@ -864,7 +976,9 @@ suite('IndexService: a modified date is confirmed by the text of the module', ()
 				if (params) {
 					analyses++;
 					const text = state.text[params.objectName.replace(/[[\]]/g, '')];
-					return { recordset: [], recordsets: [[], text ? [{ definition: text }] : []] };
+					// The dependencies, then the marker (the server resolved them
+					// all), then the definition of the object.
+					return { recordset: [], recordsets: [[], [{ marker: 'OK' }], text ? [{ definition: text }] : []] };
 				}
 				if (query.includes('sys.sql_modules')) {
 					textReads++;
