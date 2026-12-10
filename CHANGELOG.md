@@ -4,6 +4,17 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.27] - 2026-12-10
+
+### Fixed
+
+- **Explorer: the objects whose references the server could not resolve are no longer counted as broken.** The server resolves the references of a module as a whole, and fails on the whole thing when one of them cannot be resolved - a table that was dropped, a temporary table that only exists while the module runs, an object of a database that is not on this server. The references it had already resolved were lost with the failed query, so the objects that call something that no longer exists were missing from the lists, and the message said how many there were without saying which. The references the server cannot resolve are now named, and told apart from each other: a table of THIS database that is really gone is a hole in this database, while a reference to another database (tempdb, a database that is not on this server) says nothing about the objects of this one - a database whose procedures call into tempdb is no longer reported as a database full of broken references. An object whose local reference is unresolved is analyzed again on every update of the index: the table it names may have been created since.
+
+### Added
+
+- **Table footprint: a table-valued function is part of the footprint.** A table-valued function (an inline one or a multi-statement one) returns rows, so it is read like a table: `FROM dbo.tvfOrders()` puts the function in the footprint, and the tables it reads come with it, the way a view is followed. It used to land in the "unresolved" list, as if it were a name the server could not resolve - it is a name the server knows very well. It is a node of its own in the graph and in the schema tab, drawn apart from the tables so it is never mistaken for one, and the data dictionary documents the columns of its result set.
+- **Table footprint: the references to another database are followed.** A procedure of one database can read and write the tables of another one (`OtherDb.dbo.Orders`), and the server resolves those references - they are real references, not holes. The footprint follows them now: what the other database reads is read there, its tables are part of the footprint named with the database they belong to, and the triggers that fire on them are followed - the trigger of the other database writes what it writes, in the other database. The index of the other database is read when it is already built on this computer, and is never built without being asked for: when it is missing, the panel says which databases are missing and offers to build their index, and the analysis runs again once it is built.
+
 ## [0.99.26] - 2026-12-08
 
 ### Added
