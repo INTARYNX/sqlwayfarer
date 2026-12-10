@@ -372,9 +372,12 @@ class DependencyService {
 
     /**
      * Resolves the real type of the dependencies that live in ANOTHER database.
-     * One query per target database, whatever the number of objects: the
-     * Explorer index only covers the database being browsed, so the type of a
-     * cross-database object is unknown until it is asked for in its own home.
+     * The index of that database answers first - it knows its own objects and
+     * costs nothing on the server - and the server is asked only for what the
+     * index does not know. One query per target database, whatever the number
+     * of objects: the Explorer index only covers the database being browsed,
+     * so the type of a cross-database object is unknown until it is asked for
+     * in its own home.
      *
      * Best-effort: an unreadable database (permissions, offline) leaves the
      * generic "Object" type - the dependency stays clickable. On the other
@@ -385,7 +388,6 @@ class DependencyService {
     async _resolveExternalTypes(entries) {
         const externals = (entries || []).filter(e => e.is_external && e.external_database);
         if (externals.length === 0) return;
-        if (!this._databaseService) return;
 
         const byDatabase = new Map();
         for (const entry of externals) {
@@ -397,26 +399,65 @@ class DependencyService {
         }
 
         for (const { database, names } of byDatabase.values()) {
-            let types = null;
-            try {
-                types = await this._databaseService.getObjectTypes(database, [...names]);
-            } catch (error) {
-                console.warn(`[DependencyService] Failed to resolve object types in ${database}:`, error.message);
-                continue; // unreadable database: keep "Object", the link stays valid
+            const wanted = [...names];
+            // The index of that database, when it is built on this computer: it
+            // knows the type of its own objects, and reading it costs nothing
+            // on the server - and it works even when the database itself
+            // cannot be read anymore.
+            const fromIndex = await this._typesFromIndex(database, wanted);
+            const types = { ...(fromIndex || {}) };
+            const known = new Set(Object.keys(types));
+            const missing = wanted.filter(name => !known.has(name.toLowerCase()));
+            // The objects the index does not know (an index older than the
+            // object): asked to the server, as before.
+            let liveAnswered = false;
+            if (missing.length > 0 && this._databaseService) {
+                try {
+                    const live = await this._databaseService.getObjectTypes(database, missing);
+                    liveAnswered = true;
+                    for (const [key, type] of Object.entries(live || {})) types[key] = type;
+                } catch (error) {
+                    console.warn(`[DependencyService] Failed to resolve object types in ${database}:`, error.message);
+                }
             }
             for (const entry of externals) {
                 if (entry.external_database.toLowerCase() !== database.toLowerCase()) continue;
                 const key = `${entry.schema_name}.${entry.object_name}`.toLowerCase();
                 if (types[key]) {
                     entry.referenced_object_type = types[key];
-                } else {
+                } else if (liveAnswered) {
                     // The database was read and the object is not in it: the
                     // database prefix was a false positive, the object is local.
                     entry.is_external = false;
                     entry.external_database = null;
                 }
+                // Otherwise the database could not be read: keep "Object", the
+                // link stays valid.
             }
         }
+    }
+
+    // The types of the objects of another database, read from its index when
+    // it is built: { 'schema.name': 'Table' }. null when there is no index
+    // for it, or when it knows none of the objects asked for.
+    async _typesFromIndex(database, names) {
+        if (!this._indexService || typeof this._indexService.peekIndex !== 'function') return null;
+        let index = null;
+        try {
+            index = await this._indexService.peekIndex(database);
+        } catch (error) {
+            console.warn(`[DependencyService] Could not read the index of ${database}:`, error.message);
+            return null;
+        }
+        if (!index || !index.objects) return null;
+        const wanted = new Set((names || []).map(name => String(name).toLowerCase()));
+        const types = {};
+        for (const entry of Object.values(index.objects)) {
+            const key = `${entry.schema}.${entry.name}`.toLowerCase();
+            if (!wanted.has(key)) continue;
+            types[key] = this._getTypeFromCode(entry.type);
+        }
+        return Object.keys(types).length > 0 ? types : null;
     }
 
     /**

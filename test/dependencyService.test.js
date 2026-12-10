@@ -165,6 +165,64 @@ suite('DependencyService.getDependencies', () => {
 		]);
 	});
 
+	test('the type of an object of another database is read from its index', async () => {
+		// The index of the other database knows its own objects: the server is
+		// not asked at all, and the type is known even when the database cannot
+		// be read anymore.
+		const service = new DependencyService();
+		service.setIndexService({
+			peekIndex: async (database) => database === 'OtherDb'
+				? { objects: { 'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U' } } }
+				: { objects: { 'dbo.vOrders': { name: 'vOrders', schema: 'dbo', qualifiedName: 'dbo.vOrders', type: 'V', dependencies: ['OtherDb.dbo.Orders'] } } }
+		});
+		service.setDatabaseService({
+			getObjectTypes: async () => { throw new Error('the server must not be asked'); }
+		});
+
+		const result = await service.getDependencies('MyDb', 'dbo.vOrders');
+
+		assert.strictEqual(result.dependsOn.length, 1);
+		assert.strictEqual(result.dependsOn[0].referenced_object_type, 'Table');
+		assert.strictEqual(result.dependsOn[0].is_external, true);
+	});
+
+	test('the index alone answers, even without a connection to the server', async () => {
+		// The index of the other database is enough: no DatabaseService is
+		// wired at all, and the type is still known.
+		const service = new DependencyService();
+		service.setIndexService({
+			peekIndex: async (database) => database === 'OtherDb'
+				? { objects: { 'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U' } } }
+				: { objects: { 'dbo.vOrders': { name: 'vOrders', schema: 'dbo', qualifiedName: 'dbo.vOrders', type: 'V', dependencies: ['OtherDb.dbo.Orders'] } } }
+		});
+
+		const result = await service.getDependencies('MyDb', 'dbo.vOrders');
+
+		assert.strictEqual(result.dependsOn.length, 1);
+		assert.strictEqual(result.dependsOn[0].referenced_object_type, 'Table');
+		assert.strictEqual(result.dependsOn[0].is_external, true);
+	});
+
+	test('an object the index of the other database does not know is asked to the server', async () => {
+		// The index may be older than the object: the server is asked for what
+		// the index does not know.
+		const service = new DependencyService();
+		service.setIndexService({
+			peekIndex: async (database) => database === 'OtherDb'
+				? { objects: {} }
+				: { objects: { 'dbo.vOrders': { name: 'vOrders', schema: 'dbo', qualifiedName: 'dbo.vOrders', type: 'V', dependencies: ['OtherDb.dbo.Orders'] } } }
+		});
+		const asked = [];
+		service.setDatabaseService({
+			getObjectTypes: async (database, names) => { asked.push({ database, names }); return { 'dbo.orders': 'Table' }; }
+		});
+
+		const result = await service.getDependencies('MyDb', 'dbo.vOrders');
+
+		assert.strictEqual(asked.length, 1, 'the server is asked for what the index does not know');
+		assert.strictEqual(result.dependsOn[0].referenced_object_type, 'Table');
+	});
+
 	test('a local object whose name contains a dot stays local', async () => {
 		// 'dbo.my.table' has enough parts to look database-qualified, but it
 		// is an object of THIS database - the index knows it under that name.
@@ -285,7 +343,7 @@ suite('DependencyService._resolveExternalTypes', () => {
 		assert.strictEqual(entries[0].referenced_object_type, 'Table');
 	});
 
-	test('does nothing without a database service', async () => {
+	test('without an index and without a database service, nothing is resolved', async () => {
 		const service = new DependencyService();
 		const entries = [{
 			is_external: true, external_database: 'OtherDb',

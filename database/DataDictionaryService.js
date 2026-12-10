@@ -1,5 +1,7 @@
 'use strict';
 
+const DependencyService = require('./DependencyService');
+
 // Builds a Markdown "data dictionary" of a whole database: every table, view,
 // procedure and function with columns, keys, parameters, dependencies and the
 // MS_Description extended properties maintained in the Comments tab.
@@ -29,11 +31,47 @@ class DataDictionaryService {
         const clean = (tableNames || []).map(n => (n || '').replace(/\[|\]/g, '')).filter(Boolean);
         if (clean.length === 0) return { tables: [] };
 
+        // The tables of this database, and the ones of another one: a name
+        // that names another database ('OtherDb.dbo.Orders') is read THERE,
+        // and comes back named the same way, so the caller always knows which
+        // database a table belongs to.
+        const local = await this._collectTablesDocOf(database, clean, null);
+        const found = new Set(local.tables.map(t => t.qualifiedName.toLowerCase()));
+        const externals = new Map();
+        for (const name of clean) {
+            if (found.has(name.toLowerCase())) continue;
+            const parsed = DependencyService.parseDependencyName(name);
+            if (!parsed.database) continue;
+            if (parsed.database.toLowerCase() === String(database || '').toLowerCase()) continue;
+            if (!externals.has(parsed.database)) externals.set(parsed.database, new Set());
+            externals.get(parsed.database).add(`${parsed.schema || 'dbo'}.${parsed.object}`);
+        }
+
+        const tables = [...local.tables];
+        for (const [externalDatabase, names] of externals) {
+            try {
+                const doc = await this._collectTablesDocOf(externalDatabase, [...names], externalDatabase);
+                tables.push(...doc.tables);
+            } catch (error) {
+                // The other database cannot be read: its tables are shown
+                // without their columns, rather than not at all.
+                console.warn(`[DataDictionaryService] Could not read ${externalDatabase}: ${error.message}`);
+            }
+        }
+        tables.sort((a, b) => a.qualifiedName.localeCompare(b.qualifiedName));
+        return { tables };
+    }
+
+    // The documentation of a set of tables of ONE database. `prefix` is the
+    // name of another database, when the tables belong to it: their cards are
+    // then named 'OtherDb.dbo.Orders'.
+    async _collectTablesDocOf(database, names, prefix = null) {
+        if (!names || names.length === 0) return { tables: [] };
         const cm = this._connectionManager;
         // Parameterised IN list: @t0, @t1, … matched against schema.table.
-        const placeholders = clean.map((_, i) => `@t${i}`).join(', ');
+        const placeholders = names.map((_, i) => `@t${i}`).join(', ');
         const params = {};
-        clean.forEach((n, i) => { params[`t${i}`] = n; });
+        names.forEach((n, i) => { params[`t${i}`] = n; });
         // A table-valued function is read like a table: it is documented
         // the same way, with the columns of its result set.
         const filter = `(o.type = 'U' OR o.type IN ('IF', 'TF')) AND s.name + '.' + o.name IN (${placeholders})`;
@@ -92,21 +130,24 @@ class DataDictionaryService {
             objects: objectsResult.recordset,
             columns: columnsResult.recordset,
             primaryKeys: pkResult.recordset,
-            foreignKeys: fkResult.recordset
+            foreignKeys: fkResult.recordset,
+            prefix
         });
     }
 
     // Pure assembly of the scoped table-doc recordsets into per-table cards.
-    static assembleTablesDoc({ objects, columns, primaryKeys, foreignKeys }) {
+    static assembleTablesDoc({ objects, columns, primaryKeys, foreignKeys, prefix = null }) {
         const byKey = {};
         const tables = [];
+        // A table of another database is named with it: 'OtherDb.dbo.Orders'.
+        const nameOf = (schema, object) => prefix ? `${prefix}.${schema}.${object}` : `${schema}.${object}`;
         for (const o of objects) {
-            const qualifiedName = `${o.schema_name}.${o.object_name}`;
+            const qualifiedName = nameOf(o.schema_name, o.object_name);
             const entry = { qualifiedName, description: o.description || '', columns: [], primaryKey: [], foreignKeys: [] };
             byKey[qualifiedName.toLowerCase()] = entry;
             tables.push(entry);
         }
-        const find = row => byKey[`${row.schema_name}.${row.object_name}`.toLowerCase()];
+        const find = row => byKey[nameOf(row.schema_name, row.object_name).toLowerCase()];
 
         for (const pk of primaryKeys) { const e = find(pk); if (e) e.primaryKey.push(pk.column_name); }
         const fkByCol = {};

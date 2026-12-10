@@ -90,6 +90,137 @@ suite('WriteFootprintService: a table-valued function', () => {
 	});
 });
 
+// A reference to another database is resolved in the index of THAT
+// database: the tables it reads are read there, and they are part of the
+// footprint, named with the database they belong to.
+suite('WriteFootprintService: a reference to another database', () => {
+	const externalIndex = () => ({
+		objects: {
+			'dbo.Orders': obj('dbo.Orders', 'U'),
+			'dbo.Customers': obj('dbo.Customers', 'U'),
+			'dbo.uspOther': obj('dbo.uspOther', 'P', { dependencies: ['dbo.Customers'] })
+		}
+	});
+
+	const indexWith = dependencies => ({ objects: { 'app.P': obj('app.P', 'P', { dependencies }) } });
+
+	test('the table of the other database is in the footprint, named with its database', () => {
+		const r = WriteFootprintService.analyzeFootprint({
+			index: indexWith(['OtherDb.dbo.Orders']),
+			triggers: [], target: 'app.P',
+			currentDatabase: 'AppDb', externalIndexes: { OtherDb: externalIndex() }
+		});
+		const t = r.tables.find(x => x.qualifiedName === 'OtherDb.dbo.Orders');
+		assert.ok(t, 'the table of the other database is in the footprint');
+		assert.strictEqual(t.database, 'OtherDb');
+		assert.strictEqual(t.access, 'read');
+	});
+
+	test('what it reads is read in its own database', () => {
+		const r = WriteFootprintService.analyzeFootprint({
+			index: indexWith(['OtherDb.dbo.uspOther']),
+			triggers: [], target: 'app.P',
+			currentDatabase: 'AppDb', externalIndexes: { OtherDb: externalIndex() }
+		});
+		const c = r.tables.find(x => x.qualifiedName === 'OtherDb.dbo.Customers');
+		assert.ok(c, 'the table the other procedure reads is in the footprint');
+		assert.strictEqual(c.database, 'OtherDb');
+	});
+
+	test('without the index of the other database, the reference stays unresolved', () => {
+		const r = WriteFootprintService.analyzeFootprint({
+			index: indexWith(['OtherDb.dbo.Orders']),
+			triggers: [], target: 'app.P', currentDatabase: 'AppDb'
+		});
+		assert.deepStrictEqual(r.unresolved, ['otherdb.dbo.orders']);
+		assert.strictEqual(r.tables.length, 0);
+	});
+
+	test('a write to a table of the other database is a write, not a read', () => {
+		// The write comes from the column lineage (the parser says what is
+		// written): the name is resolved in the database it belongs to, the
+		// way a read is.
+		const r = WriteFootprintService.analyzeFootprint({
+			index: { objects: { 'app.P': obj('app.P', 'P', {
+				columnRefs: { 'OtherDb.dbo.Orders': { total: { write: true } } },
+				tableWrites: ['OtherDb.dbo.Orders'],
+				dependencies: ['OtherDb.dbo.Orders']
+			}) } },
+			triggers: [], target: 'app.P',
+			currentDatabase: 'AppDb', externalIndexes: { OtherDb: externalIndex() }
+		});
+		const t = r.tables.find(x => x.qualifiedName === 'OtherDb.dbo.Orders');
+		assert.ok(t, `tables: ${r.tables.map(x => x.qualifiedName).join(', ')}`);
+		assert.strictEqual(t.access, 'write');
+		assert.strictEqual(t.database, 'OtherDb');
+		assert.deepStrictEqual(r.unresolved, [], 'the reference is resolved, not unresolved');
+	});
+
+	test('the trigger of the other database fires, and what it writes comes with it', () => {
+		const otherIndex = {
+			objects: {
+				'dbo.Orders': obj('dbo.Orders', 'U'),
+				'dbo.Audit': obj('dbo.Audit', 'U'),
+				'dbo.trgOrders': obj('dbo.trgOrders', 'TR', {
+					columnRefs: { 'dbo.Audit': { what: { write: true } } },
+					dependencies: ['dbo.Audit']
+				})
+			}
+		};
+		const r = WriteFootprintService.analyzeFootprint({
+			index: { objects: { 'app.P': obj('app.P', 'P', {
+				columnRefs: { 'OtherDb.dbo.Orders': { total: { write: true } } },
+				tableWrites: ['OtherDb.dbo.Orders'],
+				dependencies: ['OtherDb.dbo.Orders']
+			}) } },
+			triggers: [{ trigger: 'OtherDb.dbo.trgOrders', parentTable: 'OtherDb.dbo.Orders', disabled: false, events: ['insert'] }],
+			target: 'app.P',
+			currentDatabase: 'AppDb', externalIndexes: { OtherDb: otherIndex }
+		});
+		const audit = r.tables.find(x => x.qualifiedName === 'OtherDb.dbo.Audit');
+		assert.ok(audit, `tables: ${r.tables.map(x => x.qualifiedName).join(', ')}`);
+		assert.strictEqual(audit.database, 'OtherDb');
+		assert.ok(r.triggersFired.includes('OtherDb.dbo.trgOrders'), `triggers: ${r.triggersFired.join(', ')}`);
+	});
+});
+
+// The index of another database is read when it is built on this
+// computer, and never built here: a database whose index is missing is
+// said, so the panel can offer to build it.
+suite('WriteFootprintService: the index of another database', () => {
+	function makeService(indexes) {
+		return new WriteFootprintService(null, {
+			peekIndex: async (database) => indexes[database] || null
+		}, null);
+	}
+
+	const indexReferencing = () => ({
+		objects: { 'app.P': obj('app.P', 'P', { dependencies: ['OtherDb.dbo.Orders'] }) }
+	});
+
+	test('a database whose index is built is used', async () => {
+		const service = makeService({ OtherDb: { objects: {} } });
+		const { indexes, missing } = await service._collectExternalIndexes('AppDb', indexReferencing());
+		assert.deepStrictEqual(missing, []);
+		assert.ok(indexes.has('OtherDb'), 'the index is there');
+	});
+
+	test('a database whose index is not built is said, not built', async () => {
+		const service = makeService({});
+		const { indexes, missing } = await service._collectExternalIndexes('AppDb', indexReferencing());
+		assert.deepStrictEqual(missing, ['OtherDb']);
+		assert.strictEqual(indexes.size, 0, 'nothing is resolved without the index');
+	});
+
+	test('the database being analyzed is not one of its own references', async () => {
+		const service = makeService({});
+		const index = { objects: { 'app.P': obj('app.P', 'P', { dependencies: ['AppDb.dbo.Orders'] }) } };
+		const { indexes, missing } = await service._collectExternalIndexes('AppDb', index);
+		assert.deepStrictEqual(missing, []);
+		assert.strictEqual(indexes.size, 0);
+	});
+});
+
 suite('WriteFootprintService.analyzeFootprint', () => {
 	test('returns not found for an unknown object', () => {
 		const r = WriteFootprintService.analyzeFootprint({ index: makeIndex(), triggers, target: 'app.Nope' });

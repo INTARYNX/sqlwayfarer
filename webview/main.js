@@ -184,6 +184,14 @@ class MessageHandler {
                 if (window.footprintManager) window.footprintManager.onDocResult(message);
                 break;
 
+            case 'footprintIndexBuilt':
+                if (window.footprintManager) window.footprintManager.onIndexBuilt(message);
+                break;
+
+            case 'footprintIndexProgress':
+                if (window.footprintManager) window.footprintManager.onIndexProgress(message);
+                break;
+
             case 'relatedTablesResult':
                 if (window.footprintManager) window.footprintManager.onRelatedTablesResult(message);
                 break;

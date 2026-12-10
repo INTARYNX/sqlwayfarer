@@ -1,6 +1,7 @@
 'use strict';
 
 const IndexResolver = require('./IndexResolver');
+const DependencyService = require('./DependencyService');
 
 // Computes the *effective write footprint* of a programmable object (stored
 // procedure, function, view, trigger): every table it reads or writes, followed
@@ -31,18 +32,113 @@ class WriteFootprintService {
 
     // Live entry point: pulls the cached index and a fresh trigger→parent map,
     // then delegates to the pure analyzer.
+    //
+    // The databases this one references are read too, when their index is
+    // already built: a reference to another database is resolved in the index
+    // of that database, and the objects it reads are followed there. The index
+    // of another database is never built here - an index is built when the
+    // user asks for it - so a database whose index is missing is simply not
+    // resolved, and the reference stays reported as unresolved.
     async analyze(database, objectName) {
         const index = await this._indexService.requireIndex(database);
         const triggers = await this._getTriggerParents(database);
         const synonyms = await this._getSynonyms(database);
-        const footprint = WriteFootprintService.analyzeFootprint({ index, triggers, synonyms, target: objectName });
+        const { indexes: externals, missing } = await this._collectExternalIndexes(database, index);
+
+        // The triggers of the other databases, named the way the footprint
+        // shows their tables: 'OtherDb.dbo.Orders'.
+        const externalTriggers = [];
+        for (const externalDatabase of externals.keys()) {
+            const external = await this._getTriggerParents(externalDatabase);
+            for (const t of external) {
+                externalTriggers.push({
+                    ...t,
+                    trigger: `${externalDatabase}.${t.trigger}`,
+                    parentTable: `${externalDatabase}.${t.parentTable}`
+                });
+            }
+        }
+
+        const footprint = WriteFootprintService.analyzeFootprint({
+            index,
+            triggers: [...triggers, ...externalTriggers],
+            synonyms,
+            target: objectName,
+            currentDatabase: database,
+            externalIndexes: Object.fromEntries(externals)
+        });
         if (footprint.found && footprint.tables.length > 0) {
             const allFks = await this._databaseService.getForeignKeys(database);
+            // The foreign keys of the other databases, named the same way.
+            for (const [externalDatabase] of externals) {
+                const external = await this._databaseService.getForeignKeys(externalDatabase);
+                for (const fk of external) {
+                    allFks.push({
+                        ...fk,
+                        fkName: `${externalDatabase}.${fk.fkName}`,
+                        fromTable: `${externalDatabase}.${fk.fromTable}`,
+                        toTable: `${externalDatabase}.${fk.toTable}`
+                    });
+                }
+            }
             footprint.relationships = WriteFootprintService.foreignKeysAmong(allFks, footprint.tables);
         } else {
             footprint.relationships = [];
         }
+        // The databases this one references whose index is not built: their
+        // objects are not resolved, and the UI says so.
+        footprint.missingIndexes = missing;
         return footprint;
+    }
+
+    // The other databases the objects of this one reference, with their index
+    // when it is already built on this computer. The databases are followed
+    // one level deeper (an object of another database may reference a third
+    // one), up to a bound: the traversal stays bounded.
+    async _collectExternalIndexes(database, index) {
+        const found = new Map();
+        const missing = [];
+        const seen = new Set([String(database || '').toLowerCase()]);
+        const queue = [index];
+        while (queue.length > 0 && found.size < WriteFootprintService.MAX_EXTERNAL_DATABASES) {
+            const current = queue.shift();
+            for (const name of WriteFootprintService._externalDatabasesOf(current, database)) {
+                const key = name.toLowerCase();
+                if (seen.has(key)) continue;
+                seen.add(key);
+                let external = null;
+                try {
+                    external = await this._indexService.peekIndex(name);
+                } catch (error) {
+                    console.warn(`[WriteFootprintService] Could not read the index of ${name}: ${error.message}`);
+                }
+                if (!external) {
+                    // The index of that database is not built on this computer:
+                    // its objects are not resolved, and the UI says so.
+                    if (!missing.some(m => m.toLowerCase() === key)) missing.push(name);
+                    continue;
+                }
+                found.set(name, external);
+                queue.push(external);
+            }
+        }
+        return { indexes: found, missing };
+    }
+
+    // The databases the objects of an index reference, apart from the one the
+    // index belongs to.
+    static _externalDatabasesOf(index, currentDatabase) {
+        const names = new Set();
+        const objects = (index && index.objects) ? index.objects : {};
+        for (const obj of Object.values(objects)) {
+            for (const dep of obj.dependencies || []) {
+                const parsed = DependencyService.parseDependencyName(dep);
+                if (!parsed.database) continue;
+                if (String(parsed.database).toLowerCase() === String(currentDatabase || '').toLowerCase()) continue;
+                names.add(parsed.database);
+            }
+        }
+        return [...names];
     }
 
     // Keep only FK edges whose both endpoints are in the footprint (pure).
@@ -135,25 +231,117 @@ class WriteFootprintService {
         return ops.some(op => events.includes(op));
     }
 
-    // What a name written in a module points at: { table }, { view }, or null.
-    // A synonym is followed once to the object it stands for.
-    static _locate(key, schema, resolver, synonyms, viaSynonym = false) {
-        const found = resolver.resolveTable(key, schema);
-        if (found && found.type === 'U') return { table: found };
-        // A table-valued function: it is read like a table, so it is a node of
-        // the footprint in its own right.
-        if (found && WriteFootprintService._isTableFunction(found.type)) return { function: found };
-        const code = found ? null : resolver.resolveCode(key, schema);
-        if (code && code.type === 'V') return { view: code };
+    // What a name written in a module points at: { table }, { function },
+    // { view }, or null - with the database it was found in. A synonym is
+    // followed once to the object it stands for.
+    static _locate(key, schema, scope, synonyms, scopes = null, viaSynonym = false) {
+        const found = WriteFootprintService._locateIn(key, schema, scope, scopes);
+        if (found) return found;
         if (viaSynonym) return null;
         const base = WriteFootprintService._synonymTarget(key, schema, synonyms);
-        return base ? WriteFootprintService._locate(base, schema, resolver, synonyms, true) : null;
+        return base ? WriteFootprintService._locate(base, schema, scope, synonyms, scopes, true) : null;
     }
 
-    // The tables behind a view, through the views it is made of. A view over
-    // several tables stands for all of them unless the columns written say which. (A view
-    // with an INSTEAD OF trigger is handled before: the trigger is the write.)
-    static _baseTables(view, resolver) {
+    // The object a name points at, and the scope it lives in. The name is
+    // resolved in the database of the module that writes it - the way SQL
+    // Server resolves it inside a module - and a name qualified with another
+    // database is resolved in the scope of THAT database, when its index is
+    // known.
+    static _locateIn(key, schema, scope, scopes) {
+        const table = scope.resolver.resolveTable(key, schema);
+        if (table) {
+            const asTable = WriteFootprintService._asTableLike(table, scope);
+            if (asTable) return asTable;
+        }
+        const code = scope.resolver.resolveCode(key, schema);
+        if (code && code.type === 'V') return { view: code, scope };
+        if (!scopes) return null;
+        // A name qualified with another database: it is resolved there.
+        const parsed = DependencyService.parseDependencyName(key);
+        if (!parsed.database) return null;
+        const target = scopes.get(parsed.database.toLowerCase());
+        if (!target) return null;
+        const qualified = `${parsed.schema || 'dbo'}.${parsed.object}`;
+        const externalTable = target.resolver.resolveTable(qualified, null);
+        if (externalTable) {
+            const asTable = WriteFootprintService._asTableLike(externalTable, target);
+            if (asTable) return asTable;
+        }
+        const externalCode = target.resolver.resolveCode(qualified, null);
+        if (externalCode && externalCode.type === 'V') return { view: externalCode, scope: target };
+        return null;
+    }
+
+    // A table, or a table-valued function: both are read like a table, and
+    // both are a node of the footprint in their own right.
+    static _asTableLike(entry, scope) {
+        if (entry.type === 'U') return { table: entry, scope };
+        if (WriteFootprintService._isTableFunction(entry.type)) return { function: entry, scope };
+        return null;
+    }
+
+    // The objects of one database, and the way a name is resolved in it.
+    static _makeScope(database, objects, isCurrent) {
+        return {
+            database: database || null,
+            isCurrent: !!isCurrent,
+            objects: objects || {},
+            // A table-valued function resolves as a table-like object: it is
+            // read like one (FROM dbo.tvf()) and it is a node of the footprint.
+            resolver: new IndexResolver(objects || {}, type => type === 'U' || WriteFootprintService._isTableFunction(type))
+        };
+    }
+
+    // The object a reference names, and the database it lives in. A name
+    // that matches an object of the scope as-is is that object - even when it
+    // has enough parts to look database-qualified (an object whose own name
+    // contains dots). Otherwise a three-part name may name an object of
+    // ANOTHER database, which is resolved in the scope of that database.
+    static _resolveAcross(scopes, scope, name) {
+        const direct = scope.resolver.resolve(name);
+        if (direct) return { scope, entry: direct };
+        const parsed = DependencyService.parseDependencyName(name);
+        if (!parsed.database) return null;
+        const target = scopes.get(parsed.database.toLowerCase());
+        if (!target) return null;
+        const entry = target.resolver.resolve(`${parsed.schema || 'dbo'}.${parsed.object}`);
+        return entry ? { scope: target, entry } : null;
+    }
+
+    // The entry of an object of another database, named the way the footprint
+    // shows it: 'OtherDb.dbo.Orders', so it is never mistaken for an object
+    // of the database being analyzed.
+    static _qualified(scope, entry) {
+        if (!scope || scope.isCurrent || !scope.database) return entry;
+        return { ...entry, qualifiedName: `${scope.database}.${entry.qualifiedName}`, database: scope.database };
+    }
+
+    // What a name points at, named the way the footprint shows it: the
+    // objects of another database keep their database in front of their name.
+    // The scope it was found in comes back too: what the object reads is
+    // read in ITS database.
+    static _qualifiedWhere(where, scope) {
+        if (!where) return where;
+        const out = {};
+        const s = where.scope || scope;
+        if (where.table) out.table = WriteFootprintService._qualified(s, where.table);
+        if (where.function) out.function = WriteFootprintService._qualified(s, where.function);
+        if (where.view) out.view = WriteFootprintService._qualified(s, where.view);
+        out.scope = s;
+        return out;
+    }
+
+    // A table-valued function (an inline one or a multi-statement one): it
+    // returns rows, so it is read like a table.
+    static _isTableFunction(type) {
+        return type === 'IF' || type === 'TF';
+    }
+
+    // The tables behind a view, or behind a table-valued function, through the
+    // views it is made of. A view over several tables stands for all of them
+    // unless the columns written say which. (A view with an INSTEAD OF
+    // trigger is handled before: the trigger is the write.)
+    static _baseTables(view, scope, scopes = {}) {
         const bases = new Map();
         const seen = new Set();
         const walk = (entry, depth) => {
@@ -161,10 +349,13 @@ class WriteFootprintService {
             if (seen.has(key) || depth > 20) return;
             seen.add(key);
             for (const dep of entry.dependencies || []) {
-                const target = resolver.resolve(dep);
-                if (!target) continue;
-                if (target.type === 'U') bases.set(WriteFootprintService._clean(target.qualifiedName), target);
-                else if (target.type === 'V') walk(target, depth + 1);
+                // The reference is resolved in the database of the object that
+                // writes it - a table of another database is read there.
+                const found = WriteFootprintService._resolveAcross(scopes, scope, dep);
+                if (!found) continue;
+                const target = found.entry;
+                if (target.type === 'U') bases.set(WriteFootprintService._clean(target.qualifiedName), WriteFootprintService._qualified(found.scope, target));
+                else if (target.type === 'V') walk(WriteFootprintService._qualified(found.scope, target), depth + 1);
             }
         };
         walk(view, 0);
@@ -175,14 +366,15 @@ class WriteFootprintService {
     // says it: a view made of tables (not of other views) whose definition names
     // each written column of one of them. A column that is not named as such (an
     // alias, an INSERT without a column list, a DELETE) leaves the whole set.
-    static _baseTablesWithColumns(view, columns, resolver) {
+    static _baseTablesWithColumns(view, columns, scope) {
+        const resolver = scope.resolver;
         if (columns.length === 0) return null;
         const holders = [];
         for (const [key, refs] of Object.entries(view.columnRefs || {})) {
             const target = resolver.resolve(key) || resolver.resolveTable(key, view.schema);
             if (!target) continue;
             if (target.type !== 'U') return null;
-            holders.push({ table: target, columns: new Set(Object.keys(refs).map(c => c.toLowerCase())) });
+            holders.push({ table: WriteFootprintService._qualified(scope, target), columns: new Set(Object.keys(refs).map(c => c.toLowerCase())) });
         }
         const chosen = new Map();
         for (const column of columns) {
@@ -193,24 +385,20 @@ class WriteFootprintService {
         return [...chosen.values()];
     }
 
-    // A table-valued function (an inline one or a multi-statement one): it
-    // returns rows, so it is read like a table.
-    static _isTableFunction(type) {
-        return type === 'IF' || type === 'TF';
-    }
-
     static _isCodeType(type) {
         return ['P', 'FN', 'IF', 'TF', 'V', 'TR'].includes(type);
     }
 
     /**
-     * @param {object}   index     the cached index (index.objects map)
-     * @param {Array}    triggers  [{ trigger, parentTable, disabled }]
-     * @param {string}   target    qualified name of the object to analyze
-     * @param {number}   maxDepth  safety bound on the traversal depth
+     * @param {object}   index           the cached index (index.objects map)
+     * @param {Array}    triggers        [{ trigger, parentTable, disabled }]
+     * @param {string}   target          qualified name of the object to analyze
+     * @param {number}   maxDepth        safety bound on the traversal depth
+     * @param {object}   externalIndexes { database: index } of the other databases
+     * @param {string}   currentDatabase the database being analyzed
      * @returns {{ found, target, tables, triggersFired, unresolved, truncated }}
      */
-    static analyzeFootprint({ index, triggers = [], synonyms = {}, target, maxDepth = 50 }) {
+    static analyzeFootprint({ index, triggers = [], synonyms = {}, target, maxDepth = 50, externalIndexes = {}, currentDatabase = null }) {
         const objects = (index && index.objects) ? index.objects : {};
 
         // Name resolution: a qualified name is authoritative, an unqualified
@@ -220,7 +408,24 @@ class WriteFootprintService {
         // wrong triggers fire.
         // A table-valued function resolves as a table-like object: it is read
         // like one (FROM dbo.tvf()) and it is a node of the footprint.
-        const resolver = new IndexResolver(objects, type => type === 'U' || WriteFootprintService._isTableFunction(type));
+        //
+        // One scope per database: a reference is resolved in the database of
+        // the object that writes it, so what another database reads is read
+        // in THAT database - and a reference to another database is resolved
+        // in the scope of that database, when its index is known.
+        const scopes = new Map();
+        const addScope = (database, objectsOf, isCurrent) => {
+            const key = String(database || '').toLowerCase();
+            if (scopes.has(key)) return scopes.get(key);
+            const scope = WriteFootprintService._makeScope(database, objectsOf, isCurrent);
+            scopes.set(key, scope);
+            return scope;
+        };
+        const currentScope = addScope(currentDatabase, objects, true);
+        for (const [database, external] of Object.entries(externalIndexes || {})) {
+            if (!external) continue;
+            addScope(database, external.objects || {}, false);
+        }
 
         // Trigger → parent table (only what we can resolve is kept).
         const trigByParent = {};
@@ -234,7 +439,7 @@ class WriteFootprintService {
             });
         }
 
-        const targetEntry = resolver.resolve(target);
+        const targetEntry = currentScope.resolver.resolve(target);
         if (!targetEntry) {
             return { found: false, target: null, tables: [], triggersFired: [], unresolved: [], parseIssues: [], truncated: false };
         }
@@ -274,9 +479,9 @@ class WriteFootprintService {
         // BFS over code objects. An object may be reached both directly and via a
         // trigger; we expand it at most once per context so the two taints are
         // both recorded, while still terminating on cycles (trigger loops).
-        const queue = [{ entry: targetEntry, cause: null, depth: 0, maybe: false }];
+        const queue = [{ entry: targetEntry, scope: currentScope, cause: null, depth: 0, maybe: false }];
         while (queue.length) {
-            const { entry, cause, depth, maybe } = queue.shift();
+            const { entry, scope, cause, depth, maybe } = queue.shift();
             const vkey = `${WriteFootprintService._clean(entry.qualifiedName)}|${cause ? 1 : 0}|${maybe ? 1 : 0}`;
             if (visited.has(vkey)) continue;
             visited.add(vkey);
@@ -306,7 +511,8 @@ class WriteFootprintService {
                 const ops = writeOps[tableKey] || [];
                 const maybeWrite = maybe || conditionalKeys.has(tableKey);
                 // A name can be a table, a view, or a synonym of either.
-                const where = WriteFootprintService._locate(tableKey, entry.schema, resolver, synonyms);
+                const where = WriteFootprintService._qualifiedWhere(
+                    WriteFootprintService._locate(tableKey, entry.schema, scope, synonyms, scopes), scope);
                 if (where && where.table) {
                     const table = where.table;
                     const tableKeyClean = WriteFootprintService._clean(table.qualifiedName);
@@ -321,10 +527,11 @@ class WriteFootprintService {
                     if (instead.length > 0) {
                         const intercepted = ops.filter(op => instead.some(tg => tg.events.includes(op)));
                         for (const tg of instead) {
-                            const tgEntry = resolver.resolve(tg.key);
-                            if (!tgEntry) { unresolved.add(tg.key); continue; }
+                            const found = WriteFootprintService._resolveAcross(scopes, scope, tg.key);
+                            if (!found) { unresolved.add(tg.key); continue; }
+                            const tgEntry = WriteFootprintService._qualified(found.scope, found.entry);
                             triggersFired.add(tgEntry.qualifiedName);
-                            queue.push({ entry: tgEntry, cause: { table: table.qualifiedName, trigger: tgEntry.qualifiedName }, depth: depth + 1, maybe: maybeWrite });
+                            queue.push({ entry: tgEntry, scope: found.scope, cause: { table: table.qualifiedName, trigger: tgEntry.qualifiedName }, depth: depth + 1, maybe: maybeWrite });
                         }
                         const remaining = ops.filter(op => !intercepted.includes(op));
                         recordTable(table, remaining.length > 0, cause, maybeWrite);
@@ -342,7 +549,7 @@ class WriteFootprintService {
                     // followed.
                     recordTable(where.function, isWrite, cause, maybeWrite);
                     if (isWrite) writtenTables.push({ table: where.function, ops, maybe: maybeWrite });
-                    for (const base of WriteFootprintService._baseTables(where.function, resolver)) {
+                    for (const base of WriteFootprintService._baseTables(where.function, where.scope || scope, scopes)) {
                         recordTable(base, false, cause, maybeWrite);
                     }
                     continue;
@@ -358,10 +565,11 @@ class WriteFootprintService {
                         : [];
                     if (instead.length > 0) {
                         for (const tg of instead) {
-                            const tgEntry = resolver.resolve(tg.key);
-                            if (!tgEntry) { unresolved.add(tg.key); continue; }
+                            const found = WriteFootprintService._resolveAcross(scopes, scope, tg.key);
+                            if (!found) { unresolved.add(tg.key); continue; }
+                            const tgEntry = WriteFootprintService._qualified(found.scope, found.entry);
                             triggersFired.add(tgEntry.qualifiedName);
-                            queue.push({ entry: tgEntry, cause: { table: view.qualifiedName, trigger: tgEntry.qualifiedName }, depth: depth + 1, maybe: maybeWrite });
+                            queue.push({ entry: tgEntry, scope: found.scope, cause: { table: view.qualifiedName, trigger: tgEntry.qualifiedName }, depth: depth + 1, maybe: maybeWrite });
                         }
                         continue;
                     }
@@ -370,8 +578,9 @@ class WriteFootprintService {
                     // A write names columns: only the tables that have them are written.
                     const named = isWrite && !ops.includes('delete')
                         ? Object.keys(cols).filter(c => cols[c] && cols[c].write) : [];
-                    const narrowed = named.length > 0 ? WriteFootprintService._baseTablesWithColumns(view, named, resolver) : null;
-                    for (const base of narrowed || WriteFootprintService._baseTables(view, resolver)) {
+                    const viewScope = where.scope || scope;
+                    const narrowed = named.length > 0 ? WriteFootprintService._baseTablesWithColumns(view, named, viewScope) : null;
+                    for (const base of narrowed || WriteFootprintService._baseTables(view, viewScope, scopes)) {
                         recordTable(base, isWrite, cause, maybeWrite);
                         if (isWrite) writtenTables.push({ table: base, ops, maybe: maybeWrite });
                     }
@@ -382,13 +591,17 @@ class WriteFootprintService {
 
             // Referenced entities: recurse into code, add unclassified tables as reads.
             for (const dep of entry.dependencies || []) {
-                let de = resolver.resolve(dep);
-                if (!de) {
+                // The reference is resolved in the database of the object that
+                // writes it - and a reference to another database is resolved
+                // in the scope of that database, when its index is known.
+                let found = WriteFootprintService._resolveAcross(scopes, scope, dep);
+                if (!found) {
                     // A synonym: the object it stands for is the dependency.
                     const base = WriteFootprintService._synonymTarget(dep, entry.schema, synonyms);
-                    de = base ? resolver.resolve(base) : null;
+                    if (base) found = WriteFootprintService._resolveAcross(scopes, scope, base);
                 }
-                if (!de) { unresolved.add(WriteFootprintService._clean(dep)); continue; }
+                if (!found) { unresolved.add(WriteFootprintService._clean(dep)); continue; }
+                const de = WriteFootprintService._qualified(found.scope, found.entry);
                 if (de.type === 'U') {
                     if (!tableAcc.has(WriteFootprintService._clean(de.qualifiedName))) recordTable(de, false, cause);
                 } else if (WriteFootprintService._isTableFunction(de.type)) {
@@ -396,17 +609,19 @@ class WriteFootprintService {
                     // is a node of the footprint; and it is followed like a
                     // view, so the tables it reads are part of the footprint.
                     recordTable(de, false, cause, maybe);
-                    queue.push({ entry: de, cause, depth: depth + 1, maybe });
+                    queue.push({ entry: de, scope: found.scope, cause, depth: depth + 1, maybe });
                 } else if (WriteFootprintService._isCodeType(de.type)) {
-                    queue.push({ entry: de, cause, depth: depth + 1, maybe });
+                    queue.push({ entry: de, scope: found.scope, cause, depth: depth + 1, maybe });
                 }
             }
 
             // Possible (dynamic-SQL) refs: add tables mentioned only by name. Not
             // recursed (too speculative) and never fire triggers (access unknown).
             for (const pref of entry.possibleRefs || []) {
-                const pe = resolver.resolve(pref);
-                if (pe && pe.type === 'U') recordPossible(pe, cause);
+                const found = WriteFootprintService._resolveAcross(scopes, scope, pref);
+                if (found && found.entry.type === 'U') {
+                    recordPossible(WriteFootprintService._qualified(found.scope, found.entry), cause);
+                }
             }
 
             // Trigger cascade: writing a table fires its enabled triggers, whose
@@ -421,10 +636,11 @@ class WriteFootprintService {
                     if (tg.insteadOf && cause && WriteFootprintService._clean(cause.table) === WriteFootprintService._clean(te.qualifiedName)) continue;
                     // An AFTER INSERT trigger does not fire on a DELETE.
                     if (!WriteFootprintService._firesOn(tg.events, ops)) continue;
-                    const tgEntry = resolver.resolve(tg.key);
-                    if (!tgEntry) { unresolved.add(tg.key); continue; }
+                    const found = WriteFootprintService._resolveAcross(scopes, scope, tg.key);
+                    if (!found) { unresolved.add(tg.key); continue; }
+                    const tgEntry = WriteFootprintService._qualified(found.scope, found.entry);
                     triggersFired.add(tgEntry.qualifiedName);
-                    queue.push({ entry: tgEntry, cause: { table: te.qualifiedName, trigger: tgEntry.qualifiedName }, depth: depth + 1, maybe: maybeWrite });
+                    queue.push({ entry: tgEntry, scope: found.scope, cause: { table: te.qualifiedName, trigger: tgEntry.qualifiedName }, depth: depth + 1, maybe: maybeWrite });
                 }
             }
         }
@@ -435,6 +651,10 @@ class WriteFootprintService {
                 qualifiedName: r.entry.qualifiedName,
                 schema: r.entry.schema,
                 name: r.entry.name,
+                // The database the object lives in: null for the database being
+                // analyzed, the name of the other one for an object of another
+                // database (whose own index was used to resolve it).
+                database: r.entry.database || null,
                 // A table-valued function is a node of the footprint too: it
                 // is read like a table, and the tables it reads come with it.
                 kind: WriteFootprintService._isTableFunction(r.entry.type) ? 'function' : 'table',
@@ -463,5 +683,9 @@ class WriteFootprintService {
         };
     }
 }
+
+// How many other databases the footprint may follow: the references to
+// them are resolved in their own index, and the traversal stays bounded.
+WriteFootprintService.MAX_EXTERNAL_DATABASES = 8;
 
 module.exports = WriteFootprintService;

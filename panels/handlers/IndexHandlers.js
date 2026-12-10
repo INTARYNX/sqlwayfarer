@@ -160,7 +160,7 @@ class IndexHandlers {
                 this._post({ command: 'indexingProgress', database, progress: progress.progress, current: progress.current, total: progress.total, message: progress.message });
             };
 
-            const index = await this._indexService.getIndex(database, progressCallback);
+            const index = await this._buildIndex(database, progressCallback);
             this._post({ command: 'indexResult', indexData: index, database });
             debug(`Index retrieved for database: ${database}`);
 
@@ -181,6 +181,39 @@ class IndexHandlers {
                 })
                 .catch(err => console.error('Failed to show indexing-failed prompt:', err.message));
         }
+    }
+
+    // The index of ANOTHER database: the footprint of an object refers to
+    // it, and the references to it are resolved in its index. It is built
+    // only when the user asks for it - the footprint panel offers the
+    // button - and the answer goes back to the footprint, which then runs
+    // the analysis again.
+    async handleBuildExternalIndex(database) {
+        if (!database) {
+            this._post({ command: 'footprintIndexBuilt', success: false, message: 'No database to index.' });
+            return;
+        }
+        try {
+            const progressCallback = (progress) => {
+                this._post({ command: 'footprintIndexProgress', database, progress: progress.progress, current: progress.current, total: progress.total, message: progress.message });
+            };
+            await this._buildIndex(database, progressCallback);
+            this._post({ command: 'footprintIndexBuilt', success: true, database });
+        } catch (error) {
+            if (error.code === 'INDEXING_CANCELLED') {
+                this._post({ command: 'footprintIndexBuilt', success: false, database, message: 'The build was cancelled.' });
+                return;
+            }
+            console.error('The index of the other database failed:', error);
+            this._post({ command: 'footprintIndexBuilt', success: false, database, message: error.message });
+        }
+    }
+
+    // The one place where an index is built: the Explorer's "Build index"
+    // and the footprint's "Build the index of X" both go through it, so a
+    // build can never happen by accident.
+    async _buildIndex(database, progressCallback) {
+        return this._indexService.getIndex(database, progressCallback);
     }
 
     _getUserFriendlyIndexingError(error) {

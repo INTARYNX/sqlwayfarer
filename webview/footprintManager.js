@@ -435,6 +435,49 @@ class FootprintManager {
         else if (this._activeTab === 'tables') this._showTables();
     }
 
+    // The index of another database was built (or could not be): the
+    // analysis runs again, so the references to that database are resolved
+    // and what they reach shows up.
+    onIndexBuilt(message) {
+        if (!this._open) return;
+        if (!message.success) {
+            this._setIndexStatus(`The index of ${message.database || 'that database'} could not be built: ${message.message || 'unknown error'}`);
+            return;
+        }
+        this._setIndexStatus(`The index of ${message.database} is built - the analysis runs again.`);
+        // Only the footprint of an object can be run again: the query graph
+        // is built from the text of the editor, not from an index.
+        if (this._mode !== 'footprint' || !this._fp || !this._fp.target) return;
+        vscode.postMessage({
+            command: 'getWriteFootprint',
+            database: appState.currentDatabase,
+            objectName: this._fp.target.qualifiedName
+        });
+    }
+
+    // The index of another database is being built: what it is doing.
+    onIndexProgress(message) {
+        if (!this._open) return;
+        const done = message.current || 0;
+        const total = message.total || 0;
+        const percent = typeof message.progress === 'number' ? `${message.progress}% ` : '';
+        this._setIndexStatus(`Indexing ${message.database}… ${percent}${total ? `(${done}/${total})` : ''}`);
+    }
+
+    // What the index of another database is doing, said under the graph.
+    _setIndexStatus(text) {
+        if (!this.metaEl) return;
+        let status = null;
+        if (this.metaEl.querySelector) status = this.metaEl.querySelector('.footprint-index-status');
+        if (!status) {
+            status = document.createElement('div');
+            status.className = 'footprint-index-status';
+            this.metaEl.appendChild(status);
+        }
+        status.textContent = text || '';
+        status.hidden = !text;
+    }
+
     renderGraph(fp) {
         if (!fp || !fp.found) { this.metaEl.textContent = 'Object not found in the index.'; return; }
         if (!this._ensureRegistered()) { this.metaEl.textContent = 'Graph library failed to load.'; return; }
@@ -450,7 +493,7 @@ class FootprintManager {
             else if (t.access === 'write') { kind = 'write'; counts.write++; }
             else { kind = 'read'; counts.read++; }
             if (t.conditional) counts.conditional++;
-            elements.push({ data: { id: `tbl::${t.qualifiedName}`, label: t.qualifiedName, qname: t.qualifiedName, kind, objKind: t.kind || 'table', conditional: !!t.conditional } });
+            elements.push({ data: { id: `tbl::${t.qualifiedName}`, label: t.qualifiedName, qname: t.qualifiedName, kind, objKind: t.kind || 'table', isExternal: !!t.database, conditional: !!t.conditional } });
 
             if (kind === 'possible') {
                 elements.push({ data: { id: `acc::${t.qualifiedName}`, source: targetId, target: `tbl::${t.qualifiedName}`, edge: 'access-possible' } });
@@ -507,6 +550,7 @@ class FootprintManager {
         ];
         if (counts.conditional) parts.push(`${counts.conditional} not on every run (dotted)`);
         if (fp.unresolved && fp.unresolved.length) parts.push(`${fp.unresolved.length} unresolved refs`);
+        if (fp.missingIndexes && fp.missingIndexes.length) parts.push(`${fp.missingIndexes.length} database${fp.missingIndexes.length > 1 ? 's' : ''} not indexed`);
         if (fp.parseIssues && fp.parseIssues.length) parts.push(`${fp.parseIssues.length} partially parsed`);
         if (fp.truncated) parts.push('depth-limited');
 
@@ -516,9 +560,36 @@ class FootprintManager {
         summary.textContent = parts.join(' · ');
         const caveat = document.createElement('div');
         caveat.className = 'footprint-caveat';
-        caveat.textContent = 'Static analysis — dynamic SQL is scanned by name; dashed “possible” tables are unconfirmed and their read/write direction is unknown.';
+        const missing = fp.missingIndexes && fp.missingIndexes.length
+            ? `The index of ${fp.missingIndexes.join(', ')} is not built: the references to that database are not resolved - build it to see what they reach. `
+            : '';
+        caveat.textContent = missing + 'Static analysis — dynamic SQL is scanned by name; dashed “possible” tables are unconfirmed and their read/write direction is unknown.';
         this.metaEl.appendChild(summary);
         this.metaEl.appendChild(caveat);
+
+        // The databases whose index is not built: their references are not
+        // resolved. The user can build the index right here - an index is
+        // never built without an explicit action (see the Explorer).
+        if (fp.missingIndexes && fp.missingIndexes.length) {
+            const actions = document.createElement('div');
+            actions.className = 'footprint-actions';
+            for (const database of fp.missingIndexes) {
+                const button = document.createElement('button');
+                button.className = 'footprint-action';
+                button.textContent = `Build the index of ${database}`;
+                button.title = `Index ${database}, then the references to it are resolved.`;
+                if (button.addEventListener) {
+                    button.addEventListener('click', () => {
+                        button.disabled = true;
+                        button.textContent = `Indexing ${database}…`;
+                        this._setIndexStatus(`The index of ${database} is being built…`);
+                        vscode.postMessage({ command: 'buildExternalIndex', database });
+                    });
+                }
+                actions.appendChild(button);
+            }
+            this.metaEl.appendChild(actions);
+        }
 
         // An object whose definition did not parse cleanly was analyzed
         // partially: its footprint may be missing tables and triggers.
@@ -903,13 +974,13 @@ class FootprintManager {
         const elements = [];
         const seedNames = new Set(this._fp.tables.map(t => t.qualifiedName.toLowerCase()));
         const nodeId = (name) => `s::${name}`;
-        const addTableNode = (name, kind, objKind) => {
+        const addTableNode = (name, kind, objKind, isExternal) => {
             const d = this._docByName[name.toLowerCase()];
             const isFunction = objKind === 'function';
-            elements.push({ data: { id: nodeId(name), qname: name, kind, objKind: objKind || 'table', label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns, isFunction) } });
+            elements.push({ data: { id: nodeId(name), qname: name, kind, objKind: objKind || 'table', isExternal: !!isExternal, label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns, isFunction) } });
         };
 
-        for (const t of this._fp.tables) addTableNode(t.qualifiedName, 'seed', t.kind);
+        for (const t of this._fp.tables) addTableNode(t.qualifiedName, 'seed', t.kind, t.database);
         const drawnNames = new Set(seedNames);
         for (const r of related || []) {
             if (drawnNames.has(r.qualifiedName.toLowerCase())) continue; // already drawn as a seed table
@@ -1429,6 +1500,10 @@ class FootprintManager {
             // A table-valued function: it is read like a table, but it is one -
             // it is drawn apart, so it is never mistaken for a table.
             { selector: 'node[objKind = "function"]', style: { ...node('#7d3c98'), 'border-width': 2, 'border-style': 'dashed', 'border-color': '#c39bd3' } },
+            // A table of another database: it is reached through the index of
+            // that database, and drawn apart, so it is never mistaken for a
+            // table of the database being analyzed.
+            { selector: 'node[isExternal = 1]', style: { ...node('#2d3340', '#8892a0'), 'border-style': 'dashed' } },
             { selector: 'node[?conditional]', style: { 'border-width': 2, 'border-style': 'dotted', 'border-color': '#fff' } },
             // Box-select feedback (the zoom toolbar's Fit button zooms to this).
             { selector: 'node:selected', style: { 'overlay-color': '#ffffff', 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
@@ -1495,6 +1570,10 @@ class FootprintManager {
             // A table-valued function: read like a table, but it is one -
             // drawn apart, so it is never mistaken for a table.
             { selector: 'node[objKind = "function"]', style: { ...node('#3a2f4a', '#c39bd3'), 'border-style': 'dashed' } },
+            // A table of another database: reached through the index of that
+            // database, and drawn apart, so it is never mistaken for a table
+            // of the database being analyzed.
+            { selector: 'node[isExternal = 1]', style: { ...node('#2d3340', '#8892a0'), 'border-style': 'dashed' } },
             // Box-select feedback (the zoom toolbar's Fit button zooms to this).
             { selector: 'node:selected', style: { 'overlay-color': '#ffffff', 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
             { selector: 'edge', style: {
