@@ -4,6 +4,17 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.28] - 2026-12-10
+
+### Fixed
+
+- **The index of a database is not thrown away any more when the extension is updated.** The format of the index was bumped in 0.99.27, and every cached index on every machine became unreadable: every user had to rebuild every database, for a field that only adds what is missing. The formats that can be read are read now, and an index built before is corrected in place - no rebuild, no wait, and the index of the databases that are already built is kept.
+- **A reference the server could not bind is not a table that no longer exists.** The server reports the `inserted` and `deleted` pseudo-tables of a trigger as references it could not resolve, and a module compiled before a table existed keeps an unbound reference to it - the table is there, and the module calls it. 0.99.27 said of those objects that they call a table that no longer exists, and said it in the details of every object of the database. Only a reference named with its schema, that no object of the database carries, is a hole now. The modules that call a table that is still missing are not analyzed again on every update any more - that is what made the index never settle down - and they are analyzed again as soon as the table exists.
+
+### Added
+
+- **Index window: a References tab.** What the server could not resolve, and what this database points at, is in one place now - in the details of every object it was repeated on every one of them, and it said things that were not true. The tab says what it knows: the objects whose references the server could not resolve at all (an encrypted module, or a database that cannot be read), the ones that call something this database does not hold - named, one by one - and the other databases this one points at, with the button that builds the index of the one that is missing it.
+
 ## [0.99.27] - 2026-12-10
 
 ### Fixed
