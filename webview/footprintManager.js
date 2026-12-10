@@ -450,7 +450,7 @@ class FootprintManager {
             else if (t.access === 'write') { kind = 'write'; counts.write++; }
             else { kind = 'read'; counts.read++; }
             if (t.conditional) counts.conditional++;
-            elements.push({ data: { id: `tbl::${t.qualifiedName}`, label: t.qualifiedName, qname: t.qualifiedName, kind, conditional: !!t.conditional } });
+            elements.push({ data: { id: `tbl::${t.qualifiedName}`, label: t.qualifiedName, qname: t.qualifiedName, kind, objKind: t.kind || 'table', conditional: !!t.conditional } });
 
             if (kind === 'possible') {
                 elements.push({ data: { id: `acc::${t.qualifiedName}`, source: targetId, target: `tbl::${t.qualifiedName}`, edge: 'access-possible' } });
@@ -903,12 +903,13 @@ class FootprintManager {
         const elements = [];
         const seedNames = new Set(this._fp.tables.map(t => t.qualifiedName.toLowerCase()));
         const nodeId = (name) => `s::${name}`;
-        const addTableNode = (name, kind) => {
+        const addTableNode = (name, kind, objKind) => {
             const d = this._docByName[name.toLowerCase()];
-            elements.push({ data: { id: nodeId(name), qname: name, kind, label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns) } });
+            const isFunction = objKind === 'function';
+            elements.push({ data: { id: nodeId(name), qname: name, kind, objKind: objKind || 'table', label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns, isFunction) } });
         };
 
-        for (const t of this._fp.tables) addTableNode(t.qualifiedName, 'seed');
+        for (const t of this._fp.tables) addTableNode(t.qualifiedName, 'seed', t.kind);
         const drawnNames = new Set(seedNames);
         for (const r of related || []) {
             if (drawnNames.has(r.qualifiedName.toLowerCase())) continue; // already drawn as a seed table
@@ -1314,7 +1315,7 @@ class FootprintManager {
     // reads as a header instead of just the first line of a plain list.
     // Keys only by default (compact); allColumns lists every column of the
     // table instead, for when a key-only view isn't enough to work from.
-    static _schemaLabel(qualifiedName, doc, allColumns) {
+    static _schemaLabel(qualifiedName, doc, allColumns, isFunction) {
         if (!doc) return qualifiedName;
         const pk = doc.primaryKey || [];
         const pkSet = new Set(pk);
@@ -1323,7 +1324,10 @@ class FootprintManager {
         const allNames = (doc.columns || []).map(c => c.name);
         // PK columns first (in key order), then either every other column
         // (allColumns) or just the FK-only ones (the compact default).
-        const ordered = allColumns && allNames.length
+        // A table-valued function has no key at all: its columns are its
+        // result set, so they are all shown - the compact view would show
+        // nothing but the name.
+        const ordered = (isFunction || (allColumns && allNames.length))
             ? [...pk, ...allNames.filter(c => !pkSet.has(c))]
             : [...pk, ...Object.keys(fkByCol).filter(c => !pkSet.has(c))];
         const seen = new Set();
@@ -1422,6 +1426,9 @@ class FootprintManager {
             { selector: 'node[kind = "read"]', style: node('#5a6673') },
             { selector: 'node[kind = "trigger"]', style: { ...node('#c77d0a'), 'border-width': 2, 'border-style': 'dashed', 'border-color': '#e8a33d' } },
             { selector: 'node[kind = "possible"]', style: { ...node('#4a5160'), 'background-opacity': 0.55, 'border-width': 2, 'border-style': 'dashed', 'border-color': '#8892a0', 'color': '#cfd6de' } },
+            // A table-valued function: it is read like a table, but it is one -
+            // it is drawn apart, so it is never mistaken for a table.
+            { selector: 'node[objKind = "function"]', style: { ...node('#7d3c98'), 'border-width': 2, 'border-style': 'dashed', 'border-color': '#c39bd3' } },
             { selector: 'node[?conditional]', style: { 'border-width': 2, 'border-style': 'dotted', 'border-color': '#fff' } },
             // Box-select feedback (the zoom toolbar's Fit button zooms to this).
             { selector: 'node:selected', style: { 'overlay-color': '#ffffff', 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
@@ -1485,6 +1492,9 @@ class FootprintManager {
             { selector: 'node[kind = "usage"]', style: { ...node('#2d3340', '#c39bd3'), 'border-style': 'dashed' } },
             // Added by hand (Add table), not found by Expand.
             { selector: 'node[kind = "added"]', style: node('#2d3340', '#e8a33d') },
+            // A table-valued function: read like a table, but it is one -
+            // drawn apart, so it is never mistaken for a table.
+            { selector: 'node[objKind = "function"]', style: { ...node('#3a2f4a', '#c39bd3'), 'border-style': 'dashed' } },
             // Box-select feedback (the zoom toolbar's Fit button zooms to this).
             { selector: 'node:selected', style: { 'overlay-color': '#ffffff', 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
             { selector: 'edge', style: {

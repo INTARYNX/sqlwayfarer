@@ -53,6 +53,43 @@ function run(target = 'app.P') {
 	return WriteFootprintService.analyzeFootprint({ index: makeIndex(), triggers, target });
 }
 
+// A table-valued function is read like a table: it is a node of the
+// footprint, and the tables it reads come with it.
+suite('WriteFootprintService: a table-valued function', () => {
+	function makeTvfIndex() {
+		const objects = {};
+		const add = e => { objects[e.qualifiedName] = e; };
+		add(obj('app.P', 'P', { dependencies: ['app.tvfOrders'] }));
+		add(obj('app.tvfOrders', 'IF', {
+			dependencies: ['app.T'],
+			columnRefs: { 'app.T': { c: { write: false } } }
+		}));
+		add(obj('app.T', 'U'));
+		return { objects };
+	}
+
+	function runTvf() {
+		return WriteFootprintService.analyzeFootprint({ index: makeTvfIndex(), triggers: [], target: 'app.P' });
+	}
+
+	test('the function is a node of the footprint, and the tables it reads come with it', () => {
+		const r = runTvf();
+		const tvf = r.tables.find(x => x.qualifiedName === 'app.tvfOrders');
+		assert.ok(tvf, 'the table-valued function is in the footprint');
+		assert.strictEqual(tvf.kind, 'function', 'it is told apart from a table');
+		assert.strictEqual(tvf.access, 'read');
+		const t = r.tables.find(x => x.qualifiedName === 'app.T');
+		assert.ok(t, 'the table the function reads is in the footprint');
+		assert.strictEqual(t.access, 'read');
+	});
+
+	test('it is not reported as an unresolved reference', () => {
+		// It used to land in the "unresolved" list, as if it were a name the
+		// server could not resolve - it is a name the server knows very well.
+		assert.deepStrictEqual(runTvf().unresolved, []);
+	});
+});
+
 suite('WriteFootprintService.analyzeFootprint', () => {
 	test('returns not found for an unknown object', () => {
 		const r = WriteFootprintService.analyzeFootprint({ index: makeIndex(), triggers, target: 'app.Nope' });

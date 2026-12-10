@@ -34,7 +34,9 @@ class DataDictionaryService {
         const placeholders = clean.map((_, i) => `@t${i}`).join(', ');
         const params = {};
         clean.forEach((n, i) => { params[`t${i}`] = n; });
-        const filter = `o.type = 'U' AND s.name + '.' + o.name IN (${placeholders})`;
+        // A table-valued function is read like a table: it is documented
+        // the same way, with the columns of its result set.
+        const filter = `(o.type = 'U' OR o.type IN ('IF', 'TF')) AND s.name + '.' + o.name IN (${placeholders})`;
 
         const objectsResult = await cm.executeQueryInDatabase(database, `
             SELECT s.name AS schema_name, o.name AS object_name, CAST(ep.value AS NVARCHAR(MAX)) AS description

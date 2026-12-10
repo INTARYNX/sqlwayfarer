@@ -140,6 +140,9 @@ class WriteFootprintService {
     static _locate(key, schema, resolver, synonyms, viaSynonym = false) {
         const found = resolver.resolveTable(key, schema);
         if (found && found.type === 'U') return { table: found };
+        // A table-valued function: it is read like a table, so it is a node of
+        // the footprint in its own right.
+        if (found && WriteFootprintService._isTableFunction(found.type)) return { function: found };
         const code = found ? null : resolver.resolveCode(key, schema);
         if (code && code.type === 'V') return { view: code };
         if (viaSynonym) return null;
@@ -190,6 +193,12 @@ class WriteFootprintService {
         return [...chosen.values()];
     }
 
+    // A table-valued function (an inline one or a multi-statement one): it
+    // returns rows, so it is read like a table.
+    static _isTableFunction(type) {
+        return type === 'IF' || type === 'TF';
+    }
+
     static _isCodeType(type) {
         return ['P', 'FN', 'IF', 'TF', 'V', 'TR'].includes(type);
     }
@@ -209,7 +218,9 @@ class WriteFootprintService {
         // schema of the module first). An ambiguous name stays unresolved
         // instead of picking one of the candidates - a wrong table means the
         // wrong triggers fire.
-        const resolver = new IndexResolver(objects, type => type === 'U');
+        // A table-valued function resolves as a table-like object: it is read
+        // like one (FROM dbo.tvf()) and it is a node of the footprint.
+        const resolver = new IndexResolver(objects, type => type === 'U' || WriteFootprintService._isTableFunction(type));
 
         // Trigger → parent table (only what we can resolve is kept).
         const trigByParent = {};
@@ -324,6 +335,18 @@ class WriteFootprintService {
                     if (isWrite) writtenTables.push({ table, ops, maybe: maybeWrite });
                     continue;
                 }
+                if (where && where.function) {
+                    // A table-valued function: it is read like a table
+                    // (FROM dbo.tvf()), so it is a node of the footprint, and
+                    // the tables it reads are part of it - the way a view is
+                    // followed.
+                    recordTable(where.function, isWrite, cause, maybeWrite);
+                    if (isWrite) writtenTables.push({ table: where.function, ops, maybe: maybeWrite });
+                    for (const base of WriteFootprintService._baseTables(where.function, resolver)) {
+                        recordTable(base, false, cause, maybeWrite);
+                    }
+                    continue;
+                }
                 if (where && where.view) {
                     const view = where.view;
                     // A write through a view that has an INSTEAD OF trigger is
@@ -368,6 +391,12 @@ class WriteFootprintService {
                 if (!de) { unresolved.add(WriteFootprintService._clean(dep)); continue; }
                 if (de.type === 'U') {
                     if (!tableAcc.has(WriteFootprintService._clean(de.qualifiedName))) recordTable(de, false, cause);
+                } else if (WriteFootprintService._isTableFunction(de.type)) {
+                    // A table-valued function: it is read like a table, so it
+                    // is a node of the footprint; and it is followed like a
+                    // view, so the tables it reads are part of the footprint.
+                    recordTable(de, false, cause, maybe);
+                    queue.push({ entry: de, cause, depth: depth + 1, maybe });
                 } else if (WriteFootprintService._isCodeType(de.type)) {
                     queue.push({ entry: de, cause, depth: depth + 1, maybe });
                 }
@@ -406,6 +435,9 @@ class WriteFootprintService {
                 qualifiedName: r.entry.qualifiedName,
                 schema: r.entry.schema,
                 name: r.entry.name,
+                // A table-valued function is a node of the footprint too: it
+                // is read like a table, and the tables it reads come with it.
+                kind: WriteFootprintService._isTableFunction(r.entry.type) ? 'function' : 'table',
                 // Confident write/read wins over a mere name mention.
                 access: r.write ? 'write' : (r.confident ? 'read' : 'possible'),
                 viaTriggerOnly,

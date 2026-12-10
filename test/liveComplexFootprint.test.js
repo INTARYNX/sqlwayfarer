@@ -180,7 +180,9 @@ suite('live SQL Server: write footprint on a hard schema', function () {
 	test('a temporary table is not a table of the database, a table only read stays read', async () => {
 		assert.deepStrictEqual(await read('dbo.uspTemp'), ['dbo.Orders']);
 		assert.deepStrictEqual(await read('dbo.uspMerge'), ['dbo.OrderLines']);
-		assert.deepStrictEqual(await read('dbo.uspTvf'), ['dbo.Orders']);
+		// The table-valued function is read like a table: it is a node of the
+		// footprint, and the table it reads comes with it.
+		assert.deepStrictEqual(await read('dbo.uspTvf'), ['dbo.Orders', 'dbo.fnOrders']);
 	});
 
 	test('a table with the same name in two schemas is the one of the schema of the procedure', async () => {
