@@ -74,22 +74,47 @@ class IndexService {
         this._databaseService = databaseService;
         this._parserPool = new ParserWorkerPool();
         this._indexDir = path.join(os.homedir(), '.vscode', 'sqlwayfarer', 'indexes');
-        // database -> { promise, forced, cancelRequested, subscribers: Set<fn>, lastReportedPct, server }
+        // (server, database) -> { promise, forced, cancelRequested, subscribers: Set<fn>, lastReportedPct, server }
         // One entry per database currently building/loading, instead of single
         // shared fields - two databases can be indexed concurrently (switching
         // database mid-build must not corrupt progress/cancel for the other one),
         // and a second caller for the SAME database joins the existing entry
-        // instead of racing a duplicate build.
+        // instead of racing a duplicate build. The server is part of the key,
+        // like in the path of the cache file: two servers can hold a database
+        // of the same name, and the build of one must never be joined, read or
+        // cancelled as the build of the other.
         this._builds = new Map();
         // index file -> { mtime, index }: the parsed index peekIndex last read.
         this._peeked = new Map();
+    }
+
+    // The key of a build in the registry: the server AND the database.
+    _buildKey(server, database) {
+        return String(server || '').toLowerCase() + '\u0000' + String(database || '');
+    }
+
+    // The build of a database on a server, or null when there is none. The
+    // registry is keyed by (server, database), so the build of another server
+    // is never returned: the Explorer of one server must not show the objects
+    // of another one, and a cancel must not stop the build of another server.
+    _getBuild(database, server) {
+        const owner = String(server || this._getCurrentServerName() || '').toLowerCase();
+        const keyed = this._builds.get(this._buildKey(owner, database));
+        if (keyed) return keyed;
+        // An entry put in the map under the plain name of the database (the
+        // way a test registers a build it drives itself) belongs to the server
+        // it carries.
+        const plain = this._builds.get(database);
+        if (!plain) return null;
+        const plainServer = plain.server ? String(plain.server).toLowerCase() : owner;
+        return plainServer === owner ? plain : null;
     }
 
     // Ask the running indexing loop for this database to stop at the next
     // per-object checkpoint. Targeted - cancelling one database's build must
     // not affect another database indexing concurrently.
     requestCancel(database) {
-        const build = this._builds.get(database);
+        const build = this._getBuild(database);
         if (build) build.cancelRequested = true;
     }
 
@@ -99,15 +124,15 @@ class IndexService {
     }
 
     isBuildInProgress(database) {
-        return this._builds.has(database);
+        return !!this._getBuild(database);
     }
 
     // Throttled: only posts when the integer percentage actually changes.
     // Fans out to every subscriber for this database - a getIndex call that
     // joins an in-flight forceReindex (or vice versa) has its own callback
     // alongside the original caller's, both need to see progress.
-    _reportProgress(database, current, total, message) {
-        const build = this._builds.get(database);
+    _reportProgress(database, current, total, message, server) {
+        const build = this._getBuild(database, server);
         if (!build || build.subscribers.size === 0) return;
         const progress = total === 0 ? 100 : Math.round((current / total) * 100);
         if (progress === build.lastReportedPct && current !== total) return;
@@ -129,7 +154,7 @@ class IndexService {
     // at something. A build the user started is awaited, not duplicated.
     // The index may be out of date; getIndexStatus says so.
     async peekIndex(database) {
-        const building = this._builds.get(database);
+        const building = this._getBuild(database);
         if (building) {
             try { return await building.promise; } catch { return null; }
         }
@@ -138,7 +163,7 @@ class IndexService {
         try { mtime = (await fs.stat(indexFile)).mtimeMs; } catch { return null; }
         const cached = this._peeked.get(indexFile);
         if (cached && cached.mtime === mtime) return cached.index;
-        const index = await this._loadIndex(indexFile);
+        const index = await this._loadIndex(indexFile, { database, server: this._getCurrentServerName() });
         if (index) this._peeked.set(indexFile, { mtime, index });
         else this._peeked.delete(indexFile);
         return index;
@@ -163,7 +188,7 @@ class IndexService {
     //   ready    - cached and current
     // Only reads: one lightweight sys.objects query, no definition is analyzed.
     async getIndexStatus(database) {
-        if (this._builds.has(database)) return { state: 'building' };
+        if (this._getBuild(database)) return { state: 'building' };
         const index = await this.peekIndex(database);
         if (!index) return { state: 'none' };
         let stale = false;
@@ -279,6 +304,17 @@ class IndexService {
         return row.dependency_schema ? `${row.dependency_schema}.${entity}` : entity;
     }
 
+    // The name of an object of THIS database: the prefix of the database
+    // being browsed is dropped - 'MyDb.dbo.Orders' is the local 'dbo.Orders'.
+    // A prefix that names another database is kept: that object is not in
+    // this index.
+    static _localName(name, currentDatabase) {
+        const parts = String(name || '').split('.');
+        if (parts.length < 3) return name;
+        if (String(parts[0]).toLowerCase() !== String(currentDatabase || '').toLowerCase()) return name;
+        return parts.slice(1).join('.');
+    }
+
     // Whether a reference the server could not bind is the pseudo-table of a
     // trigger: 'inserted' and 'deleted' are reported as unresolved objects
     // - sometimes without a schema, sometimes with one - and they are not
@@ -288,18 +324,21 @@ class IndexService {
         return entity === 'inserted' || entity === 'deleted';
     }
 
-    // The object of THIS database a name points at, when the catalog knows
-    // it: the canonical name, or null when no object carries that name.
+    // The object of THIS database a QUALIFIED name points at, when the
+    // catalog knows it: the canonical name, or null when no object carries
+    // that name.
+    // A name written without its schema ('FROM Widgets') is not resolved
+    // here: the server could not bind it, so its schema is unknown, and the
+    // only object carrying that name may live in another schema
+    // ('audit.Widgets' is not the 'Widgets' of a module that wrote 'FROM
+    // Widgets'). Such a reference stays a hole in the database until the
+    // server binds it - the repair of an older index thinks the same.
     static _catalogName(catalog, name) {
         if (!catalog || !name) return null;
         const clean = String(name).replace(/[\[\]]/g, '').toLowerCase();
         if (!clean) return null;
-        if (clean.includes('.')) return catalog.byQualifiedName.get(clean) || null;
-        // A bare name ('FROM Orders') is only the object it names when no
-        // other one answers to it - the same rule the parser follows.
-        const candidates = catalog.byBareName.get(clean);
-        if (!candidates || candidates.length !== 1) return null;
-        return candidates[0];
+        if (!clean.includes('.')) return null;
+        return catalog.byQualifiedName.get(clean) || null;
     }
 
     _entryChecksum(obj) {
@@ -312,7 +351,9 @@ class IndexService {
     // promise/build entry: without this, a second call would reset progress/
     // cancel state mid-build and could run a duplicate full rebuild.
     async getIndex(database, progressCallback = null) {
-        const existing = this._builds.get(database);
+        const server = this._getCurrentServerName();
+        const key = this._buildKey(server, database);
+        const existing = this._getBuild(database, server);
         if (existing) {
             if (progressCallback) existing.subscribers.add(progressCallback);
             return existing.promise;
@@ -321,7 +362,7 @@ class IndexService {
         const build = {
             forced: false, cancelRequested: false,
             subscribers: new Set(progressCallback ? [progressCallback] : []),
-            lastReportedPct: -1, server: this._getCurrentServerName()
+            lastReportedPct: -1, server
         };
         // Only delete the map entry if it's still THIS build - two concurrent
         // callers that both missed the dedup check above (plain getIndex racing
@@ -331,9 +372,9 @@ class IndexService {
         // running) build's entry, making isBuildInProgress() lie and letting a
         // third caller start yet another redundant build.
         build.promise = this._runGetIndex(database, build).finally(() => {
-            if (this._builds.get(database) === build) this._builds.delete(database);
+            if (this._builds.get(key) === build) this._builds.delete(key);
         });
-        this._builds.set(database, build);
+        this._builds.set(key, build);
         return build.promise;
     }
 
@@ -345,7 +386,7 @@ class IndexService {
         const liveObjects = await this._getLiveObjects(database);
         const listMs = IndexBuildStats.now() - t0;
         const liveChecksum = this._checksumFromObjects(liveObjects);
-        let index = await this._loadIndex(indexFile);
+        let index = await this._loadIndex(indexFile, { database, server: build.server });
 
         if (!index || index.schemaChecksum !== liveChecksum) {
             // With a cached index, only re-analyze objects whose modify_date changed
@@ -365,7 +406,8 @@ class IndexService {
     }
 
     async forceReindex(database, progressCallback = null) {
-        const existing = this._builds.get(database);
+        let server = this._getCurrentServerName();
+        const existing = this._getBuild(database, server);
         if (existing) {
             if (existing.forced) {
                 // Already force-rebuilding this database - join it instead of
@@ -380,15 +422,17 @@ class IndexService {
         }
 
         debug(`Force reindexing database: ${database}`);
+        server = this._getCurrentServerName();
+        const key = this._buildKey(server, database);
         const build = {
             forced: true, cancelRequested: false,
             subscribers: new Set(progressCallback ? [progressCallback] : []),
-            lastReportedPct: -1, server: this._getCurrentServerName()
+            lastReportedPct: -1, server
         };
         build.promise = this._runForceReindex(database, build).finally(() => {
-            if (this._builds.get(database) === build) this._builds.delete(database);
+            if (this._builds.get(key) === build) this._builds.delete(key);
         });
-        this._builds.set(database, build);
+        this._builds.set(key, build);
         return build.promise;
     }
 
@@ -439,7 +483,7 @@ class IndexService {
         const indexFile = await this._migrateLegacyIndexFile(database);
         try {
             const stats = await fs.stat(indexFile);
-            const index = await this._loadIndex(indexFile);
+            const index = await this._loadIndex(indexFile, { database, server: this._getCurrentServerName() });
             if (index) {
                 const objectsWithDeps = Object.values(index.objects).filter(o => o.dependencies?.length > 0).length;
                 return {
@@ -600,7 +644,7 @@ class IndexService {
         const parseErrors = {};
         const nameMap = this._buildNameMap(objects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects));
+        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects), server);
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(index.objects, dependencies);
         this._attachColumnRefs(index.objects, columnRefs);
@@ -667,7 +711,7 @@ class IndexService {
         // Name map spans ALL live objects so mentions of unchanged tables are caught.
         const nameMap = this._buildNameMap(liveObjects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects));
+        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects), server);
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(objects, dependencies);
         this._attachColumnRefs(objects, columnRefs);
@@ -815,7 +859,7 @@ class IndexService {
     // The same batch also returns OBJECT_DEFINITION, parsed into per-column
     // lineage (columnRefsOut, keyed by clean qualified name), table-level
     // writes (tableWritesOut) and syntax errors (parseErrorsOut) for code objects.
-    async _analyzeDependencies(database, objects, columnRefsOut = null, nameMap = null, possibleRefsOut = null, tableWritesOut = null, parseErrorsOut = null, stats = null, catalog = null) {
+    async _analyzeDependencies(database, objects, columnRefsOut = null, nameMap = null, possibleRefsOut = null, tableWritesOut = null, parseErrorsOut = null, stats = null, catalog = null, server = null) {
         const dependencies = [];
         const failedKeys = new Set();
         const approximateKeys = new Set();
@@ -823,10 +867,10 @@ class IndexService {
         const unresolvedByKey = {};
         const definitionHashes = {};
         const total = objects.length;
-        this._reportProgress(database, 0, total, 'Analyzing dependencies...');
+        this._reportProgress(database, 0, total, 'Analyzing dependencies...', server);
 
         for (let i = 0; i < total; i += IndexService.CONCURRENT_BATCH_SIZE) {
-            if (this._builds.get(database)?.cancelRequested) {
+            if (this._getBuild(database, server)?.cancelRequested) {
                 throw Object.assign(new Error('Indexing cancelled'), { code: 'INDEXING_CANCELLED' });
             }
 
@@ -851,7 +895,7 @@ class IndexService {
             });
 
             const last = batch[batch.length - 1];
-            this._reportProgress(database, i + batch.length, total, `${last.schema_name}.${last.name}`);
+            this._reportProgress(database, i + batch.length, total, `${last.schema_name}.${last.name}`, server);
         }
 
         return { dependencies, failedKeys, approximateKeys, unresolvedRefs: unresolvedByKey, definitionHashes };
@@ -1197,7 +1241,8 @@ class IndexService {
         const index = await this.peekIndex(database);
         if (!index) return null; // not built: unavailable, which is not "no references"
         const clean = this._removeBrackets(tableName).toLowerCase();
-        const bare = clean.split('.').pop();
+        const target = IndexService._localName(clean, database);
+        const bare = target.split('.').pop();
 
         const usage = {};
         for (const obj of Object.values(index.objects || {})) {
@@ -1205,8 +1250,10 @@ class IndexService {
             for (const [refTable, cols] of Object.entries(obj.columnRefs)) {
                 // Qualified refs must match exactly; bare refs (implicit schema
                 // in the source SQL) match on the last segment, same tradeoff
-                // as the operations lookup in DependencyService.
-                const matches = refTable === clean || (!refTable.includes('.') && refTable === bare);
+                // as the operations lookup in DependencyService. A ref that
+                // names its database ('MyDb.dbo.Orders') is the local table.
+                const ref = IndexService._localName(String(refTable).toLowerCase(), database);
+                const matches = ref === target || (!ref.includes('.') && ref === bare);
                 if (!matches) continue;
                 for (const [column, info] of Object.entries(cols)) {
                     if (!usage[column]) usage[column] = [];
@@ -1272,9 +1319,34 @@ class IndexService {
         return path.join(this._indexDir, `${slug(server)}_${slug(database)}.json`);
     }
 
-    // A name that is safe as one segment of a path.
+    // A name that is safe as one segment of a path. Two different names must
+    // never give the same file: the readable part alone gives the same file
+    // to 'Sales Data' and to 'Sales_Data', and the second build then
+    // overwrites the cache of the first. The safe names keep their name (the
+    // cache already on this computer stays where it is), the others get a
+    // hash of their exact name appended.
     static _pathSegment(name) {
-        return (name || '').replace(/[^a-zA-Z0-9_.-]/g, '_').replace(/^\.+$/, '_');
+        const raw = String(name || '');
+        if (!raw) return '_';
+        if (/^[A-Za-z0-9_.-]+$/.test(raw) && !/^\.+$/.test(raw)) return raw;
+        // A name made of dots only would walk out of the cache folder.
+        if (/^\.+$/.test(raw)) return '_';
+        const slug = raw.replace(/[^A-Za-z0-9_.-]/g, '_');
+        return `${slug}-${crypto.createHash('md5').update(raw, 'utf8').digest('hex').slice(0, 12)}`;
+    }
+
+    // Whether a cached index is the one that was asked for: the database and
+    // the server it was built for. The name of a file is not always
+    // injective - two databases can land on the same file - and the index of
+    // one must never be shown as the index of the other. A field the file
+    // does not carry says nothing: the file is not refused for it.
+    static _belongsTo(data, expected) {
+        if (!data || !expected) return true;
+        const matches = (value, wanted) => {
+            if (!value || !wanted) return true;
+            return String(value).toLowerCase() === String(wanted).toLowerCase();
+        };
+        return matches(data.database, expected.database) && matches(data.server, expected.server);
     }
 
     // Moves an index cached under the old file name to its new place, the
@@ -1298,6 +1370,17 @@ class IndexService {
             return indexFile; // nothing to migrate
         }
 
+        // The old name was "<server>_<database>.json", which is not
+        // injective: the server "A_B" with the database "C" and the server
+        // "A" with the database "B_C" both land on "A_B_C.json". The file
+        // says which database and which server it holds, so it is only moved
+        // to the place of the database it belongs to: the index of another
+        // database is never installed here.
+        if (!await this._legacyIndexBelongsTo(legacyFile, database, server)) {
+            debug(`Legacy index cache ${legacyFile} belongs to another database, not moved to ${indexFile}`);
+            return indexFile;
+        }
+
         try {
             await this._ensureIndexDir(path.dirname(indexFile));
             await fs.rename(legacyFile, indexFile);
@@ -1309,19 +1392,40 @@ class IndexService {
         return indexFile;
     }
 
+    // Whether the index cached under the old file name is the one of this
+    // database on this server. The old name is not injective, so the content
+    // of the file is what says which database it holds. A file that says
+    // nothing is left where it is: the reader refuses it anyway.
+    async _legacyIndexBelongsTo(legacyFile, database, server) {
+        let data;
+        try {
+            data = JSON.parse(await fs.readFile(legacyFile, 'utf8'));
+        } catch {
+            return true; // unreadable: nothing can be said about it
+        }
+        return IndexService._belongsTo(data, { database, server });
+    }
+
     async _ensureIndexDir(dir = this._indexDir) {
         try { await fs.mkdir(dir, { recursive: true }); } catch (error) {
             if (error.code !== 'EEXIST') throw error;
         }
     }
 
-    async _loadIndex(indexFile) {
+    async _loadIndex(indexFile, expected = null) {
         try {
             const data = JSON.parse(await fs.readFile(indexFile, 'utf8'));
             // Older formats lack per-object columnRefs: treat as no index so
             // every read path (getIndex, getIndexStats) triggers/report rebuild
             if (!SUPPORTED_INDEX_VERSIONS.includes(data.formatVersion)) {
                 debug(`Index format ${data.formatVersion || 1} is not read by this version for ${data.database}, ignoring cached file`);
+                return null;
+            }
+            // The file holds the index of another database, or of another
+            // server: it is not read, so the Explorer never shows the objects
+            // of one database in the place of another one.
+            if (!IndexService._belongsTo(data, expected)) {
+                debug(`Index cache ${indexFile} belongs to ${data.database} on ${data.server}, not to ${expected.database} on ${expected.server}`);
                 return null;
             }
             let dirty = false;
@@ -1335,7 +1439,17 @@ class IndexService {
             // before they were told apart is repaired here, from the objects
             // the index itself holds. No rebuild, no query on the server.
             if (this._repairUnresolvedRefs(data)) dirty = true;
-            if (dirty) await this._saveIndex(indexFile, data);
+            // The repaired index is written back, but a write that fails does
+            // not throw the index away: the file on disk is readable, and the
+            // index is worth more than the repair - the user would be asked
+            // to rebuild a database that is already indexed.
+            if (dirty) {
+                try {
+                    await this._saveIndex(indexFile, data);
+                } catch (error) {
+                    console.warn('Could not write the repaired index:', error.message);
+                }
+            }
             debug(`Loaded existing index for ${data.database}: ${Object.keys(data.objects || {}).length} objects`);
             return data;
         } catch (error) {

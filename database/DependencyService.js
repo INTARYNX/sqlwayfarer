@@ -622,6 +622,26 @@ class DependencyService {
 
             const visited = new Set();
 
+            // The index is keyed by the canonical name ('dbo.Orders'), but the
+            // names the server reports are the ones the source wrote
+            // ('DBO.orders'), and they may carry the database in front
+            // ('MyDb.dbo.Orders'): the object of a node is looked up without
+            // the case and without the prefix of the database being browsed,
+            // so that a node is not a leaf only because of the way it is
+            // spelled.
+            const canonicalByLower = new Map(Object.keys(index.objects).map(key => [key.toLowerCase(), key]));
+            const resolve = (name) => {
+                const clean = (name || '').replace(/[\[\]]/g, '');
+                if (!clean) return null;
+                const local = DependencyService._withoutDatabasePrefix(clean, database);
+                for (const candidate of [local, clean]) {
+                    if (index.objects[candidate]) return candidate;
+                    const hit = canonicalByLower.get(candidate.toLowerCase());
+                    if (hit) return hit;
+                }
+                return null;
+            };
+
             const buildTree = (objName, level) => {
                 // A node living in another database is flagged so the UI can
                 // turn it into a link (the tree carries no type information) -
@@ -632,12 +652,18 @@ class DependencyService {
                 if (level >= maxDepth || visited.has(objName)) return { name: objName, dependencies: [], external };
                 visited.add(objName);
 
-                const data = index.objects[objName.replace(/[\[\]]/g, '')];
-                if (!data?.dependencies) { visited.delete(objName); return { name: objName, dependencies: [], external }; }
+                const key = resolve(objName);
+                const data = key ? index.objects[key] : null;
+                // The name the server reports is not always the name the index
+                // uses ('DBO.orders' vs 'dbo.Orders'): the node then takes the
+                // name of the index, so that its label and the object it opens
+                // are names the index really knows.
+                const name = key && key.toLowerCase() === objName.replace(/[\[\]]/g, '').toLowerCase() ? key : objName;
+                if (!data?.dependencies) { visited.delete(objName); return { name, dependencies: [], external }; }
 
                 const children = data.dependencies.map(dep => buildTree(dep, level + 1));
                 visited.delete(objName);
-                return { name: objName, dependencies: children, external };
+                return { name, dependencies: children, external };
             };
 
             return buildTree(objectName, 0);
