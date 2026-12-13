@@ -7,6 +7,11 @@ const { SspiPool } = require('./SspiPool');
 const { serverForDriver } = require('./serverAddress');
 
 class ConnectionManager {
+    // How long the reset of the context of the pool may wait for a connection
+    // of the pool: tarn has no timeout of its own, so an exhausted pool would
+    // be waited for forever.
+    static RESET_POOL_TIMEOUT_MS = 5000;
+
     // tokenFetcher: see entraToken.js. Without one, Entra ID connections are
     // refused with a clear message instead of failing obscurely.
     // sspiHelperPath: SqlWayfarerSspi.exe, which carries the Windows
@@ -168,8 +173,13 @@ class ConnectionManager {
             return;
         }
 
-        if (this._activeConnection) {
-            await this._activeConnection.close().catch(() => { /* already gone */ });
+        // The pool that is replaced is detached before it is closed: a
+        // request that starts while it is closing would be sent to a pool that
+        // is going away, and the driver answers "Connection is closing".
+        const previous = this._activeConnection;
+        if (previous) {
+            this._activeConnection = null;
+            await previous.close().catch(() => { /* already gone */ });
         }
         this._activeConnection = newConnection;
         this._activeConfig = connectionConfig;
@@ -244,13 +254,32 @@ class ConnectionManager {
         // transaction open is not reported as an error, and SET options such
         // as SHOWPLAN keep working.
         const batch = text => new sql.Request(pinned).batch(text);
+        // A connection whose session state is not known any more - it may
+        // still be in plan-only mode - is put back in a known state before the
+        // pool hands it to someone else. The reset is best effort: a
+        // connection that cannot be reset is closed, because a closed
+        // connection fails loudly instead of answering with a plan.
+        let trusted = true;
+        const retire = async () => {
+            if (trusted) return;
+            try {
+                await connection.createRequest().batch('SET SHOWPLAN_XML OFF');
+            } catch {
+                try { if (typeof connection.close === 'function') connection.close(); } catch { /* already gone */ }
+            }
+        };
         return {
             createRequest: () => new sql.Request(pinned),
             transactionCount: async () => (await batch('SELECT @@TRANCOUNT AS n')).recordset[0].n,
             endTransaction: action => batch(action === 'commit'
                 ? 'WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION'
                 : 'IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION'),
-            release: () => pool.release(connection)
+            release: () => pool.release(connection),
+            // The session tells the connection it cannot be trusted any more.
+            markUntrusted: () => { trusted = false; },
+            // And the connection is put back in a known state before it goes
+            // back to the pool.
+            retire: async () => { await retire(); pool.release(connection); }
         };
     }
 
@@ -262,10 +291,21 @@ class ConnectionManager {
         if (!pool) return;
         const idle = pool instanceof SspiPool ? pool.idleCount() : pool.available;
         const taken = [];
+        // The whole reset is bounded in time: tarn waits for a connection of an
+        // exhausted pool forever, and the caller (the drop of a snapshot) must
+        // not wait forever either.
+        const deadline = Date.now() + ConnectionManager.RESET_POOL_TIMEOUT_MS;
         try {
             // (A connection that cannot be had now, with the pool full, is not waited for.)
             for (let i = 0; i < idle; i++) {
-                try { taken.push(await this.acquireConnection()); } catch { break; }
+                try {
+                    taken.push(await this._acquireConnectionWithin(deadline));
+                } catch (error) {
+                    // The pool did not hand out a connection in time: the reset
+                    // fails with a clear message instead of waiting any longer.
+                    if (error && error.code === 'POOL_ACQUIRE_TIMEOUT') throw error;
+                    break;
+                }
             }
             for (const connection of taken) {
                 try { await connection.createRequest().batch('USE [master]'); } catch { /* the connection is gone, or USE is not allowed here */ }
@@ -273,6 +313,38 @@ class ConnectionManager {
         } finally {
             for (const connection of taken) connection.release();
         }
+    }
+
+    // A connection of the pool, before the deadline of the reset of the context
+    // of the pool. A connection that arrives after the deadline is handed back
+    // to the pool right away: it must not stay out of it.
+    async _acquireConnectionWithin(deadline) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw ConnectionManager._poolAcquireTimeout();
+        let timer;
+        let expired = false;
+        const pending = this.acquireConnection();
+        const timeout = new Promise((resolve, reject) => {
+            timer = setTimeout(() => {
+                expired = true;
+                reject(ConnectionManager._poolAcquireTimeout());
+            }, remaining);
+        });
+        pending.then(connection => {
+            if (expired) { try { connection.release(); } catch { /* already gone */ } }
+        }, () => { /* the acquire failed on its own */ });
+        try {
+            return await Promise.race([pending, timeout]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // The error of a pool that did not hand out a connection in time.
+    static _poolAcquireTimeout() {
+        const error = new Error(`The connection pool did not hand out a connection within ${ConnectionManager.RESET_POOL_TIMEOUT_MS} ms: the context of the pool could not be reset.`);
+        error.code = 'POOL_ACQUIRE_TIMEOUT';
+        return error;
     }
 
     async executeQuery(query, params = null) {
@@ -302,11 +374,15 @@ class ConnectionManager {
             this._activeTokenSource = null;
         }
         if (this._activeConnection) {
-            try { await this._activeConnection.close(); } catch (error) {
-                console.error('Error closing connection during dispose:', error);
-            }
+            // Detached before the close: while the pool is closing it is not
+            // the active one any more, so a request that starts now fails with
+            // "No active connection" instead of "Connection is closing".
+            const closing = this._activeConnection;
             this._activeConnection = null;
             this._activeConfig = null;
+            try { await closing.close(); } catch (error) {
+                console.error('Error closing connection during dispose:', error);
+            }
         }
     }
 }

@@ -110,7 +110,18 @@ class SspiHelper {
             this._stderr = (this._stderr + chunk.toString()).slice(-STDERR_TAIL);
         });
         child.stdin.on('error', () => { /* the exit handler reports it */ });
-        readline.createInterface({ input: child.stdout }).on('line', line => this._onLine(line));
+        // The stdout of the helper can fail (the pipe is closed while the
+        // process is read): the error is logged, not lost - an 'error' event
+        // with no handler takes the extension host down.
+        child.stdout.on('error', error => {
+            console.error(`The stdout of the Windows authentication helper failed: ${error.message}`);
+        });
+        // readline re-throws what the stream reports when its own interface
+        // has no error handler: the handler of the stream above already
+        // logged it.
+        readline.createInterface({ input: child.stdout })
+            .on('error', () => { /* logged by the handler of the stream */ })
+            .on('line', line => this._onLine(line));
         child.on('error', error => this._onExit(
             error.code === 'ENOENT'
                 ? new Error(`The Windows authentication helper was not found (${this._helperPath}).`)

@@ -104,6 +104,7 @@ class DatabaseService {
             ORDER BY s.name, o.type, o.name
         `);
 
+        this._rememberSchemas(database, result.recordset);
         return result.recordset.map(row => ({
             name: row.display_name,             // shown in UI
             object_name: row.object_name,       // bare name without schema
@@ -146,6 +147,7 @@ class DatabaseService {
             ORDER BY s.name, o.name
         `, { pattern });
 
+        this._rememberSchemas(database, result.recordset);
         return result.recordset.map(row => ({
             object_name: row.object_name,
             schema_name: row.schema_name,
@@ -270,7 +272,7 @@ class DatabaseService {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
         // Schema and name apart, each quoted: a name with a dot or a bracket in it is one object.
-        const { schema, objectName: name } = this._parseObjectName(objectName);
+        const { schema, objectName: name } = this._parseObjectName(objectName, database);
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT c.name AS column_name,
                    TYPE_NAME(c.user_type_id) AS data_type,
@@ -300,7 +302,7 @@ class DatabaseService {
     async getObjectParameters(database, objectName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName: name } = this._parseObjectName(objectName);
+        const { schema, objectName: name } = this._parseObjectName(objectName, database);
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT p.name AS parameter_name, TYPE_NAME(p.user_type_id) AS data_type,
                    p.max_length, p.precision, p.scale, p.is_output
@@ -319,7 +321,7 @@ class DatabaseService {
     async getTableDetails(database, tableName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = this._parseObjectName(tableName);
+        const { schema, objectName } = this._parseObjectName(tableName, database);
         const qualifiedTableName = `${schema}.${objectName}`;
         const objectIdExpr = "OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@objectName))";
 
@@ -415,7 +417,7 @@ class DatabaseService {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
         try {
-            const { schema, objectName: parsedName } = this._parseObjectName(objectName);
+            const { schema, objectName: parsedName } = this._parseObjectName(objectName, database);
 
             let result = await this._connectionManager.executeQueryInDatabase(database, `
                 SELECT OBJECT_DEFINITION(OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@objectName))) as definition
@@ -439,15 +441,31 @@ class DatabaseService {
 
             return null;
         } catch (error) {
+            // Only "this object has no definition to show" is swallowed: the
+            // object does not exist, or its definition cannot be read. A
+            // connection that is gone (or a token that expired) must reach
+            // the caller, so the panel can offer to reconnect instead of
+            // showing an empty definition as if the object had none.
+            if (!DatabaseService._isDefinitionUnavailable(error)) throw error;
             console.error(`Error getting definition for ${objectName}:`, error);
             return null;
         }
     }
 
+    // The errors that mean "this object has no definition to show": the
+    // object does not exist, or the user may not read its definition.
+    static _isDefinitionUnavailable(error) {
+        if (!error) return false;
+        // 208: invalid object name, 229/470: the permission was denied,
+        // 297/298: the definition cannot be read.
+        if ([208, 229, 297, 298, 470].includes(Number(error.number))) return true;
+        return /invalid object name|cannot view the definition|permission (?:was )?denied/i.test(String(error.message || ''));
+    }
+
     async getObjectInfo(database, objectName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName: parsedName } = this._parseObjectName(objectName);
+        const { schema, objectName: parsedName } = this._parseObjectName(objectName, database);
 
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT
@@ -579,7 +597,7 @@ class DatabaseService {
     async getTableStats(database, tableName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = this._parseObjectName(tableName);
+        const { schema, objectName } = this._parseObjectName(tableName, database);
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT
                 (SELECT SUM(p2.rows) FROM sys.partitions p2
@@ -612,7 +630,7 @@ class DatabaseService {
     async getTableRowCount(database, tableName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = this._parseObjectName(tableName);
+        const { schema, objectName } = this._parseObjectName(tableName, database);
         const bracketed = `${bracketIdentifier(schema)}.${bracketIdentifier(objectName)}`;
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT COUNT_BIG(*) as row_count FROM ${bracketed}
@@ -624,7 +642,7 @@ class DatabaseService {
     async getTableSampleData(database, tableName, limit = 100) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = this._parseObjectName(tableName);
+        const { schema, objectName } = this._parseObjectName(tableName, database);
         const bracketed = `${bracketIdentifier(schema)}.${bracketIdentifier(objectName)}`;
         // TOP's row count can't be a query parameter - clamp to a safe integer instead.
         const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 10000);
@@ -634,7 +652,20 @@ class DatabaseService {
         return result.recordset;
     }
 
-    _parseObjectName(objectName) { return parseObjectName(objectName); }
+    // The schemas of a database are remembered when its objects are listed: a
+    // qualified name whose schema holds a dot ("my.schema.T") is ambiguous,
+    // and only the server can tell the two readings apart.
+    _rememberSchemas(database, rows) {
+        const names = [];
+        for (const row of rows || []) {
+            if (row && row.schema_name) names.push(row.schema_name);
+        }
+        parseObjectName.rememberSchemasOf(database, names);
+    }
+
+    _parseObjectName(objectName, database) {
+        return parseObjectName(objectName, { schemas: parseObjectName.schemasFor(database) });
+    }
 }
 
 module.exports = DatabaseService;

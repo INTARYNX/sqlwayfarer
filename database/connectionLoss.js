@@ -14,7 +14,7 @@ const LOSS_PATTERNS = [
     /\bENOTOPEN\b/i,
     // a connection that was closed under the services (e.g. the schema source)
     /^No active connection$/i,
-    /connection (?:is |was |has been )?(?:closed|lost|reset|terminated|broken)/i,
+    /connection (?:is |was |has been )?(?:closed|closing|lost|reset|terminated|broken)/i,
     /socket (?:hang up|closed|was closed)/i,
     // tedious, once its connection died
     /requests can only be made in the \w+ state/i,

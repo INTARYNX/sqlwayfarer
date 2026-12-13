@@ -7,6 +7,9 @@
  */
 'use strict';
 
+const { serverForDriver } = require('./serverAddress');
+const { DEFAULT_PORT } = require('./connectionIdentity');
+
 // === Importing connections ===
 //
 // Turns what a CMS or a registered servers file lists into saved connections,
@@ -78,10 +81,26 @@ function mergeIntoExisting(existing, entry) {
     return merged;
 }
 
-const sameTarget = (a, b) => (a.server || '').toLowerCase() === (b.server || '').toLowerCase()
-    && String(a.port || '') === String(b.port || '')
-    && (a.database || '').toLowerCase() === (b.database || '').toLowerCase()
-    && (a.authType || 'sql') === (b.authType || 'sql');
+// The same target: the server the driver resolves, the port it will use
+// (no port means the default one), the database, the way of signing in, and
+// the login when both sides name it - two entries of the same server with
+// two different logins are two connections, not one.
+const sameTarget = (a, b) => {
+    const serverA = serverForDriver(a.server || '').trim().toLowerCase();
+    const serverB = serverForDriver(b.server || '').trim().toLowerCase();
+    if (serverA !== serverB) return false;
+    const portA = String(a.port || '').trim() || String(DEFAULT_PORT);
+    const portB = String(b.port || '').trim() || String(DEFAULT_PORT);
+    if (portA !== portB) return false;
+    if ((a.database || '').toLowerCase() !== (b.database || '').toLowerCase()) return false;
+    if ((a.authType || 'sql') !== (b.authType || 'sql')) return false;
+    // The login only when both sides name one: an entry that does not say how
+    // it signs in matches any login of that server.
+    const userA = (a.username || '').trim().toLowerCase();
+    const userB = (b.username || '').trim().toLowerCase();
+    if (userA && userB && userA !== userB) return false;
+    return true;
+};
 
 // Each entry with the connection it would save, and whether that is already
 // there: `sameName` (it would overwrite) or `sameTarget` (another connection
