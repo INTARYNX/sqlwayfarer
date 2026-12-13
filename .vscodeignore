@@ -16,6 +16,7 @@ package-lock.json
 deploy.ps1
 commit.ps1
 .vscode-test.mjs
+.vscode-test.live.mjs
 .mocharc.json
 eslint.config.mjs
 jsconfig.json
@@ -27,10 +28,16 @@ scripts/**
 # The sources of the editor bundle: only dist/webview/sqlEditor.js is loaded
 webview-build/**
 
+# Git worktrees kept inside the project folder: they are a full copy of
+# the repository and must never be published
+.worktrees/**
+
 # Scratch/dev files that don't belong in the published package
 fix_sqlerrm.sql
 large_db_test.sql
+table-footprint.jpg
 REVIEW.md
+AUDIT_*.md
 EDITOR_EVALUATION.md
 AGENTS.md
 .claude/**
