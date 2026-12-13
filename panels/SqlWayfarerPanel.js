@@ -21,7 +21,7 @@ const BabelfishSqlParser = require('../database/BabelfishSqlParser');
 const QueryRiskAnalyzer = require('../database/QueryRiskAnalyzer');
 const { SyntaxChecker } = require('../database/SyntaxChecker');
 
-const { connectionIdentity } = require('../database/connectionIdentity');
+const { connectionIdentity, connectionTarget } = require('../database/connectionIdentity');
 const { readIconSprite } = require('./iconSprite');
 const { readAutocompleteSettings } = require('./autocompleteSettings');
 const SyntaxHandlers = require('./handlers/SyntaxHandlers');
@@ -91,6 +91,9 @@ class SqlWayfarerPanel {
         // one (see ConnectionLauncher.open).
         const saved = connectionStorage.getConnection(connectionName);
         this.connectionIdentity = saved ? connectionIdentity(saved) : null;
+        // The target the connection reaches, normalized: it is what tells two
+        // spellings of the same server apart from two servers.
+        this.connectionTarget = saved ? connectionTarget(saved) : null;
         // True while a connection attempt is running, so a double click on
         // Retry does not start two.
         this._connecting = false;
@@ -136,7 +139,7 @@ class SqlWayfarerPanel {
             // line is easy to miss, and the focus has just moved to the
             // other tab.
             notify: message => vscode.window.showInformationMessage(message),
-            onConnectionChanged: (identity, label) => this._onConnectionChanged(identity, label)
+            onConnectionChanged: (identity, label, target) => this._onConnectionChanged(identity, label, target)
         };
 
         this._conn = new ConnectionHandlers(post, this._connectionManager, this._connectionStorage, panelController);
@@ -320,13 +323,14 @@ class SqlWayfarerPanel {
     // database, open tab) belongs to one connection: when this tab connects
     // to another server, what was in memory belonged to the previous one -
     // save it under its own identity and start the new connection clean.
-    _onConnectionChanged(identity, label) {
+    _onConnectionChanged(identity, label, target) {
         if (this.connectionIdentity !== identity) {
             this._persistPanelState({ database: this._currentSelectedDatabase, tab: this._activeTab });
             this.connectionIdentity = identity;
             this._currentSelectedDatabase = null;
             this._activeTab = null;
         }
+        this.connectionTarget = target || identity;
         this._restorePanelState();
         this.connectionLabel = label || null;
         this._updateTitle();
@@ -392,20 +396,28 @@ class SqlWayfarerPanel {
     // The connection itself, without the guard: _reconnect() holds it while
     // it resets the tab, then calls this.
     async _connectNow() {
-        if (this._connectionManager.isConnected()) {
-            this._restorePanelState();
-            this.post({ command: 'connectionStatus', success: true, message: 'Connected successfully!', production: this._isProduction() });
-            await this._restoreSchemaSource();
-            await this._db.handleGetDatabases();
-            return;
-        }
-        // A connection saved with a database opens on it.
-        const saved = this._connectionStorage.getConnection(this.connectionName);
-        if (saved && saved.database) this._currentSelectedDatabase = saved.database;
-        const ok = await this._conn.handleConnectWithSaved(this.connectionName);
-        if (ok) {
-            await this._restoreSchemaSource();
-            await this._db.handleGetDatabases();
+        try {
+            if (this._connectionManager.isConnected()) {
+                this._restorePanelState();
+                this.post({ command: 'connectionStatus', success: true, message: 'Connected successfully!', production: this._isProduction() });
+                await this._restoreSchemaSource();
+                await this._db.handleGetDatabases();
+                return;
+            }
+            // A connection saved with a database opens on it.
+            const saved = this._connectionStorage.getConnection(this.connectionName);
+            if (saved && saved.database) this._currentSelectedDatabase = saved.database;
+            const ok = await this._conn.handleConnectWithSaved(this.connectionName);
+            if (ok) {
+                await this._restoreSchemaSource();
+                await this._db.handleGetDatabases();
+            }
+        } finally {
+            // The pending tab restore is consumed by the list of the databases.
+            // When that list fails, it must not stay pending for the rest of the
+            // session: the panel would then ignore every tab change, and the tab
+            // the user opens would never be remembered.
+            this._pendingTabRestore = null;
         }
     }
 
@@ -599,7 +611,7 @@ class SqlWayfarerPanel {
             case 'openSqlFile':                  await qf.handleOpenSqlFile(message.path, message.line); break;
             case 'searchSqlFiles':               await qf.handleSearchSqlFiles(message.query, message.regex, message.id); break;
             case 'saveSqlFile':                  await qf.handleSaveSqlFile(message.path, message.content, message.encoding, message.eol); break;
-            case 'saveSqlFileAs':                await qf.handleSaveSqlFileAs(message.content, message.suggestedName, message.encoding); break;
+            case 'saveSqlFileAs':                await qf.handleSaveSqlFileAs(message.content, message.suggestedName, message.encoding, message.eol); break;
             case 'getDraftRecovery':            await qf.handleGetDraftRecovery(); break;
             case 'saveDraftRecovery':           qf.handleSaveDraftRecovery(message.drafts); break;
             case 'confirmDiscardChanges':       await qf.handleConfirmDiscardChanges(message.name); break;

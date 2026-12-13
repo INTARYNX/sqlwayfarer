@@ -10,12 +10,38 @@ class IndexHandlers {
         this._indexService = indexService;
         this._dependencyService = dependencyService;
         this._getCurrentDatabase = getCurrentDatabase;
+        // The timer of the "Retry" button: kept, so it can be cancelled when
+        // the panel closes (the build would run on a disposed service) and
+        // before a new retry replaces it.
+        this._retryTimer = null;
+        // How long "Retry" waits before starting the build again. A field, so
+        // a test does not have to wait two seconds.
+        this._retryDelayMs = 2000;
     }
 
     // Called when the panel itself is closing - stop every in-flight build,
     // not just whichever database happens to be selected right now.
     cancel() {
+        this._clearRetryTimer();
         this._indexService.requestCancelAll();
+    }
+
+    // Forgets the pending retry: the build it would start must not run on a
+    // disposed service, and two queued builds are not what was asked for.
+    _clearRetryTimer() {
+        if (!this._retryTimer) return;
+        clearTimeout(this._retryTimer);
+        this._retryTimer = null;
+    }
+
+    // Queues the build the "Retry" button asked for. The timer waiting
+    // before is dropped: only one retry can be pending.
+    _scheduleRetry(database) {
+        this._clearRetryTimer();
+        this._retryTimer = setTimeout(() => {
+            this._retryTimer = null;
+            this.handleGetIndex(database);
+        }, this._retryDelayMs);
     }
 
     async handleConfirmForceReindex(database) {
@@ -190,7 +216,7 @@ class IndexHandlers {
             vscode.window.showWarningMessage(`Database indexing failed: ${errorMsg}`, 'Retry', 'Ignore')
                 .then(selection => {
                     if (selection === 'Retry') {
-                        setTimeout(() => this.handleGetIndex(database), 2000);
+                        this._scheduleRetry(database);
                     }
                 })
                 .catch(err => console.error('Failed to show indexing-failed prompt:', err.message));

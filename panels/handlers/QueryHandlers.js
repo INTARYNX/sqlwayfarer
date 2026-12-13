@@ -472,30 +472,54 @@ class QueryHandlers {
             const planErrors = [];
             let isFirstBatch = true;
 
+            // Set when the connection could not be put back in its normal mode:
+            // it is dropped, and the rest of the script is not planned on it.
+            let connectionDropped = false;
+
             for (const batch of batches) {
+                if (connectionDropped) break;
                 for (let rep = 0; rep < batch.repeat; rep++) {
+                    if (connectionDropped) break;
                     // Before SHOWPLAN goes on: with it on, a USE is planned, not run.
                     if (isFirstBatch) await this._useDatabase(conn, database);
                     isFirstBatch = false;
-                    // .batch() is required here, not .query(): mssql's .query() sends
-                    // the SQL via tedious's execSql (an RPC call wrapping it, in
-                    // effect, in a system stored procedure), and SET SHOWPLAN_XML is
-                    // explicitly documented as not working inside a stored procedure
-                    // - the query just ran for real instead of being planned. .batch()
-                    // sends it as a plain SQL batch, which showplan mode does respect.
-                    await conn.createRequest().batch('SET SHOWPLAN_XML ON');
+                    // The error of the batch, kept apart from the failure of the
+                    // OFF below: the error of the query is the one the user needs,
+                    // and the OFF must not overwrite it.
+                    let batchError = null;
                     try {
+                        // .batch() is required here, not .query(): mssql's .query() sends
+                        // the SQL via tedious's execSql (an RPC call wrapping it, in
+                        // effect, in a system stored procedure), and SET SHOWPLAN_XML is
+                        // explicitly documented as not working inside a stored procedure
+                        // - the query just ran for real instead of being planned. .batch()
+                        // sends it as a plain SQL batch, which showplan mode does respect.
+                        // The ON is inside the try, so the OFF always follows it: a
+                        // connection that did go to plan-only mode is turned back.
+                        await conn.createRequest().batch('SET SHOWPLAN_XML ON');
                         const result = await conn.createRequest().batch(batch.sql);
                         const row = result.recordset && result.recordset[0];
                         const xml = row && Object.values(row)[0];
                         if (xml) planXmls.push(sanitizePlanXml(xml));
                         else planErrors.push(`Line ${batch.startLine}: no execution plan was returned for this batch.`);
                     } catch (error) {
-                        planErrors.push(this._formatSqlError(error, batch.startLine));
+                        batchError = this._formatSqlError(error, batch.startLine);
+                        planErrors.push(batchError);
                     } finally {
                         // Always turn it back off, even on failure, so this connection
                         // isn't left stuck in plan-only mode once it's released to the pool.
-                        await conn.createRequest().batch('SET SHOWPLAN_XML OFF');
+                        try {
+                            await conn.createRequest().batch('SET SHOWPLAN_XML OFF');
+                        } catch (error) {
+                            // The connection may still be in plan-only mode, and the
+                            // session keeps it for the life of the tab: it cannot be
+                            // trusted any more, so it is dropped (the next query opens
+                            // a fresh one) and the rest of the script is not planned on
+                            // it. The error of the batch itself is kept as it is.
+                            await this._session.drop();
+                            connectionDropped = true;
+                            if (!batchError) planErrors.push(this._formatSqlError(error, batch.startLine));
+                        }
                     }
                 }
             }

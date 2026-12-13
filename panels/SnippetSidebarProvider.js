@@ -9,6 +9,7 @@ const SavedConnectionHandlers = require('./handlers/SavedConnectionHandlers');
 const ConnectionImportHandlers = require('./handlers/ConnectionImportHandlers');
 const { createVsCodeConnectionImportUi } = require('./handlers/connectionImportUi');
 const ConnectionManager = require('../database/ConnectionManager');
+const debug = require('../database/debugLog');
 const { getBuildTime } = require('./buildInfo');
 const { readIconSprite } = require('./iconSprite');
 const { createVsCodeTokenFetcher } = require('../database/entraToken');
@@ -90,38 +91,47 @@ class SnippetSidebarProvider {
         webviewView.onDidDispose(stopListening);
 
         webviewView.webview.onDidReceiveMessage(async message => {
-            switch (message.command) {
-                case 'getSnippets':         await snippets.handleGetSnippets(); break;
-                case 'addSnippet':          await snippets.handleAddSnippet(message.name, message.sql, message.abbreviation); break;
-                case 'updateSnippet':       await snippets.handleUpdateSnippet(message.oldName, message.newName, message.sql, message.abbreviation); break;
-                case 'importSnippets':      await snippets.handleImportSnippets(); break;
-                case 'deleteSnippet':       await snippets.handleDeleteSnippet(message.name); break;
-                // The extension asks, a webview cannot show a dialog.
-                case 'confirmDeleteSnippet': {
-                    const answer = await vscode.window.showWarningMessage(`Delete the snippet "${message.name}"?`, { modal: true }, 'Delete');
-                    if (answer === 'Delete') await snippets.handleDeleteSnippet(message.name);
-                    break;
-                }
+            // A failed action must not be silent: without this, the rejection
+            // of a handler is unhandled in the extension host and the user
+            // sees nothing happen at all.
+            try {
+                switch (message.command) {
+                    case 'getSnippets':         await snippets.handleGetSnippets(); break;
+                    case 'addSnippet':          await snippets.handleAddSnippet(message.name, message.sql, message.abbreviation); break;
+                    case 'updateSnippet':       await snippets.handleUpdateSnippet(message.oldName, message.newName, message.sql, message.abbreviation); break;
+                    case 'importSnippets':      await snippets.handleImportSnippets(); break;
+                    case 'deleteSnippet':       await snippets.handleDeleteSnippet(message.name); break;
+                    // The extension asks, a webview cannot show a dialog.
+                    case 'confirmDeleteSnippet': {
+                        const answer = await vscode.window.showWarningMessage(`Delete the snippet "${message.name}"?`, { modal: true }, 'Delete');
+                        if (answer === 'Delete') await snippets.handleDeleteSnippet(message.name);
+                        break;
+                    }
 
-                // Saved connections
-                case 'loadConnections':          await connections.handleLoadConnections(); break;
-                case 'saveConnection': {
-                    const ok = await connections.handleSaveConnection(message.connectionConfig, message.originalName);
-                    if (ok) await connections.handleLoadConnections();
-                    break;
+                    // Saved connections
+                    case 'loadConnections':          await connections.handleLoadConnections(); break;
+                    case 'saveConnection': {
+                        const ok = await connections.handleSaveConnection(message.connectionConfig, message.originalName);
+                        if (ok) await connections.handleLoadConnections();
+                        break;
+                    }
+                    case 'saveAndOpenConnection':    await connections.handleSaveAndOpenConnection(message.connectionConfig, message.originalName); break;
+                    case 'deleteConnection': {
+                        const ok = await connections.handleDeleteConnection(message.connectionName);
+                        if (ok) await connections.handleLoadConnections();
+                        break;
+                    }
+                    case 'importConnections':        await connectionImport.handleImportConnections(); break;
+                    case 'testConnection':           await connections.handleTestConnection(message.connectionConfig); break;
+                    // Opens (or shows) the tab of that connection.
+                    case 'connectToSaved':           await vscode.commands.executeCommand('sqlwayfarer.openConnection', message.connectionName); break;
+                    default:
+                        console.warn(`Unknown command in SnippetSidebarProvider: ${message.command}`);
                 }
-                case 'saveAndOpenConnection':    await connections.handleSaveAndOpenConnection(message.connectionConfig, message.originalName); break;
-                case 'deleteConnection': {
-                    const ok = await connections.handleDeleteConnection(message.connectionName);
-                    if (ok) await connections.handleLoadConnections();
-                    break;
-                }
-                case 'importConnections':        await connectionImport.handleImportConnections(); break;
-                case 'testConnection':           await connections.handleTestConnection(message.connectionConfig); break;
-                // Opens (or shows) the tab of that connection.
-                case 'connectToSaved':           await vscode.commands.executeCommand('sqlwayfarer.openConnection', message.connectionName); break;
-                default:
-                    console.warn(`Unknown command in SnippetSidebarProvider: ${message.command}`);
+            } catch (error) {
+                console.error(`The snippet sidebar command "${message.command}" failed:`, error);
+                debug(`The snippet sidebar command "${message.command}" failed: ${error.message}`);
+                vscode.window.showErrorMessage(`SQL Wayfarer: ${message.command} failed: ${error.message}`);
             }
         });
 

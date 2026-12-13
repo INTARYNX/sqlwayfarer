@@ -150,12 +150,15 @@ class DatabaseHandlers {
 
     async handleGetObjectDetails(database, objectName, objectType) {
         try {
-            const objectInfo = await this._databaseService.getObjectInfo(database, objectName);
-            const dependencies = await this._dependencyService.getDependencies(database, objectName);
-            let definition = null;
-            if (objectType !== 'Table') {
-                definition = await this._databaseService.getObjectDefinition(database, objectName);
-            }
+            // Independent reads run in parallel, like handleGetTableDetails:
+            // the panel shows the object as soon as the last of the three is
+            // back, instead of waiting for them one after the other.
+            const [objectInfo, dependencies, definition] = await Promise.all([
+                this._databaseService.getObjectInfo(database, objectName),
+                this._dependencyService.getDependencies(database, objectName),
+                // A table has no definition to read.
+                objectType === 'Table' ? Promise.resolve(null) : this._databaseService.getObjectDefinition(database, objectName)
+            ]);
             this._post({ command: 'objectDetailsLoaded', database, objectName, objectType, objectInfo, dependencies, definition });
         } catch (error) {
             this._post({ command: 'error', message: `Failed to get object details: ${error.message}` });

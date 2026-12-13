@@ -19,7 +19,14 @@ class PanelStateStore {
         // the same time would otherwise read the same object, and the second
         // one would write it back without what the first one had just put in
         // it.
-        this._queue = Promise.resolve();
+        //
+        // The queue belongs to the state, not to the store: every tab of the
+        // window writes the same workspace state, so a queue per store would
+        // let two tabs save at the same time and lose one of the two entries.
+        if (!PanelStateStore._queues.has(workspaceState)) {
+            PanelStateStore._queues.set(workspaceState, Promise.resolve());
+        }
+        this._queue = PanelStateStore._queues.get(workspaceState);
     }
 
     // What we know about one connection, or null when we know nothing yet.
@@ -40,8 +47,12 @@ class PanelStateStore {
             await this._workspaceState.update(STATE_KEY, all);
         });
         this._queue = run.catch(() => {});
+        PanelStateStore._queues.set(this._workspaceState, this._queue);
         return run;
     }
 }
+
+// One write queue per workspace state, shared by every store of it.
+PanelStateStore._queues = new WeakMap();
 
 module.exports = { PanelStateStore, STATE_KEY };

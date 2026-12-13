@@ -52,6 +52,21 @@ class QuerySession {
         if (connection) { try { connection.release(); } catch { /* already gone */ } }
     }
 
+    // Forgets a connection whose session state is not known any more (it may
+    // still be in plan-only mode): it is put back in a known state before the
+    // pool hands it to someone else - a pooled connection left in plan-only
+    // mode would answer the next query with a plan instead of rows.
+    async drop() {
+        const connection = this._connection;
+        this._connection = null;
+        if (!connection) return;
+        try {
+            if (typeof connection.markUntrusted === 'function') connection.markUntrusted();
+            if (typeof connection.retire === 'function') await connection.retire();
+            else connection.release();
+        } catch { /* already gone */ }
+    }
+
     // Closes the session; whatever transaction is still open is rolled back.
     async dispose() {
         if (this._opening) { try { await this._opening; } catch { /* never opened */ } }

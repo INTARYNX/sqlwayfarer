@@ -228,7 +228,7 @@ class QueryFileHandlers {
         return vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(defaultPath), filters: { SQL: ['sql'] } });
     }
 
-    async handleSaveSqlFileAs(content, suggestedName, encoding) {
+    async handleSaveSqlFileAs(content, suggestedName, encoding, eol) {
         const root = this._workspaceRoot();
         const defaultDir = root || require('os').homedir();
         try {
@@ -238,7 +238,12 @@ class QueryFileHandlers {
                 this._post({ command: 'sqlFileSavedAs', cancelled: true });
                 return;
             }
-            await fs.writeFile(uri.fsPath, QueryFileHandlers.encode(content, encoding));
+            // The editor holds "\n" only: the line ends of the file the text
+            // comes from (the eol the page sent along) are applied here, like
+            // the normal save does - without them a CRLF file is rewritten
+            // with LF line ends.
+            const text = QueryFileHandlers.applyEol(content, eol);
+            await fs.writeFile(uri.fsPath, QueryFileHandlers.encode(text, encoding));
             this._savedAs.add(path.resolve(uri.fsPath));
             this._post({ command: 'sqlFileSavedAs', path: uri.fsPath, name: path.basename(uri.fsPath), success: true });
         } catch (error) {

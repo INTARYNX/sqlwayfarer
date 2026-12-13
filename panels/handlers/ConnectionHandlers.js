@@ -1,6 +1,7 @@
 'use strict';
 
-const { connectionIdentity } = require('../../database/connectionIdentity');
+const { connectionIdentity, connectionTarget } = require('../../database/connectionIdentity');
+const debug = require('../../database/debugLog');
 
 const NOOP_PANEL_CONTROLLER = {
     findDuplicate: () => null,
@@ -48,13 +49,27 @@ class ConnectionHandlers {
     async handleConnectWithSaved(connectionName) {
         const saved = this._connectionStorage.getConnection(connectionName);
         const identity = saved && connectionIdentity(saved);
-        if (this._refuseDuplicate(identity, connectionName)) return false;
+        // The duplicate is looked for by the target the connection reaches:
+        // the same server written two ways ('.' and 'localhost', with and
+        // without a port) is one server, and must not get two tabs.
+        const target = saved && connectionTarget(saved);
+        if (this._refuseDuplicate(target, connectionName)) return false;
 
         try {
             await this._connectionManager.connectWithSaved(connectionName);
-            // Remember for the "open the last connection" shortcut.
-            await this._connectionStorage.setLastConnectionName(connectionName);
-            this._panelController.onConnectionChanged(identity, connectionName);
+
+            // Remember for the "open the last connection" shortcut. This is a
+            // convenience, not the connection itself: the connection is alive
+            // already, so a failure here must neither fail it nor report
+            // "Failed to connect" - it is worth a log line, nothing more.
+            try {
+                await this._connectionStorage.setLastConnectionName(connectionName);
+            } catch (error) {
+                console.error('Could not remember the last connection used:', error);
+                debug(`Could not remember the last connection used: ${error.message}`);
+            }
+
+            this._panelController.onConnectionChanged(identity, connectionName, target);
             this._post({ command: 'connectionStatus', success: true, message: 'Connected successfully!', production: !!(saved && saved.production) });
             return true;
         } catch (error) {

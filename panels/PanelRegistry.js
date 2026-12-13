@@ -21,9 +21,13 @@ class PanelRegistry {
     }
 
     // Another panel (not this one) already connected to the same server+login.
+    // The identity given is the target the connection reaches (see
+    // database/connectionIdentity): a panel is found by its target, or by the
+    // identity it was opened with when it does not know its target yet.
     findByConnectionIdentity(identity, excludePanel) {
         if (!identity) return null;
-        return this._panels.find(p => p !== excludePanel && p.connectionIdentity === identity) || null;
+        return this._panels.find(p => p !== excludePanel
+            && (p.connectionTarget === identity || p.connectionIdentity === identity)) || null;
     }
 
     // The panel opened for this saved connection, if any.

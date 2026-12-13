@@ -1,6 +1,6 @@
 'use strict';
 
-const { connectionIdentity } = require('../database/connectionIdentity');
+const { connectionTarget } = require('../database/connectionIdentity');
 
 // Opens a saved connection in a tab: reveals the tab that already has it, or
 // creates one. Kept apart from extension.js so the rules can be tested without
@@ -30,7 +30,7 @@ class ConnectionLauncher {
         // One tab per server + login: a connection already open, under this
         // name or another one, is shown instead of opened twice.
         const existing = this._registry.findByConnectionName(name)
-            || this._registry.findByConnectionIdentity(connectionIdentity(saved), null);
+            || this._registry.findByConnectionIdentity(connectionTarget(saved), null);
         if (existing) {
             existing.reveal();
             // Another saved connection of the same server + login (typically
