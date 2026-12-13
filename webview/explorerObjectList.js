@@ -14,13 +14,7 @@
 class ExplorerObjectListMethods {
     // Jump to the Query tab and run a quick "SELECT TOP 10" on this object
     handlePeekTop10(obj) {
-        const bracketed = this._getQualifiedName(obj)
-            .split('.')
-            // ']' must be doubled to close the bracketed identifier properly
-            // ([Foo]]Bar]) - otherwise a name containing ']' breaks out of it.
-            .map(part => `[${part.replace(/]/g, ']]')}]`)
-            .join('.');
-        const sql = `SELECT TOP 10 * FROM ${bracketed}`;
+        const sql = `SELECT TOP 10 * FROM ${this._bracketedQualifiedName(obj)}`;
 
         if (window.tabManager) {
             window.tabManager.switchTab('query');
@@ -28,6 +22,18 @@ class ExplorerObjectListMethods {
         if (window.queryManager) {
             window.queryManager.runQueryText(sql);
         }
+    }
+
+    // "[schema].[object]" - the schema and the name come from the object
+    // itself, never from splitting its qualified name: an object name may
+    // contain a dot ('my.table'), and splitting it would build a three-part
+    // name (database.schema.object) the server does not know.
+    _bracketedQualifiedName(obj) {
+        const schema = obj.schema_name || 'dbo';
+        const name = obj.object_name || this._getQualifiedName(obj);
+        // ']' must be doubled to close the bracketed identifier properly
+        // ([Foo]]Bar]) - otherwise a name containing ']' breaks out of it.
+        return `[${String(schema).replace(/]/g, ']]')}].[${String(name).replace(/]/g, ']]')}]`;
     }
 
     // Script types offered by the generate-script button, per object type
@@ -320,15 +326,16 @@ class ExplorerObjectListMethods {
 
         const objectsBySchema = this._groupObjectsBySchema(objects);
 
-        Object.keys(objectsBySchema).sort().forEach(schema => {
+        [...objectsBySchema.keys()].sort((a, b) => this._compareNames(a, b)).forEach(schema => {
+            const schemaObjects = objectsBySchema.get(schema);
             const schemaHeader = document.createElement('div');
             schemaHeader.className = 'schema-header';
             // dataset lets the filter update the badge and hide empty schemas
             schemaHeader.dataset.schema = schema;
-            schemaHeader.dataset.total = objectsBySchema[schema].length;
+            schemaHeader.dataset.total = schemaObjects.length;
             schemaHeader.innerHTML = `
             <span class="schema-name"><i class="codicon codicon-chevron-down schema-chevron"></i><i class="codicon codicon-folder"></i> ${this.escapeHtml(schema)}</span>
-            <span class="schema-count">(${objectsBySchema[schema].length})</span>
+            <span class="schema-count">(${schemaObjects.length})</span>
         `;
             schemaHeader.tabIndex = -1;
             schemaHeader.setAttribute('role', 'treeitem');
@@ -336,7 +343,7 @@ class ExplorerObjectListMethods {
             schemaHeader.addEventListener('click', () => this._toggleSchemaCollapse(schema));
             this.elements.objectList.appendChild(schemaHeader);
 
-            objectsBySchema[schema].forEach(obj => {
+            schemaObjects.forEach(obj => {
                 const div = document.createElement('div');
                 div.className = 'object-item';
                 div.tabIndex = -1;
@@ -435,23 +442,35 @@ class ExplorerObjectListMethods {
         return swObjectIcon(objectType, null);
     }
 
+    // The order every name of the Explorer is shown in: locale-aware, so
+    // the schema headers and the objects they hold are sorted the same
+    // way (the plain Array.sort compares the UTF-16 codes and puts the
+    // upper case first, which is not how the objects of a schema are
+    // ordered).
+    _compareNames(a, b) {
+        return (a || '').localeCompare(b || '');
+    }
+
     _groupObjectsBySchema(objects) {
-        const grouped = {};
+        // A Map, not a plain object: a schema named like a member of
+        // Object.prototype ('constructor', '__proto__') is a legal name in SQL
+        // Server, and the inherited member would be taken for a group.
+        const grouped = new Map();
 
         objects.forEach(obj => {
             const schema = obj.schema_name || 'dbo';
-            if (!grouped[schema]) {
-                grouped[schema] = [];
+            if (!grouped.has(schema)) {
+                grouped.set(schema, []);
             }
-            grouped[schema].push(obj);
+            grouped.get(schema).push(obj);
         });
 
-        Object.keys(grouped).forEach(schema => {
-            grouped[schema].sort((a, b) => {
+        grouped.forEach(list => {
+            list.sort((a, b) => {
                 const typeA = a.object_type || '';
                 const typeB = b.object_type || '';
-                if (typeA !== typeB) return typeA.localeCompare(typeB);
-                return (a.name || '').localeCompare(b.name || '');
+                if (typeA !== typeB) return this._compareNames(typeA, typeB);
+                return this._compareNames(a.name, b.name);
             });
         });
 

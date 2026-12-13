@@ -100,8 +100,14 @@ class ConnectionStatus {
         vscode.postMessage({ command: 'retryConnection' });
     }
 
-    // Errors only have a place to show while the overlay is up.
+    // While the overlay is up, the error is written on it. Once the app is
+    // up the overlay is gone from the page, so the message goes to the
+    // banner, which stays on screen - otherwise it would be lost.
     showStatus(message) {
-        if (this.overlay.isConnected) this.detail.textContent = message;
+        if (this.overlay.isConnected) {
+            this.detail.textContent = message;
+            return;
+        }
+        this.showBanner(message, 'Retry');
     }
 }

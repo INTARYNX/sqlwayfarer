@@ -599,19 +599,53 @@ class ObjectsTabManager {
     onIndexingCompleted(database, success, message) {
         this.forceReindexBtn.disabled = false;
 
+        // A build that finished for another database than the one on
+        // screen says nothing about the index of this one: announcing
+        // "Index up to date" here would promise an index this database
+        // may not have at all.
+        const isCurrentDatabase = database === this.currentDatabase;
+
         if (success) {
-            this.setStatus('ready', 'Index up to date');
-            // Read the index that was just built (this does not build anything).
-            this._loadedForDatabase = null;
-            this.state = 'ready';
+            if (isCurrentDatabase) {
+                this.setStatus('ready', 'Index up to date');
+                // Read the index that was just built (this does not build anything).
+                this._loadedForDatabase = null;
+                this.state = 'ready';
+            } else {
+                this._restoreStatus();
+            }
             vscode.postMessage({
                 command: 'loadIndex',
                 database: database
             });
-        } else {
+        } else if (isCurrentDatabase) {
             this.objectsJsonContent.innerHTML = `<p class="placeholder-text">Indexing failed: ${this.escapeHtml(message)}</p>`;
             this.setStatus('error', message);
-            if (database === this.currentDatabase) this.requestIndex(database);
+            this.requestIndex(database);
+        } else {
+            this._restoreStatus();
+        }
+    }
+
+    // Puts the status dot back to what the index of the database on
+    // screen really is, after a message about another database arrived.
+    _restoreStatus() {
+        switch (this.state) {
+            case 'ready':
+                this.setStatus('ready', 'Index up to date');
+                break;
+            case 'stale':
+                this.setStatus('stale', 'Index out of date - the schema changed since it was built');
+                break;
+            case 'building':
+                this.setStatus('indexing', 'Indexing...');
+                break;
+            case 'none':
+                this.setStatus('none', 'Index not built - see the notice in Explorer');
+                break;
+            default:
+                this.setStatus('none', 'Index status unavailable');
+                break;
         }
     }
 

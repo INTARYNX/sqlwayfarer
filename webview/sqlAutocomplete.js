@@ -31,11 +31,14 @@ class SqlAutocomplete {
         this.items = [];
         this.selectedIndex = 0;
         this.ctx = null;
-        this.columnsCache = {};       // "database::qualifiedName" (lower) -> [{ name, type }]
+        // A dictionary without a prototype: a database or an object named
+        // like a member of Object.prototype ('constructor', '__proto__') is
+        // legal in SQL Server, and the inherited member is not a cache entry.
+        this.columnsCache = Object.create(null);   // "database::qualifiedName" (lower) -> [{ name, type }]
         this.pendingColumns = new Set();
-        this.objectsCache = {};       // database (lower) -> objects[], for cross-database references
+        this.objectsCache = Object.create(null);    // database (lower) -> objects[], for cross-database references
         this.pendingObjectsDbs = new Set();
-        this.paramsCache = {};        // "database::qualifiedName" (lower) -> [{ name, type, isOutput }]
+        this.paramsCache = Object.create(null);     // "database::qualifiedName" (lower) -> [{ name, type, isOutput }]
         this.pendingParams = new Set();
         this.customSnippets = [];     // the user's own snippets, offered by name
         this.pendingForce = false;    // the list was forced (Ctrl+Space) while data was still loading
@@ -140,11 +143,11 @@ class SqlAutocomplete {
     // different server, so previously cached cross-database objects/columns
     // could now be wrong - unlike reset(), this does need to wipe them.
     onConnected() {
-        this.objectsCache = {};
+        this.objectsCache = Object.create(null);
         this.pendingObjectsDbs.clear();
-        this.columnsCache = {};
+        this.columnsCache = Object.create(null);
         this.pendingColumns.clear();
-        this.paramsCache = {};
+        this.paramsCache = Object.create(null);
         this.pendingParams.clear();
         this.hide();
     }
@@ -454,11 +457,26 @@ class SqlAutocomplete {
         return refs;
     }
 
+    // A plain object used as a dictionary: only its own properties are
+    // entries. A name like 'constructor' or '__proto__' is legal in SQL
+    // Server, and must not find the inherited member of Object.prototype.
+    static _ownValue(dict, key) {
+        if (!dict) return undefined;
+        return Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : undefined;
+    }
+
+    // Writes an own property, even when the name is one of
+    // Object.prototype's ('__proto__' would otherwise change the prototype
+    // of the dictionary instead of being an entry of it).
+    static _setOwn(dict, key, value) {
+        Object.defineProperty(dict, key, { value, enumerable: true, writable: true, configurable: true });
+    }
+
     // alias (lowercase) -> source, for refs that actually have one.
     static parseAliases(text) {
         const aliases = {};
         for (const { source, alias } of SqlAutocomplete.scanTableRefs(text)) {
-            if (alias) aliases[alias.toLowerCase()] = source;
+            if (alias) SqlAutocomplete._setOwn(aliases, alias.toLowerCase(), source);
         }
         return aliases;
     }
@@ -659,7 +677,7 @@ class SqlAutocomplete {
         // An alias may itself point at a cross-database table ("FROM
         // OtherDb.dbo.Orders o" then "o.") - resolve it before checking for a
         // leading database segment, not after.
-        const resolvedBase = (aliases[baseLower] || base).replace(/[[\]]/g, '');
+        const resolvedBase = (SqlAutocomplete._ownValue(aliases, baseLower) || base).replace(/[[\]]/g, '');
         const segments = resolvedBase.split('.');
         const databases = options.databases || [];
         const firstLower = segments[0].toLowerCase();
@@ -718,7 +736,7 @@ class SqlAutocomplete {
         }
 
         // "table." or "alias." -> columns
-        const obj = SqlAutocomplete._resolveObjectRef(aliases[baseLower] || base, objects);
+        const obj = SqlAutocomplete._resolveObjectRef(SqlAutocomplete._ownValue(aliases, baseLower) || base, objects);
         if (!obj || (obj.object_type !== 'Table' && obj.object_type !== 'View')) return { items };
 
         const columns = getColumns(database, obj.qualified_name);
@@ -1386,7 +1404,7 @@ class SqlAutocomplete {
         // Aliases of the statement only; the whole-text scan is a fallback for when no statement could be read.
         const aliases = a.root ? {} : SqlAutocomplete.parseAliases(text);
         for (const s of a.sources) {
-            if (s.alias && s.kind === 'table') aliases[s.alias.toLowerCase()] = s.parts.filter(Boolean).join('.');
+            if (s.alias && s.kind === 'table') SqlAutocomplete._setOwn(aliases, s.alias.toLowerCase(), s.parts.filter(Boolean).join('.'));
         }
         const execContext = SqlAutocomplete.EXEC_KEYWORDS.has(tok.precedingKeyword);
         const built = SqlAutocomplete.buildSuggestions(

@@ -16,7 +16,11 @@ class ExplorerDetailsMethods {
     // object selected, in its database - or an object whose dependencies were
     // asked for to be drawn. The user may have clicked another object since.
     _isAwaitedDetails(database, name) {
-        if (database && database !== (this._currentDetailsDatabase || appState.currentDatabase)) return false;
+        // The database the panel waits for: the one of the object it shows,
+        // or the one on screen. An answer of another database (the user
+        // switched meanwhile) is refused - it would show a wrong object.
+        const awaited = this._currentDetailsDatabase || appState.currentDatabase;
+        if (database && database !== awaited) return false;
         if (appState.pendingVisualization) return true;
         const selected = appState.selectedObject;
         return !selected || !name || name === this._getQualifiedName(selected);

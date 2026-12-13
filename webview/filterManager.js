@@ -138,7 +138,11 @@ class FilterManager {
             item.classList.add('hidden');
         });
 
-        const visibleBySchema = {};
+        // A Map, not a plain object: a schema named like a member of
+        // Object.prototype ('constructor', '__proto__') is a legal name
+        // in SQL Server, and the inherited member would be taken for a
+        // count.
+        const visibleBySchema = new Map();
         // _objectItemsByName lives on ExplorerManager (which owns the actual
         // .object-item elements via displayObjects), not on this FilterManager -
         // a plain `this._objectItemsByName` here is undefined and throws on
@@ -151,13 +155,13 @@ class FilterManager {
                 item.classList.remove('hidden');
             }
             const schema = obj.schema_name || 'dbo';
-            visibleBySchema[schema] = (visibleBySchema[schema] || 0) + 1;
+            visibleBySchema.set(schema, (visibleBySchema.get(schema) || 0) + 1);
         });
 
         // Schema badges reflect the filter ("3 of 15") and empty schemas disappear
         objectList.querySelectorAll('.schema-header').forEach(header => {
             const total = Number(header.dataset.total);
-            const visible = visibleBySchema[header.dataset.schema] || 0;
+            const visible = visibleBySchema.get(header.dataset.schema) || 0;
             header.classList.toggle('hidden', visible === 0);
             header.querySelector('.schema-count').textContent =
                 visible === total ? `(${total})` : `(${visible} of ${total})`;

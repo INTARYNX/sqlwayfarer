@@ -183,21 +183,42 @@ class SidebarConnections {
         // A filter shows every match, folded or not.
         const filtering = this.elements.filter.value.trim() !== '';
         let html = '';
-        let current = '';
+        const renderedGroups = new Set();
         for (const connection of visible) {
             const group = connection.group || '';
             const hidden = !filtering && this.isHiddenByAncestor(group);
-            if (group && group !== current && !hidden) {
-                const size = visible.filter(c => (c.group || '') === group || (c.group || '').startsWith(group + '/')).length;
-                const folded = !filtering && this.collapsed.has(group);
-                html += `<button type="button" class="sb-group-toggle" data-group-toggle="${this.escapeHtml(group)}" aria-expanded="${!folded}"${filtering ? ' disabled' : ''}>
-                    <i class="codicon codicon-chevron-${folded ? 'right' : 'down'}"></i>${this.escapeHtml(group.split('/').join(' / '))}<span class="sb-group-count">${size}</span></button>`;
+            // Every group a connection belongs to, the parents first: a
+            // group that holds no connection of its own still needs its
+            // header, it is the only way to unfold what is below it.
+            for (const path of this._groupChain(group)) {
+                if (renderedGroups.has(path)) continue;
+                renderedGroups.add(path);
+                if (!filtering && this.isHiddenByAncestor(path)) continue;
+                html += this._groupHeaderHtml(path, visible, filtering);
             }
-            current = group;
             if (group && !filtering && (this.collapsed.has(group) || hidden)) continue;
             html += this.buildRowHtml(connection);
         }
         this.elements.list.innerHTML = html;
+    }
+
+    // "Production/Europe" -> ["Production", "Production/Europe"]: the
+    // groups a connection belongs to, the parents first.
+    _groupChain(group) {
+        if (!group) return [];
+        const parts = group.split('/');
+        const chain = [];
+        for (let i = 1; i <= parts.length; i++) chain.push(parts.slice(0, i).join('/'));
+        return chain;
+    }
+
+    // The header of a group: the button that folds it, and how many
+    // connections it holds, the ones of its sub-groups included.
+    _groupHeaderHtml(group, visible, filtering) {
+        const size = visible.filter(c => (c.group || '') === group || (c.group || '').startsWith(group + '/')).length;
+        const folded = !filtering && this.collapsed.has(group);
+        return `<button type="button" class="sb-group-toggle" data-group-toggle="${this.escapeHtml(group)}" aria-expanded="${!folded}"${filtering ? ' disabled' : ''}>
+            <i class="codicon codicon-chevron-${folded ? 'right' : 'down'}"></i>${this.escapeHtml(group.split('/').join(' / '))}<span class="sb-group-count">${size}</span></button>`;
     }
 
     buildRowHtml(connection) {

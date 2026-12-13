@@ -550,9 +550,12 @@ class SqlContext {
             const first = tokens[st.from];
             if (!first || first.t !== 'w') continue;
 
-            if (first.lc === 'create' && SqlContext._isWord(tokens[st.from + 1], 'table')) {
-                const name = tokens[st.from + 2];
-                const open = st.from + 3;
+            // "CREATE TABLE" and "CREATE OR ALTER TABLE" (the same
+            // tolerance as database/sqlHeader.js).
+            const tableAt = SqlContext._isWord(tokens[st.from + 1], 'or') ? st.from + 3 : st.from + 1;
+            if (first.lc === 'create' && SqlContext._isWord(tokens[tableAt], 'table')) {
+                const name = tokens[tableAt + 1];
+                const open = tableAt + 2;
                 if (SqlContext._isName(name) && name.v.startsWith('#') && SqlContext._isPunct(tokens[open], '(')) {
                     const close = SqlContext._matchingClose(tokens, open, st.to);
                     temps.set(name.lc, { name: name.v, columns: SqlContext._definitionColumns(text, tokens, open, close) });
