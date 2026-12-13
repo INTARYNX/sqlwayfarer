@@ -178,6 +178,22 @@ const sql = {
 
 const KIND_KEYWORD = { view: 'VIEW', procedure: 'PROCEDURE', function: 'FUNCTION', trigger: 'TRIGGER' };
 
+// What of the table uses a column: a key, a unique, an index, a foreign key.
+// The server refuses to change the type of a column one of them uses ("one
+// or more objects access this column"), so they have to be dropped first and
+// created again after.
+function dependentOn(table, column) {
+    const name = String(column || '').toLowerCase();
+    const uses = columns => (columns || []).some(c => String(typeof c === 'string' ? c : c.name).toLowerCase() === name);
+    const model = table || {};
+    return {
+        primaryKey: model.primaryKey && uses(model.primaryKey.columns) ? model.primaryKey : null,
+        uniques: (model.uniques || []).filter(u => uses(u.columns)),
+        indexes: (model.indexes || []).filter(ix => uses([...(ix.columns || []), ...(ix.included || [])])),
+        foreignKeys: (model.foreignKeys || []).filter(fk => uses(fk.columns))
+    };
+}
+
 function moduleExists(module) {
     const id = tableName(module.schema, module.name);
     switch (module.type) {
@@ -264,9 +280,53 @@ function orderModules(modules) {
     return ordered;
 }
 
-// === The script ===
+// The modules of the script, in the order they have to be created: the
+// kind order (views, then functions, then procedures, then triggers), each
+// kind after what it reads, and a module that reads a module of a later kind
+// after it.
+function orderModulesAcrossKinds(changes) {
+    const ordered = [];
+    for (const kind of ['view', 'function', 'procedure', 'trigger']) {
+        const ofKind = changes.filter(c => c.kind === kind);
+        const changeOf = new Map(ofKind.map(c => [c.current, c]));
+        ordered.push(...orderModules(ofKind.map(c => c.current)).map(m => changeOf.get(m)));
+    }
+    // What each module reads of the others.
+    const byName = new Map();
+    for (const change of ordered) {
+        const key = change.current.name.toLowerCase();
+        if (!byName.has(key)) byName.set(key, []);
+        byName.get(key).push(change);
+    }
+    const reads = new Map();
+    for (const change of ordered) {
+        const found = new Set();
+        for (const word of String(change.current.definition || '').toLowerCase().match(/[\w@#$]+/g) || []) {
+            const hits = byName.get(word);
+            if (hits) for (const other of hits) if (other !== change) found.add(other);
+        }
+        reads.set(change, found);
+    }
+    // A module that reads a module that comes later comes after it.
+    for (let round = 0; round <= ordered.length; round++) {
+        const position = new Map(ordered.map((c, i) => [c, i]));
+        let offender = null;
+        let target = null;
+        for (const change of ordered) {
+            const later = [...reads.get(change)].filter(d => position.get(d) > position.get(change));
+            if (later.length === 0) continue;
+            offender = change;
+            target = later.sort((a, b) => position.get(b) - position.get(a))[0];
+            break;
+        }
+        if (!offender) break;
+        ordered.splice(ordered.indexOf(offender), 1);
+        ordered.splice(ordered.indexOf(target) + 1, 0, offender);
+    }
+    return ordered;
+}
 
-const KIND_ORDER = { view: 0, function: 1, procedure: 2, trigger: 0 };
+// === The script ===
 
 // The key a change is picked by in the interface.
 const changeId = change => `${change.kind}:${change.name}`;
@@ -314,27 +374,36 @@ function buildMigrationScript(diff, options = {}) {
         }
     }
 
-    // Code: views, then functions, then procedures, then triggers, each group after what it reads.
+    // Code: the modules ordered by what they read. The kind order is the
+    // base (views, then functions, then procedures, then triggers), each kind
+    // after what it reads - and a module that reads a module of a later kind
+    // comes after it (a view that reads a table-valued function cannot be
+    // created before it).
     const rewritten = moduleChanges.filter(c => c.status === 'added' || (c.status === 'modified' && c.ops[0].what.some(w => w !== 'disabled')));
-    for (const kind of ['view', 'function', 'procedure', 'trigger']) {
-        const ofKind = rewritten.filter(c => c.kind === kind);
-        const changeOf = new Map(ofKind.map(c => [c.current, c]));
-        const ordered = orderModules(ofKind.map(c => c.current)).map(m => changeOf.get(m));
-        for (const change of ordered) {
-            const op = change.ops[0];
-            const batches = moduleBatches(change.current, createOrAlter);
-            if (!batches) { skipped.push({ change: changeId(change), op: op.op, label: `${change.kind} ${change.name}`, reason: 'Its definition cannot be read (encrypted, or VIEW DEFINITION is missing).' }); continue; }
-            // A trigger that moved to another table is dropped before it is created again.
-            if (op.what && op.what.includes('parent')) add(PHASE.TRIGGER - 0.5, change, op, dropModule(change.reference), `drop trigger ${change.name} (it moves to another table)`);
-            add(PHASE[kind === 'trigger' ? 'TRIGGER' : 'MODULE'] + (KIND_ORDER[kind] || 0) / 10, change, op, batches, `${change.status === 'added' ? 'create' : 'alter'} ${change.kind} ${change.name}`);
-        }
-    }
+    const ordered = orderModulesAcrossKinds(rewritten);
+    const total = Math.max(ordered.length, 1);
+    ordered.forEach((change, index) => {
+        const op = change.ops[0];
+        const batches = moduleBatches(change.current, createOrAlter);
+        if (!batches) { skipped.push({ change: changeId(change), op: op.op, label: `${change.kind} ${change.name}`, reason: 'Its definition cannot be read (encrypted, or VIEW DEFINITION is missing).' }); return; }
+        // The phase follows the order: what a module reads comes first.
+        const phase = PHASE.MODULE + index / (total + 1);
+        // A trigger that moved to another table is dropped before it is created again.
+        if (op.what && op.what.includes('parent')) add(phase - 0.001, change, op, dropModule(change.reference), `drop trigger ${change.name} (it moves to another table)`);
+        add(phase, change, op, batches, `${change.status === 'added' ? 'create' : 'alter'} ${change.kind} ${change.name}`);
+    });
     // Enabled or disabled, as the trigger is in the current state.
     for (const change of moduleChanges.filter(c => c.kind === 'trigger' && c.status !== 'removed')) {
         const module = change.current;
         const op = change.ops[0];
         const changed = change.status === 'added' ? module.disabled : op.what.includes('disabled');
-        if (!changed || !module.parent) continue;
+        if (!changed) continue;
+        if (!module.parent) {
+            // A trigger on the database or on the server: this script does not
+            // enable or disable it, and says so rather than staying silent.
+            skipped.push({ change: changeId(change), op: op.op, label: `trigger ${change.name}`, reason: 'It is a trigger on the database or on the server: this script does not enable or disable it.' });
+            continue;
+        }
         const parent = module.parent.split('.');
         const guard = `EXISTS (SELECT 1 FROM sys.triggers tr WHERE tr.object_id = OBJECT_ID(${N(tableName(module.schema, module.name))}) AND tr.is_disabled = ${module.disabled ? 0 : 1})`;
         add(PHASE.TRIGGER + 1, change, op, batch(guarded(guard, `${module.disabled ? 'DISABLE' : 'ENABLE'} TRIGGER ${tableName(module.schema, module.name)} ON ${tableName(parent[0], parent.slice(1).join('.'))};`)), `${module.disabled ? 'disable' : 'enable'} trigger ${change.name}`);
@@ -415,9 +484,25 @@ function tableSteps(change, add, warnings, noteTypes) {
                 noteTypes([op.to], change.name);
                 // A default has to be out of the way for the type to change, then comes back.
                 if (op.to.default && op.changes.includes('type')) steps.push(sql.dropDefault(schema, name, op.name));
+                // So do the keys, the indexes and the foreign keys of the column:
+                // the server refuses the ALTER COLUMN while they are there, and
+                // the script would stop with the rest of the changes unapplied.
+                const dependent = dependentOn(change.current, op.name);
+                if (dependent.primaryKey) {
+                    warnings.push(`${change.name}: the primary key is dropped and created again for the type of ${op.name} to change; a foreign key of another table that uses it has to be dropped first.`);
+                    add(PHASE.DROP_KEY, change, op, sql.dropPrimaryKey(schema, name), `drop primary key of ${change.name} (the type of ${op.name} changes)`);
+                }
+                for (const u of dependent.uniques) add(PHASE.DROP_KEY, change, op, sql.dropUnique(schema, name, u), `drop unique ${u.name} of ${change.name} (the type of ${op.name} changes)`);
+                for (const ix of dependent.indexes) add(PHASE.DROP_INDEX, change, op, sql.dropIndex(schema, name, ix), `drop index ${ix.name} of ${change.name} (the type of ${op.name} changes)`);
+                for (const fk of dependent.foreignKeys) add(PHASE.DROP_FOREIGN_KEY, change, op, sql.dropForeignKey(schema, name, fk), `drop foreign key ${fk.name} of ${change.name} (the type of ${op.name} changes)`);
                 steps.push(sql.alterColumn(schema, name, op.to));
                 if (op.to.default && op.changes.includes('type')) steps.push(sql.addDefault(schema, name, op.name, op.to.default));
                 add(PHASE.TABLE, change, op, steps, `alter column ${op.name} of ${change.name}`);
+                // And they come back, once the column is changed.
+                if (dependent.primaryKey) add(PHASE.KEY, change, op, sql.addPrimaryKey(schema, name, dependent.primaryKey), `add primary key on ${change.name}`);
+                for (const u of dependent.uniques) add(PHASE.KEY, change, op, sql.addUnique(schema, name, u), `add unique ${u.name} on ${change.name}`);
+                for (const ix of dependent.indexes) add(PHASE.INDEX, change, op, sql.addIndex(schema, name, ix), `create index ${ix.name} on ${change.name}`);
+                for (const fk of dependent.foreignKeys) add(PHASE.FOREIGN_KEY, change, op, sql.addForeignKey(schema, name, fk), `add foreign key ${fk.name} on ${change.name}`);
                 break;
             }
             case 'addDefault': add(PHASE.TABLE + 0.5, change, op, sql.addDefault(schema, name, op.column, op.default), `add default on ${change.name}.${op.column}`); break;

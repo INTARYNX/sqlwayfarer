@@ -79,7 +79,7 @@ function excludeReason(column, { onOtherSide, isKey }) {
     return null;
 }
 
-function planTable(refTable, curTable) {
+function planTable(refTable, curTable, { curCollation = '' } = {}) {
     const tableKey = keyOf(curTable);
     if (!tableKey) return { notComparable: { schema: curTable.schema, name: curTable.name, reason: 'No primary key, and no unique key whose columns are all NOT NULL.' } };
 
@@ -104,6 +104,13 @@ function planTable(refTable, curTable) {
             key: tableKey.columns.map(c => c.name),
             columns, excludedColumns,
             columnTypes: Object.fromEntries(columns.map(name => [name, curTable.columns.find(c => c.name === name).type])),
+            // The collation of each column - the one of the database when the
+            // column does not name its own: it decides whether two values
+            // that differ only by their case are the same value.
+            columnCollations: Object.fromEntries(columns.map(name => {
+                const column = curTable.columns.find(c => c.name === name);
+                return [name, (column && column.collation) || curCollation || ''];
+            })),
             identityColumn: (curTable.columns.find(c => c.identity && columns.includes(c.name)) || {}).name || null
         }
     };
@@ -120,7 +127,11 @@ function planDataTables(reference, current) {
     const comparable = [];
     const notComparable = [];
     for (const curTable of common) {
-        const { comparable: ok, notComparable: bad } = planTable(refByKey.get(lower(fullName(curTable))), curTable);
+        // The collation of the current side decides how two values are
+        // compared: it is the one the values are read with.
+        const { comparable: ok, notComparable: bad } = planTable(refByKey.get(lower(fullName(curTable))), curTable, {
+            curCollation: current.collation || ''
+        });
         if (ok) comparable.push(ok);
         else notComparable.push(bad);
     }
@@ -133,6 +144,17 @@ function planDataTables(reference, current) {
 function supportsDataCompare(version) {
     const [major, , build] = String(version || '').split('.').map(n => parseInt(n, 10));
     return major > 13 || (major === 13 && (build || 0) >= 1601);
+}
+
+// The columns of a row that changed: the values differ, or they only
+// differ in the precision that did not survive the trip to JavaScript.
+function changedColumnsOf(table, before, after) {
+    return table.columns.filter(c => {
+        if (!isEqualValue(before.row[c], after.row[c])) return true;
+        const b = before.exact[c];
+        const a = after.exact[c];
+        return b !== undefined && a !== undefined && String(b) !== String(a);
+    });
 }
 
 // === Reading the rows of one table, on both sides ===
@@ -148,6 +170,11 @@ const { sqlLiteral } = require('./sqlLiteral');
 
 const FETCH_CHUNK = 500;
 const MAX_DIFF_ROWS_PER_TABLE = 5000;
+// A table bigger than this is not read row by row: every row would come
+// into the extension host, and a table of millions of rows would freeze it.
+// The comparison says the table was not compared, instead of pretending
+// there is no difference.
+const MAX_HASH_ROWS_PER_TABLE = 200000;
 const q = bracketIdentifier;
 const keyString = values => JSON.stringify(values);
 
@@ -157,19 +184,38 @@ function isEqualValue(a, b) {
     return a === b;
 }
 
-async function hashRows(conn, database, table) {
+// A collation name says whether it is case-insensitive:
+// SQL_Latin1_General_CP1_CI_AS is, SQL_Latin1_General_CP1_CS_AS is not.
+const isCaseInsensitive = collation => /_ci[_\s]/i.test(String(collation || ''));
+
+// The values of a row the hash is made of: every column but the key. A
+// case-insensitive collation says two values that differ only by their case
+// are the same value: the hash must say so too, or the row is reported as
+// changed for nothing.
+function hashExpression(table) {
     const nonKey = table.columns.filter(c => !table.key.includes(c));
+    return nonKey.map(c => {
+        const text = `CONVERT(nvarchar(max), t.${q(c)})`;
+        const value = isCaseInsensitive((table.columnCollations || {})[c]) ? `LOWER(${text})` : text;
+        return `${value} AS ${q(c)}`;
+    }).join(', ');
+}
+
+async function hashRows(conn, database, table) {
     const sql = `USE ${q(database)};\n`
-        + `SELECT ${table.key.map(c => q(c)).join(', ')}, `
-        + `HASHBYTES('SHA2_256', CAST((SELECT ${nonKey.map(c => `t.${q(c)}`).join(', ')} FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) AS NVARCHAR(MAX))) AS [__hash]\n`
+        + `SELECT TOP (${MAX_HASH_ROWS_PER_TABLE + 1}) ${table.key.map(c => q(c)).join(', ')}, `
+        + `HASHBYTES('SHA2_256', CAST((SELECT ${hashExpression(table)} FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) AS NVARCHAR(MAX))) AS [__hash]\n`
         + `FROM ${q(table.schema)}.${q(table.name)} AS t;`;
     const { recordsets } = await conn.createRequest().batch(sql);
+    const rows = recordsets[0] || [];
+    // One row more than the cap means there are more: the table is not read.
+    if (rows.length > MAX_HASH_ROWS_PER_TABLE) return { hashes: null, tooBig: true };
     const hashes = new Map();
-    for (const row of recordsets[0]) {
+    for (const row of rows) {
         const key = table.key.map(c => row[c]);
         hashes.set(keyString(key), { key, hash: row.__hash ? row.__hash.toString('hex') : '' });
     }
-    return hashes;
+    return { hashes, tooBig: false };
 }
 
 // The predicate that finds exactly the given keys - IN(...) for a single
@@ -183,14 +229,37 @@ function keyPredicate(table, keys) {
     return keys.map(k => `(${table.key.map((col, i) => `${q(col)} = ${sqlLiteral(k[i], table.columnTypes[col])}`).join(' AND ')})`).join(' OR ');
 }
 
+// The types whose value does not survive the trip to JavaScript: a decimal
+// of more than 15 digits comes back as a number and a datetime2(7) as a Date
+// of milliseconds - two rows that differ only there would look the same.
+// Those columns are read a second time, as their exact text.
+const EXACT_TYPES = /^(?:decimal|numeric|datetime2?|datetimeoffset|time)\b/i;
+// The prefix of the extra column that carries the exact text of a value.
+const EXACT_PREFIX = '__exact_';
+
 async function fetchRows(conn, database, table, keys) {
     const rows = new Map();
-    const selectList = table.columns.map(q).join(', ');
+    const exactColumns = table.columns.filter(c => EXACT_TYPES.test(String((table.columnTypes || {})[c] || '')));
+    const selectList = [
+        ...table.columns.map(q),
+        ...exactColumns.map(c => `CONVERT(nvarchar(60), ${q(c)}) AS ${q(EXACT_PREFIX + c)}`)
+    ].join(', ');
     for (let i = 0; i < keys.length; i += FETCH_CHUNK) {
         const chunk = keys.slice(i, i + FETCH_CHUNK);
         const sql = `USE ${q(database)};\nSELECT ${selectList} FROM ${q(table.schema)}.${q(table.name)} WHERE ${keyPredicate(table, chunk)};`;
         const { recordsets } = await conn.createRequest().batch(sql);
-        for (const row of recordsets[0]) rows.set(keyString(table.key.map(c => row[c])), row);
+        for (const row of recordsets[0]) {
+            const key = keyString(table.key.map(c => row[c]));
+            // The exact values are kept apart: the row itself is what the
+            // interface and the script show, and it must not carry them.
+            const exact = {};
+            const clean = { ...row };
+            for (const c of exactColumns) {
+                exact[c] = row[EXACT_PREFIX + c];
+                delete clean[EXACT_PREFIX + c];
+            }
+            rows.set(key, { row: clean, exact });
+        }
     }
     return rows;
 }
@@ -210,8 +279,19 @@ function capAt(buckets, max) {
 async function compareTableData(connectionManager, { reference, database, table }) {
     const conn = await connectionManager.acquireConnection();
     try {
-        const refHashes = await hashRows(conn, reference, table);
-        const curHashes = await hashRows(conn, database, table);
+        const ref = await hashRows(conn, reference, table);
+        const cur = await hashRows(conn, database, table);
+        if (ref.tooBig || cur.tooBig) {
+            return {
+                schema: table.schema, name: table.name,
+                counts: { added: 0, modified: 0, removed: 0, same: 0 },
+                truncated: false, notCompared: true,
+                reason: `More than ${MAX_HASH_ROWS_PER_TABLE.toLocaleString('en-US')} rows: the rows of this table are not compared.`,
+                added: [], removed: [], modified: []
+            };
+        }
+        const refHashes = ref.hashes;
+        const curHashes = cur.hashes;
 
         const added = [];
         const modified = [];
@@ -231,13 +311,13 @@ async function compareTableData(connectionManager, { reference, database, table 
 
         return {
             schema: table.schema, name: table.name, counts, truncated,
-            added: capped.added.map(key => afterRows.get(keyString(key))).filter(Boolean),
-            removed: capped.removed.map(key => beforeRows.get(keyString(key))).filter(Boolean),
+            added: capped.added.map(key => { const found = afterRows.get(keyString(key)); return found ? found.row : null; }).filter(Boolean),
+            removed: capped.removed.map(key => { const found = beforeRows.get(keyString(key)); return found ? found.row : null; }).filter(Boolean),
             modified: capped.modified.map(key => {
                 const before = beforeRows.get(keyString(key));
                 const after = afterRows.get(keyString(key));
                 if (!before || !after) return null;
-                return { key, before, after, changedColumns: table.columns.filter(c => !isEqualValue(before[c], after[c])) };
+                return { key, before: before.row, after: after.row, changedColumns: changedColumnsOf(table, before, after) };
             }).filter(Boolean)
         };
     } finally {
@@ -267,4 +347,4 @@ async function rowCountEstimates(connectionManager, database) {
     }
 }
 
-module.exports = { planDataTables, supportsDataCompare, compareTableData, rowCountEstimates, keyOf, baseTypeName, keyPredicate };
+module.exports = { planDataTables, supportsDataCompare, compareTableData, rowCountEstimates, keyOf, baseTypeName, keyPredicate, hashExpression, changedColumnsOf, MAX_HASH_ROWS_PER_TABLE };

@@ -39,6 +39,10 @@ async function applyScript(connectionManager, database, script, { onProgress = (
     let stopped = false;
     const startedAt = Date.now();
     const conn = await connectionManager.acquireConnection();
+    // The tables whose IDENTITY_INSERT the script turns on: if a batch fails,
+    // the OFF of the script never runs, and the connection would keep it on
+    // for the next script - and for the queries of the user.
+    const identityTables = [...String(script).matchAll(/SET\s+IDENTITY_INSERT\s+([^\s;]+)\s+ON\s*;/gi)].map(m => m[1]);
     try {
         await conn.createRequest().batch(`USE ${bracketIdentifier(database)}`);
         for (const batch of batches) {
@@ -58,7 +62,10 @@ async function applyScript(connectionManager, database, script, { onProgress = (
     } finally {
         // A pooled connection keeps the SET options of the last module when it stopped half way.
         try {
-            await conn.createRequest().batch('SET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON;\nUSE [master];');
+            const cleanup = ['SET ANSI_NULLS ON;', 'SET QUOTED_IDENTIFIER ON;'];
+            for (const table of identityTables) cleanup.push(`SET IDENTITY_INSERT ${table} OFF;`);
+            cleanup.push('USE [master];');
+            await conn.createRequest().batch(cleanup.join('\n'));
         } catch { /* the connection is gone */ }
         conn.release();
     }

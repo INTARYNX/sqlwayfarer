@@ -11,7 +11,13 @@ const { buildDataScript } = require('./dataScript');
 // Pure: no connection, no disk - buildDataExportFiles() only builds the file
 // list and content; zipFiles() (compareExport.js) turns it into a zip Buffer.
 
-const csvCell = text => (/[",\r\n]/.test(text) ? `"${String(text).replace(/"/g, '""')}"` : String(text));
+// A cell that a spreadsheet would read as a formula - a name starting with
+// =, +, - or @ - is prefixed with an apostrophe: it stays text.
+const csvCell = text => {
+    const raw = String(text);
+    const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+    return (/[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe);
+};
 
 function buildDataExportFiles(tableResults, { ids, includeDeletes = false, now = new Date(), reference = '', current = '' } = {}) {
     const selected = new Set(Array.isArray(ids) ? ids : []);
