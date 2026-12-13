@@ -38,6 +38,20 @@ class FootprintManager {
         this._doc = null;
         this._docByName = {};
         this._docRequested = false;
+        // The tables whose doc the open analysis asked for: an answer about
+        // other tables is not merged into it (the user opened another object
+        // while the answer was coming) - see _fetchDoc / onDocResult.
+        this._docRequestedNames = new Set();
+        // The object the open analysis is about: the answer of another one is
+        // not shown (the user opened another object meanwhile) - see onResult.
+        this._footprintObject = null;
+        // The query graph: the SQL it is about, the request that is in flight,
+        // and the one that waits for it. The host does not send the SQL back
+        // with the answer, so only one request is in flight at a time - see
+        // _requestQueryGraph / onQueryGraphResult.
+        this._queryGraphSql = null;
+        this._queryGraphInFlight = null;
+        this._queryGraphPending = null;
         // Tables Expand (global or per-table "+1 level") has brought in so
         // far - accumulates across calls, never replaced wholesale (see
         // _mergeRelated), so an earlier find survives a later Expand.
@@ -197,6 +211,8 @@ class FootprintManager {
         this._doc = null;
         this._docByName = {};
         this._docRequested = false;
+        this._docRequestedNames = new Set();
+        this._footprintObject = objectName;
         this._resetRelated();
         this._destroyGraphs();
         this.schemaEl.innerHTML = '';
@@ -229,6 +245,9 @@ class FootprintManager {
         this._doc = null;
         this._docByName = {};
         this._docRequested = false;
+        this._docRequestedNames = new Set();
+        this._queryGraphSql = sql;
+        this._queryGraphPending = null;
         this._resetRelated();
         this._destroyGraphs();
         this.schemaEl.innerHTML = '';
@@ -250,10 +269,32 @@ class FootprintManager {
         this._open = true;
         this.overlay.classList.add('visible');
         this._setMaximized(true);
+        this._requestQueryGraph(sql);
+    }
+
+    // One query graph at a time: the host does not send the SQL back with the
+    // answer, so a second request waits for the first one to come back - the
+    // answer of a request that has been superseded is dropped, and the graph
+    // on screen is always the one of the query that is open.
+    _requestQueryGraph(sql) {
+        if (this._queryGraphInFlight !== null) {
+            this._queryGraphPending = sql;
+            return;
+        }
+        this._queryGraphInFlight = sql;
         vscode.postMessage({ command: 'getQueryGraph', database: appState.currentDatabase, sql });
     }
 
     onQueryGraphResult(message) {
+        this._queryGraphInFlight = null;
+        const pending = this._queryGraphPending;
+        this._queryGraphPending = null;
+        // Another query was asked for while this one was running: this answer
+        // is of the query that is not open any more.
+        if (pending !== null) {
+            this._requestQueryGraph(pending);
+            return;
+        }
         if (!this._open) return;
         if (!message.success) {
             this.metaEl.textContent = message.message || 'Analysis failed.';
@@ -427,6 +468,9 @@ class FootprintManager {
 
     onResult(message) {
         if (!this._open) return;
+        // The answer of another object is not shown: the user opened another
+        // one while the analysis was running.
+        if (this._footprintObject && message.objectName && message.objectName !== this._footprintObject) return;
         if (!message.success) { this.metaEl.textContent = message.message || 'Analysis failed.'; return; }
         this._fp = message.footprint;
         this.renderGraph(this._fp);
@@ -448,6 +492,7 @@ class FootprintManager {
         // Only the footprint of an object can be run again: the query graph
         // is built from the text of the editor, not from an index.
         if (this._mode !== 'footprint' || !this._fp || !this._fp.target) return;
+        this._footprintObject = this._fp.target.qualifiedName;
         vscode.postMessage({
             command: 'getWriteFootprint',
             database: appState.currentDatabase,
@@ -493,7 +538,7 @@ class FootprintManager {
             else if (t.access === 'write') { kind = 'write'; counts.write++; }
             else { kind = 'read'; counts.read++; }
             if (t.conditional) counts.conditional++;
-            elements.push({ data: { id: `tbl::${t.qualifiedName}`, label: t.qualifiedName, qname: t.qualifiedName, kind, objKind: t.kind || 'table', isExternal: !!t.database, conditional: !!t.conditional } });
+            elements.push({ data: { id: `tbl::${t.qualifiedName}`, label: t.qualifiedName, qname: t.qualifiedName, kind, objKind: t.kind || 'table', isExternal: !!t.database, database: t.database || null, conditional: !!t.conditional } });
 
             if (kind === 'possible') {
                 elements.push({ data: { id: `acc::${t.qualifiedName}`, source: targetId, target: `tbl::${t.qualifiedName}`, edge: 'access-possible' } });
@@ -551,6 +596,7 @@ class FootprintManager {
         if (counts.conditional) parts.push(`${counts.conditional} not on every run (dotted)`);
         if (fp.unresolved && fp.unresolved.length) parts.push(`${fp.unresolved.length} unresolved refs`);
         if (fp.missingIndexes && fp.missingIndexes.length) parts.push(`${fp.missingIndexes.length} database${fp.missingIndexes.length > 1 ? 's' : ''} not indexed`);
+        if (fp.truncatedDatabases && fp.truncatedDatabases.length) parts.push(`${fp.truncatedDatabases.length} database${fp.truncatedDatabases.length > 1 ? 's' : ''} not followed`);
         if (fp.parseIssues && fp.parseIssues.length) parts.push(`${fp.parseIssues.length} partially parsed`);
         if (fp.truncated) parts.push('depth-limited');
 
@@ -563,7 +609,10 @@ class FootprintManager {
         const missing = fp.missingIndexes && fp.missingIndexes.length
             ? `The index of ${fp.missingIndexes.join(', ')} is not built: the references to that database are not resolved - build it to see what they reach. `
             : '';
-        caveat.textContent = missing + 'Static analysis — dynamic SQL is scanned by name; dashed “possible” tables are unconfirmed and their read/write direction is unknown.';
+        const notFollowed = fp.truncatedDatabases && fp.truncatedDatabases.length
+            ? `The references to ${fp.truncatedDatabases.join(', ')} are not followed: the footprint stops there. `
+            : '';
+        caveat.textContent = notFollowed + missing + 'Static analysis — dynamic SQL is scanned by name; dashed “possible” tables are unconfirmed and their read/write direction is unknown.';
         this.metaEl.appendChild(summary);
         this.metaEl.appendChild(caveat);
 
@@ -616,6 +665,7 @@ class FootprintManager {
     _fetchDoc(tableNames) {
         const missing = (tableNames || []).filter(n => !this._docByName[n.toLowerCase()]);
         if (missing.length === 0) return;
+        for (const name of missing) this._docRequestedNames.add(name.toLowerCase());
         vscode.postMessage({ command: 'getFootprintDoc', database: appState.currentDatabase, tableNames: missing });
     }
 
@@ -628,8 +678,13 @@ class FootprintManager {
         }
         // Merged, not replaced: a later fetch (Expand related tables) only
         // ever adds tables the first one didn't already have.
+        // Only the tables this analysis asked for: an answer that comes late,
+        // for the object that was open before, is not merged into this one.
+        const tables = ((message.doc && message.doc.tables) || [])
+            .filter(t => this._docRequestedNames.has(t.qualifiedName.toLowerCase()));
+        if (tables.length === 0) return;
         if (!this._doc) this._doc = { tables: [] };
-        for (const t of (message.doc && message.doc.tables) || []) {
+        for (const t of tables) {
             const key = t.qualifiedName.toLowerCase();
             if (!this._docByName[key]) this._doc.tables.push(t);
             this._docByName[key] = t;
@@ -974,10 +1029,10 @@ class FootprintManager {
         const elements = [];
         const seedNames = new Set(this._fp.tables.map(t => t.qualifiedName.toLowerCase()));
         const nodeId = (name) => `s::${name}`;
-        const addTableNode = (name, kind, objKind, isExternal) => {
+        const addTableNode = (name, kind, objKind, database) => {
             const d = this._docByName[name.toLowerCase()];
             const isFunction = objKind === 'function';
-            elements.push({ data: { id: nodeId(name), qname: name, kind, objKind: objKind || 'table', isExternal: !!isExternal, label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns, isFunction) } });
+            elements.push({ data: { id: nodeId(name), qname: name, kind, objKind: objKind || 'table', isExternal: !!database, database: database || null, label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns, isFunction) } });
         };
 
         for (const t of this._fp.tables) addTableNode(t.qualifiedName, 'seed', t.kind, t.database);
@@ -1193,10 +1248,46 @@ class FootprintManager {
 
     // Never closes the modal - the whole point is to check a table while
     // keeping the graph open, from a single click, a context menu, or either.
-    _revealTable(qualifiedName) {
-        if (window.explorerManager && typeof window.explorerManager.revealByName === 'function') {
-            window.explorerManager.revealByName(qualifiedName);
+    // A table of another database is not in the Explorer's list: it is opened
+    // in its own database instead, so the action does something. When it
+    // cannot be opened at all, it is said - an action that does nothing
+    // without a word is worse than one that says it cannot be done.
+    _revealTable(qualifiedName, database) {
+        const explorer = window.explorerManager;
+        if (!explorer) return;
+        if (database && database.toLowerCase() !== (appState.currentDatabase || '').toLowerCase()) {
+            const { schema, name } = FootprintManager._splitExternalName(qualifiedName, database);
+            if (typeof explorer.revealExternalObject === 'function') {
+                explorer.revealExternalObject(database, schema, name);
+                return;
+            }
         }
+        if (typeof explorer.revealByName === 'function' && explorer.revealByName(qualifiedName) === false) {
+            this._setWarning(`Cannot show ${qualifiedName}: it is not in the database that is selected.`);
+        }
+    }
+
+    // The schema and the name of a table of another database, taken from the
+    // name the footprint shows ('OtherDb.dbo.Orders'): the database comes
+    // first, then the schema, then the name - which may hold dots.
+    static _splitExternalName(qualifiedName, database) {
+        const name = String(qualifiedName || '');
+        const prefix = `${database}.`;
+        const rest = name.toLowerCase().startsWith(prefix.toLowerCase()) ? name.slice(prefix.length) : name;
+        const dot = rest.indexOf('.');
+        if (dot === -1) return { schema: 'dbo', name: rest };
+        return { schema: rest.slice(0, dot), name: rest.slice(dot + 1) };
+    }
+
+    // What an action did, said under the graph (or under the schema): an
+    // action that cannot be done says so instead of doing nothing.
+    _setWarning(text) {
+        const el = this._activeTab === 'schema' ? this.schemaMetaEl : this.metaEl;
+        if (!el) return;
+        const warning = document.createElement('div');
+        warning.className = 'footprint-warning';
+        warning.textContent = text;
+        el.appendChild(warning);
     }
 
     // === Graph controls: context menu, zoom, fullscreen (Graph and Schema tabs) ===
@@ -1210,9 +1301,12 @@ class FootprintManager {
         if (!window.explorerManager || !window.explorerManager._openPopupMenu) return;
         const node = evt.target;
         const qname = node.data('qname') || node.data('name') || node.data('label');
+        // The database of the table, when it is not the one being analyzed:
+        // the Explorer has to open it in its own database.
+        const database = node.data('database') || null;
         const items = [
             { label: 'Zoom to this table', onClick: () => cy.animate({ fit: { eles: node, padding: 80 } }, { duration: 250 }) },
-            { label: 'Reveal in Explorer', onClick: () => this._revealTable(qname) }
+            { label: 'Reveal in Explorer', onClick: () => this._revealTable(qname, database) }
         ];
         if (cy === this._schemaCy) {
             items.push({ label: 'Add adjacent tables (+1 level)', separatorBefore: true, onClick: () => this._expandOneTable(qname) });
@@ -1390,8 +1484,12 @@ class FootprintManager {
         if (!doc) return qualifiedName;
         const pk = doc.primaryKey || [];
         const pkSet = new Set(pk);
-        const fkByCol = {};
-        for (const f of doc.foreignKeys || []) { if (!fkByCol[f.column]) fkByCol[f.column] = f.refTable; }
+        // A Map, not an object: the column names come from the database, and
+        // one of them can be 'constructor' (or 'toString', '__proto__'), which
+        // would go through the prototype of a plain object - the foreign key
+        // would be lost, and the column would get the FK icon for nothing.
+        const fkByCol = new Map();
+        for (const f of doc.foreignKeys || []) { if (!fkByCol.get(f.column)) fkByCol.set(f.column, f.refTable); }
         const allNames = (doc.columns || []).map(c => c.name);
         // PK columns first (in key order), then either every other column
         // (allColumns) or just the FK-only ones (the compact default).
@@ -1400,13 +1498,13 @@ class FootprintManager {
         // nothing but the name.
         const ordered = (isFunction || (allColumns && allNames.length))
             ? [...pk, ...allNames.filter(c => !pkSet.has(c))]
-            : [...pk, ...Object.keys(fkByCol).filter(c => !pkSet.has(c))];
+            : [...pk, ...[...fkByCol.keys()].filter(c => !pkSet.has(c))];
         const seen = new Set();
         const lines = [];
         for (const col of ordered) {
             if (seen.has(col)) continue;
             seen.add(col);
-            const icon = `${pkSet.has(col) ? '🔑' : ''}${fkByCol[col] ? '🔗' : ''}`;
+            const icon = `${pkSet.has(col) ? '🔑' : ''}${fkByCol.get(col) ? '🔗' : ''}`;
             lines.push(`${icon} ${col}`.trim());
         }
         return lines.length ? `${qualifiedName}\n${FootprintManager.SCHEMA_SEPARATOR}\n${lines.join('\n')}` : qualifiedName;

@@ -42,9 +42,12 @@ class DetailsTabManager {
 
             switch (tabName) {
                 case 'comments':
+                    // The qualified name, like the code and the tree: the host
+                    // reads the schema from it, and without it the comments of
+                    // another schema's object would be shown (and edited).
                     window.commentsManager.loadCommentsForObject(
                         appState.currentDatabase,
-                        appState.selectedObject.name,
+                        objectNameForBackend,
                         appState.selectedObject.object_type
                     );
                     break;
@@ -79,4 +82,8 @@ class DetailsTabManager {
             }
         }
     }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = DetailsTabManager;
 }

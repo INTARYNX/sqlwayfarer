@@ -61,6 +61,11 @@ class QueryFileManager {
         this.activeTabId = this.tabs[0].id;
         this._pendingCloseTabId = null;
         this._pendingSaveAsTabId = null;
+        this._pendingSaveAsContent = null;
+        // What was sent for each file that waits for its answer, in the order
+        // the saves were made: the answer says "saved" for that content, not
+        // for what the editor holds now (the user may have typed meanwhile).
+        this._pendingSaves = new Map();
         this._draftTimer = null;
 
         this.initEventListeners();
@@ -686,11 +691,15 @@ class QueryFileManager {
         if (!this._isDirty(tab, tab.content)) return;
 
         if (tab.fileName) {
+            this._rememberSave(tab.filePath, tab.content);
             vscode.postMessage({ command: 'saveSqlFile', path: tab.filePath, content: tab.content, encoding: tab.encoding, eol: tab.eol });
         } else {
             this._pendingSaveAsTabId = tab.id;
+            this._pendingSaveAsContent = tab.content;
             const suggested = tab.draftLabel.toLowerCase().replace(/\s+/g, '-') + '.sql';
-            vscode.postMessage({ command: 'saveSqlFileAs', content: tab.content, suggestedName: suggested, encoding: tab.encoding });
+            // The line ends of the tab travel with the file: a copy of a CRLF
+            // file stays a CRLF file.
+            vscode.postMessage({ command: 'saveSqlFileAs', content: tab.content, suggestedName: suggested, encoding: tab.encoding, eol: tab.eol });
         }
     }
 
@@ -705,8 +714,11 @@ class QueryFileManager {
         if (!this.canSaveAs(tab)) return;
         tab.content = this.queryManager.getEditorContent();
         this._pendingSaveAsTabId = tab.id;
+        this._pendingSaveAsContent = tab.content;
         const suggested = tab.filePath || (tab.draftLabel.toLowerCase().replace(/\s+/g, '-') + '.sql');
-        vscode.postMessage({ command: 'saveSqlFileAs', content: tab.content, suggestedName: suggested, encoding: tab.encoding });
+        // The line ends of the tab travel with the file: a copy of a CRLF file
+        // stays a CRLF file.
+        vscode.postMessage({ command: 'saveSqlFileAs', content: tab.content, suggestedName: suggested, encoding: tab.encoding, eol: tab.eol });
     }
 
     // Right click on the Save button.
@@ -719,14 +731,36 @@ class QueryFileManager {
         window.explorerManager._openPopupMenu(this.saveBtn, items, { at });
     }
 
+    // What was sent for a file that waits for its answer, in the order the
+    // saves were made: the answer belongs to the save that is answered first.
+    _rememberSave(path, content) {
+        const queue = this._pendingSaves.get(path) || [];
+        queue.push(content);
+        this._pendingSaves.set(path, queue);
+    }
+
+    // The content that was written, or null when there was no save waiting for
+    // this answer: the file on disk is then unknown, and the tab stays dirty.
+    _takeSave(path) {
+        const queue = this._pendingSaves.get(path);
+        if (!queue || queue.length === 0) return null;
+        const content = queue.shift();
+        if (queue.length === 0) this._pendingSaves.delete(path);
+        return content;
+    }
+
     onSqlFileSaved(message) {
         if (!message.success) {
+            this._pendingSaves.delete(message.path);
             this.queryManager.setStatus(`Save failed: ${message.message}`, 'error');
             return;
         }
         const tab = this.tabs.find(t => t.filePath === message.path);
-        if (tab) {
-            tab.savedContent = tab.content;
+        // What was written is what was sent, not what the editor holds now:
+        // the user may have typed while the file was being written.
+        const saved = this._takeSave(message.path);
+        if (tab && saved !== null) {
+            tab.savedContent = saved;
             tab.savedEncoding = tab.encoding;
             this.render();
         }
@@ -735,7 +769,9 @@ class QueryFileManager {
 
     onSqlFileSavedAs(message) {
         const id = this._pendingSaveAsTabId;
+        const content = this._pendingSaveAsContent;
         this._pendingSaveAsTabId = null;
+        this._pendingSaveAsContent = null;
         if (message.cancelled) return;
         if (!message.success) {
             this.queryManager.setStatus(`Save failed: ${message.message}`, 'error');
@@ -746,7 +782,8 @@ class QueryFileManager {
         if (tab) {
             tab.filePath = message.path;
             tab.fileName = message.name;
-            tab.savedContent = tab.content;
+            // What was written is what was sent (see onSqlFileSaved).
+            tab.savedContent = content !== null ? content : tab.content;
             tab.savedEncoding = tab.encoding;
             this.render();
             this.persistDraftsNow();
@@ -907,4 +944,8 @@ class QueryFileManager {
             { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
         ));
     }
+}
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = QueryFileManager;
 }

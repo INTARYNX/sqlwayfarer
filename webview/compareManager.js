@@ -89,12 +89,20 @@ class CompareManager {
         this.kinds = new Set();    // the kinds that are listed; none: all of them
         this.view = 'changes';    // what the right side shows: the changes, the code before, or after
         this.running = false;
+        // The comparison that is running, and the database and the reference
+        // it is about: an answer that comes back late - the user changed the
+        // selection meanwhile - is not shown (see onFailed).
+        this._compareRequest = null;
         this.chosen = new Map();  // database -> the reference picked last
 
         this.el.source.addEventListener('change', () => this.onSourceChanged());
         this.el.reference.addEventListener('change', () => {
             this.chosen.set(this.database, this.el.reference.value);
             this.el.reference.title = this.el.reference.selectedOptions[0] ? this.el.reference.selectedOptions[0].textContent : '';
+            // The result that is shown is the one of the reference that was
+            // picked before: it says nothing about the one that is picked now.
+            this.result = null;
+            this.renderResult();
             this.updateButtons();
         });
         this.el.run.addEventListener('click', () => this.compare());
@@ -444,12 +452,25 @@ class CompareManager {
         const reference = this.el.reference.value;
         if (!reference || !this.database) return;
         this.running = true;
+        // What the comparison is about: the answers that come back are
+        // checked against it (see onFailed).
+        this._compareRequest = { database: this.database, reference };
         this.updateButtons();
         this.setNote(`Reading ${reference} and ${this.database}…`);
         vscode.postMessage({ command: 'runCompare', database: this.database, reference });
     }
 
     onFailed(message) {
+        // A failure of another database is not shown: the user changed the
+        // selection while the comparison ran. The failure carries no database
+        // of its own, so the request it answers is what is checked.
+        const stale = !this._isCurrentRequest();
+        this._compareRequest = null;
+        if (stale) {
+            this.running = false;
+            this.updateButtons();
+            return;
+        }
         this.running = false;
         this.updateButtons();
         this.setNote(message.message, 'error');
@@ -462,8 +483,27 @@ class CompareManager {
         }
     }
 
+    // Is the comparison that is running the one on screen? It is about the
+    // database and the reference that were picked when it was asked for:
+    // when they are not the ones on screen any more, its answer - the
+    // failure, the progress - says nothing about what is shown.
+    _isCurrentRequest() {
+        const request = this._compareRequest;
+        if (!request) return true;   // nothing is known: the message is shown
+        const reference = this.el.reference.value;
+        return request.database === this.database && (!reference || request.reference === reference);
+    }
+
     onResult(message) {
         this.running = false;
+        // The comparison is over: its answer came back.
+        this._compareRequest = null;
+        // The result of another database, or of another reference, is not
+        // shown: the user changed the selection while the comparison ran.
+        // With no reference picked, there is nothing to check the answer
+        // against - a comparison cannot even be started then.
+        const reference = this.el.reference.value;
+        if (message.database !== this.database || (reference && message.reference !== reference)) return;
         this.result = message;
         this.selected = new Set(message.diff.changes.map(CompareManager.idOf));
         this.active = message.diff.changes.length > 0 ? CompareManager.idOf(message.diff.changes[0]) : null;

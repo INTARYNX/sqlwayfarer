@@ -236,11 +236,17 @@ class ExplorerManager {
 
     // Reveal an object by its qualified (or bare) name, e.g. from a footprint
     // graph node. Matches against the loaded object list, case-insensitively.
+    // Returns whether the object was found: the list holds the objects of the
+    // database that is selected only, so a name that is not in it is not
+    // shown - the caller says so instead of doing nothing (an object of
+    // another database is opened by revealExternalObject instead).
     revealByName(name) {
         const q = (name || '').toLowerCase();
         const obj = (appState.allObjects || []).find(o =>
             (o.qualified_name || '').toLowerCase() === q || (o.name || '').toLowerCase() === q);
-        if (obj) this.revealObject(obj);
+        if (!obj) return false;
+        this.revealObject(obj);
+        return true;
     }
 
     // Jump to an object from elsewhere in the app (e.g. Ctrl+Click in the query
@@ -308,6 +314,11 @@ class ExplorerManager {
     handleDatabaseChange() {
         const database = this.elements.databaseSelect.value;
         appState.currentDatabase = database;
+        // Nothing of the database that was left belongs to the panel any
+        // more: not the selected object, not the details it asked for - a
+        // late answer would show the object of the previous database.
+        appState.selectedObject = null;
+        this._currentDetailsDatabase = null;
         this.elements.exportDictionaryBtn.disabled = !database;
         if (window.schemaSourceManager) window.schemaSourceManager.adoptSchemaDatabase(database);
 

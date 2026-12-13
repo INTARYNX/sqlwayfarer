@@ -64,6 +64,10 @@ class DataCompareManager {
         this.selectedTables = new Set(); // ids checked in the table picker
         this.pickerFilter = '';
         this.running = false;
+        // The comparison that is running, and the database and the reference
+        // it is about: an answer that comes back late - the user changed the
+        // selection meanwhile - is not shown (see onFailed / onProgress).
+        this._dataRequest = null;
         this.result = null;      // the last runDataCompare answer
         this.selected = new Set(); // table ids included in the script/export/apply
         this.active = null;      // the row shown on the right: "schema.name\u0000kind\u0000index"
@@ -75,6 +79,10 @@ class DataCompareManager {
         this.el.reference.addEventListener('change', () => {
             this.chosen.set(this.database, this.el.reference.value);
             this.el.reference.title = this.el.reference.selectedOptions[0] ? this.el.reference.selectedOptions[0].textContent : '';
+            // The tables and the result that are shown are about the
+            // reference that was picked before: they say nothing about this
+            // one, and the comparison that is running is about that one too.
+            this.running = false;
             this.tablesData = null;
             this.result = null;
             this.renderPicker();
@@ -307,12 +315,25 @@ class DataCompareManager {
         const reference = this.el.reference.value;
         if (!reference || !this.database) return;
         this.running = true;
+        // What the request is about: the answers that come back are checked
+        // against it (see onFailed / onProgress).
+        this._dataRequest = { database: this.database, reference };
         this.updateListButton();
         this.setNote(`Listing the tables of ${reference} and ${this.database}…`);
         vscode.postMessage({ command: 'getDataCompareTables', database: this.database, reference });
     }
 
     onFailed(message) {
+        // A failure of another database is not shown: the user changed the
+        // selection while the comparison ran. The failure carries no database
+        // of its own, so the request it answers is what is checked.
+        const stale = !this._isCurrentRequest();
+        this._dataRequest = null;
+        if (stale) {
+            this.running = false;
+            this.updateListButton();
+            return;
+        }
         this.running = false;
         this.updateListButton();
         this.setNote(message.message, 'error');
@@ -325,6 +346,8 @@ class DataCompareManager {
     }
 
     onTables(message) {
+        // The tables are listed: the request is over.
+        this._dataRequest = null;
         if (message.database !== this.database) return;
         this.running = false;
         this.tablesData = message;
@@ -590,20 +613,48 @@ class DataCompareManager {
     runCompare() {
         if (this.selectedTables.size === 0) return;
         this.running = true;
+        // What the comparison is about: the answers that come back are
+        // checked against it (see onFailed / onProgress).
+        this._dataRequest = { database: this.database, reference: this.el.reference.value };
         this.el.runCompare.disabled = true;
         this.setNote(`Comparing ${this.selectedTables.size} table(s)…`);
         vscode.postMessage({ command: 'runDataCompare', database: this.database, reference: this.el.reference.value, tables: [...this.selectedTables] });
     }
 
     onProgress(message) {
+        // The progress of another database is not shown: the user changed the
+        // selection while the comparison ran. The progress carries no
+        // database of its own, so the request it answers is what is checked.
+        if (!this._isCurrentRequest()) return;
         if (message.table) this.setNote(`Comparing ${message.table}… (${message.done} of ${message.total})`);
+    }
+
+    // Is the comparison that is running the one on screen? It is about the
+    // database and the reference that were picked when it was asked for:
+    // when they are not the ones on screen any more, its answer - the
+    // failure, the progress - says nothing about what is shown.
+    _isCurrentRequest() {
+        const request = this._dataRequest;
+        if (!request) return true;   // nothing is known: the message is shown
+        const reference = this.el.reference.value;
+        return request.database === this.database && (!reference || request.reference === reference);
     }
 
     // === The result ==========================================================
 
     onResult(message) {
-        if (message.database !== this.database) return;
         this.running = false;
+        // The comparison is over: its answer came back.
+        this._dataRequest = null;
+        // The result of another database, or of another reference, is not
+        // shown: the user changed the selection while the comparison ran.
+        // With no reference picked, there is nothing to check the answer
+        // against - a comparison cannot even be started then.
+        const reference = this.el.reference.value;
+        if (message.database !== this.database || (reference && message.reference !== reference)) {
+            this.updateListButton();
+            return;
+        }
         this.result = message;
         // Only the tables whose rows differ are picked: a table with no
         // difference has nothing to script, and counting it would make the
@@ -657,9 +708,19 @@ class DataCompareManager {
         const compared = document.createElement('div');
         compared.className = 'compare-counts';
         const differingTables = DataCompareManager.differing(result.tables).length;
-        compared.textContent = `${result.tables.length} table(s) compared`;
-        if (result.tables.length > differingTables) compared.textContent += ` · ${result.tables.length - differingTables} identical`;
+        // A table too big to be read was not compared at all: it is neither
+        // identical nor different, and saying so is better than a zero.
+        const notCompared = result.tables.filter(t => t.notCompared);
+        const comparedTables = result.tables.length - notCompared.length;
+        compared.textContent = `${comparedTables} table(s) compared`;
+        if (comparedTables > differingTables) compared.textContent += ` · ${comparedTables - differingTables} identical`;
         summary.appendChild(compared);
+        if (notCompared.length > 0) {
+            const note = document.createElement('div');
+            note.className = 'compare-skipped';
+            note.textContent = `Not compared: ${notCompared.map(DataCompareManager.idOf).join(', ')} (too many rows to read).`;
+            summary.appendChild(note);
+        }
         const truncated = result.tables.filter(t => t.truncated);
         if (truncated.length > 0) {
             const note = document.createElement('div');
@@ -868,7 +929,19 @@ class DataCompareManager {
         };
         if (kind === 'modified') {
             const { before, after, changedColumns } = table.modified[index];
-            for (const c of changedColumns) line('~', `${c}: ${DataCompareManager.formatValue(before[c])} → ${DataCompareManager.formatValue(after[c])}`);
+            const columns = changedColumns || [];
+            if (columns.length === 0) {
+                // The row is different, but the columns that differ are not
+                // told apart (a datetime2(7) or a decimal(38,x) can differ
+                // without the columns being named): say so, instead of
+                // showing an empty panel.
+                const p = document.createElement('p');
+                p.className = 'placeholder-text';
+                p.textContent = 'This row is different, but the columns that differ are not available.';
+                parent.appendChild(p);
+                return;
+            }
+            for (const c of columns) line('~', `${c}: ${DataCompareManager.formatValue(before[c])} → ${DataCompareManager.formatValue(after[c])}`);
         } else {
             const row = DataCompareManager.rowOf(table, kind, index);
             for (const c of table.columns) line(kind === 'added' ? '+' : '−', `${c}: ${DataCompareManager.formatValue(row[c])}`);
