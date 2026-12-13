@@ -14,7 +14,7 @@
 // only when it contains nothing but "GO" (optionally a repeat count, "GO 3",
 // and/or a trailing line comment), outside comments, string literals and
 // bracketed identifiers - same tokenizing rigor as splitTopLevelStatements.
-const GO_LINE_RE = /^[ \t]*go[ \t]*(\d+)?[ \t]*(--.*)?\r?$/i;
+const GO_LINE_RE = /^[ \t]*go[ \t]*(-?\d+)?[ \t]*(--.*)?\r?$/i;
 
 // Splits a script into separate batches on standalone GO lines. Unlike a
 // semicolon (which only separates statements WITHIN one batch/request), each
@@ -40,8 +40,10 @@ function splitBatches(sql) {
     const flushLine = (newlineChar) => {
         const match = GO_LINE_RE.exec(lineBuffer);
         if (match) {
-            const repeat = match[1] ? Math.max(1, parseInt(match[1], 10)) : 1;
-            if (current.trim()) batches.push({ sql: current, repeat, startLine: currentStartLine });
+            const repeat = match[1] ? parseInt(match[1], 10) : 1;
+            // "GO 0" (and a negative count) turns the batch off, like
+            // sqlcmd: the batch the user disabled is not executed at all.
+            if (current.trim() && repeat > 0) batches.push({ sql: current, repeat, startLine: currentStartLine });
             current = '';
             currentStartLine = lineNo + 1;
         } else {
@@ -73,6 +75,24 @@ function splitBatches(sql) {
             while (j < n) {
                 if (sql[j] === "'") {
                     if (sql[j + 1] === "'") { j += 2; continue; }
+                    j += 1;
+                    break;
+                }
+                j++;
+            }
+            lineNo += countNewlines(sql.slice(i, j));
+            lineBuffer += sql.slice(i, j);
+            i = j;
+            continue;
+        }
+        if (ch === '"') {
+            // A delimited identifier ("it's", "a""b"): a doubled quote is a
+            // literal quote inside it. The apostrophe it may hold is not the
+            // start of a string literal.
+            let j = i + 1;
+            while (j < n) {
+                if (sql[j] === '"') {
+                    if (sql[j + 1] === '"') { j += 2; continue; }
                     j += 1;
                     break;
                 }

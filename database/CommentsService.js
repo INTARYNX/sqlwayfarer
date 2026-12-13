@@ -2,6 +2,12 @@
 
 const parseObjectName = require('./parseObjectName');
 
+// The name of an object, split the way the server reads it: the schemas of
+// the database are what tells "my.schema.T" from "my" + "schema.T".
+function splitObjectName(objectName, database) {
+    return parseObjectName(objectName, { schemas: parseObjectName.schemasFor(database) });
+}
+
 class CommentsService {
     constructor(connectionManager) {
         this._connectionManager = connectionManager;
@@ -10,7 +16,7 @@ class CommentsService {
     async getTableExtendedProperties(database, tableName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = parseObjectName(tableName);
+        const { schema, objectName } = splitObjectName(tableName, database);
         const objectIdExpr = "OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@objectName))";
 
         const tableDescResult = await this._connectionManager.executeQueryInDatabase(database, `
@@ -68,7 +74,7 @@ class CommentsService {
     async getObjectExtendedProperties(database, objectName, objectType) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName: parsedName } = parseObjectName(objectName);
+        const { schema, objectName: parsedName } = splitObjectName(objectName, database);
 
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT ep.value as description
@@ -86,7 +92,7 @@ class CommentsService {
     async updateTableDescription(database, tableName, description) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = parseObjectName(tableName);
+        const { schema, objectName } = splitObjectName(tableName, database);
         await this._upsertOrDeleteExtendedProperty(database, schema, objectName, 'TABLE', null, description);
         return { success: true, message: description?.trim() ? 'Table description updated successfully' : 'Table description deleted successfully' };
     }
@@ -94,7 +100,7 @@ class CommentsService {
     async updateColumnDescription(database, tableName, columnName, description) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName } = parseObjectName(tableName);
+        const { schema, objectName } = splitObjectName(tableName, database);
         await this._upsertOrDeleteExtendedProperty(database, schema, objectName, 'TABLE', columnName, description);
         return { success: true, message: description?.trim() ? 'Column description updated successfully' : 'Column description deleted successfully' };
     }
@@ -102,7 +108,7 @@ class CommentsService {
     async updateObjectDescription(database, objectName, objectType, description) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
-        const { schema, objectName: parsedName } = parseObjectName(objectName);
+        const { schema, objectName: parsedName } = splitObjectName(objectName, database);
         const level1type = this._mapObjectTypeToLevel1(objectType);
         await this._upsertOrDeleteExtendedProperty(database, schema, parsedName, level1type, null, description);
         return { success: true, message: description?.trim() ? 'Object description updated successfully' : 'Object description deleted successfully' };

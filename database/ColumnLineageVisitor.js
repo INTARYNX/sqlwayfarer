@@ -3,18 +3,21 @@
 // Column-level lineage and table-level writes of a definition.
 const TSqlParser = require('./generated/TSqlParser');
 const TSqlParserVisitor = require('./generated/TSqlParserVisitor');
-const { cleanTableKey, firstCtx, findFirstRule, DERIVED, collectStatementScope } = require('./sqlParseHelpers');
+const { cleanTableKey, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
 
 /**
  * Column-level lineage: which columns of which tables does a definition touch?
  * Result: { tableKey: { columnName: { write, confident } } }, all keys lowercase.
  *
- * Scoping is flat per top-level DML statement: aliases and tables of a whole
- * statement (subqueries included) live in one scope. Qualified refs resolve
- * through the alias map; unqualified refs are attributed to the single table
- * in scope (confident) or to every table in scope (confident: false).
- * CTE names are dropped (their bodies are analyzed on their own), and inside
- * triggers the inserted/deleted pseudo-tables resolve to the trigger's target.
+ * Scoping is per top-level DML statement: the tables of a whole statement
+ * (subqueries included) live in one scope, but the ALIASES are scoped: a
+ * subquery has its own, and may reuse the alias of the statement around it -
+ * the innermost scope that knows an alias wins. Qualified refs resolve
+ * through the alias scopes; unqualified refs are attributed to the single
+ * table in scope (confident) or to every table in scope (confident: false).
+ * A CTE is only a name for the tables of its body: a write through it writes
+ * them. Inside triggers the inserted/deleted pseudo-tables resolve to the
+ * trigger's target.
  */
 class ColumnLineageVisitor extends TSqlParserVisitor {
     constructor() {
@@ -22,6 +25,7 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this._result = new Map(); // table -> Map(column -> { write, confident })
         this._writes = new Map(); // table -> Set of 'insert' | 'update' | 'delete' : tables written by the statement itself
         this._scope = null;
+        this._level = 0; // the scope of the statement being visited
         this._ctes = new Set();
         this._triggerTable = null;
         this._literals = []; // the statements written as a literal in EXEC('...') or sp_executesql N'...'
@@ -231,11 +235,19 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         return firstCtx(ctxOrArray);
     }
 
+    // A temporary table (#t) or a table variable (@t): it lives in the
+    // session, not in the catalog - it is not a table of the database and
+    // must not be reported as an unresolved reference.
+    static _isScratch(name) {
+        return !!name && /^[#@]/.test(String(name));
+    }
+
     _record(table, column, { write = false, confident = true } = {}) {
         // Trigger pseudo-tables carry the columns of the trigger's target table
         if (table === 'inserted' || table === 'deleted') table = this._triggerTable;
         if (!table || !column || table === DERIVED) return;
         if (this._ctes.has(table)) return;
+        if (ColumnLineageVisitor._isScratch(table)) return;
         if (!this._result.has(table)) this._result.set(table, new Map());
         const cols = this._result.get(table);
         const prev = cols.get(column);
@@ -285,16 +297,49 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     // inserted/deleted are NOT handled here: _record() remaps them, which also
     // covers refs that reach it through an alias (FROM inserted i -> i.col).
     _resolveQualifier(qualifier) {
-        if (this._scope) {
-            if (this._scope.aliases.has(qualifier)) return this._scope.aliases.get(qualifier);
+        // The innermost scope that knows the alias wins: a subquery may
+        // reuse the alias of the statement around it.
+        let level = this._currentLevel();
+        while (level) {
+            if (level.aliases.has(qualifier)) return level.aliases.get(qualifier);
+            level = level.parent;
         }
-        if (this._ctes.has(qualifier)) return null;
         return qualifier; // direct table reference (possibly schema-qualified)
+    }
+
+    // The scope of the statement being visited: its own aliases, and the
+    // ones of the statements around it. A MERGE registers its target alias
+    // there.
+    _currentLevel() {
+        const levels = this._scope ? this._scope.aliasScopes : null;
+        if (!levels || levels.length === 0) return null;
+        return levels[Math.min(this._level, levels.length - 1)] || null;
+    }
+
+    // The tables a CTE stands for: the physical tables of its body.
+    _cteTables(name) {
+        const derived = this._scope ? this._scope.derived : null;
+        return derived ? (derived.get(name) || []) : [];
+    }
+
+    // The tables a DML statement writes: the target itself, or - when the
+    // target is a CTE - the tables of the CTE body (a CTE is only a name
+    // for them).
+    _writeTargets(name) {
+        if (!name) return [];
+        const text = this._clean(name);
+        if (this._ctes.has(text)) return this._cteTables(text);
+        const resolved = this._resolveQualifier(text);
+        if (!resolved || resolved === DERIVED) return [];
+        return [resolved];
     }
 
     // Generic subtree walk used to pre-collect the scope of a statement
     _collectScope(node, scope) {
         collectStatementScope(node, scope, this._ctes);
+        // The tables behind the derived tables and the CTEs: a CTE is only a
+        // name for the tables of its body.
+        collectDerivedSources(node, scope, this._ctes);
     }
 
     _findFirst(node, ruleIndex) {
@@ -311,12 +356,18 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
 
     // Only the outermost DML statement opens a scope; nested statements
     // (subqueries) reuse it - the scope was collected over the whole subtree.
+    // Each of them has its own aliases though: a subquery may reuse the alias
+    // of the statement around it.
     _enterStatement(ctx, fn) {
         const isRoot = !this._scope;
         if (isRoot) {
-            this._scope = { aliases: new Map(), tables: new Set(), writeTarget: null };
+            this._scope = { aliases: new Map(), aliasScopes: [], tables: new Set(), derived: new Map(), writeTarget: null };
             this._collectScope(ctx, this._scope);
+            this._level = -1;
         }
+        // The scopes are collected in the order the statements are met: the
+        // n-th statement met is the n-th scope collected.
+        this._level++;
         fn();
         if (isRoot) this._scope = null;
     }
@@ -341,6 +392,13 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         }
 
         const resolved = this._resolveQualifier(parts.join('.'));
+        // A CTE is only a name for the tables of its body: the column
+        // belongs to them.
+        if (this._ctes.has(resolved)) {
+            const tables = this._cteTables(resolved);
+            for (const t of tables) this._record(t, column, { write, confident: tables.length === 1 });
+            return;
+        }
         this._record(resolved, column, { write, confident: true });
     }
 
@@ -366,13 +424,14 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
             const ddl = this._first(ctx.ddl_object ? ctx.ddl_object() : null);
             if (ddl) {
                 // UPDATE t ... FROM Task t: the target may be an alias.
+                // A target that is a CTE writes the tables of its body.
                 // Also register the target as an in-scope table so unqualified
                 // WHERE columns of a FROM-less UPDATE are attributed to it.
-                const resolved = this._resolveQualifier(this._clean(ddl.getText()));
-                if (resolved && resolved !== DERIVED) {
-                    this._scope.writeTarget = resolved;
-                    this._scope.tables.add(resolved);
-                    this._recordWrite(resolved, 'update');
+                const targets = this._writeTargets(ddl.getText());
+                this._scope.writeTarget = targets.length === 1 ? targets[0] : null;
+                for (const target of targets) {
+                    this._scope.tables.add(target);
+                    this._recordWrite(target, 'update');
                 }
             }
             this.visitChildren(ctx);
@@ -382,19 +441,23 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     visitInsert_statement(ctx) {
         this._enterStatement(ctx, () => {
             const ddl = this._first(ctx.ddl_object ? ctx.ddl_object() : null);
-            const target = ddl ? this._resolveQualifier(this._clean(ddl.getText())) : null;
-            if (target && target !== DERIVED) {
-                this._scope.writeTarget = target;
+            // A target that is a CTE writes the tables of its body.
+            const targets = this._writeTargets(ddl ? ddl.getText() : null);
+            if (targets.length > 0) {
+                this._scope.writeTarget = targets.length === 1 ? targets[0] : null;
                 // The table is written even without a column list: the written
                 // columns are then unknown, but the write itself is certain.
-                this._recordWrite(target, 'insert');
+                for (const target of targets) this._recordWrite(target, 'insert');
                 const list = this._first(ctx.insert_column_name_list ? ctx.insert_column_name_list() : null);
                 if (list) {
                     // Some grammar paths expose plain ids instead of insert_column_id
                     let idNodes = this._findAll(list, TSqlParser.RULE_insert_column_id);
                     if (idNodes.length === 0) idNodes = this._findAll(list, TSqlParser.RULE_id);
                     for (const idNode of idNodes) {
-                        this._record(target, this._clean(idNode.getText()), { write: true, confident: true });
+                        const column = this._clean(idNode.getText());
+                        for (const target of targets) {
+                            this._record(target, column, { write: true, confident: targets.length === 1 });
+                        }
                     }
                 }
             }
@@ -409,12 +472,12 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
             const from = this._first(ctx.delete_statement_from ? ctx.delete_statement_from() : null);
             const ddl = from ? this._first(from.ddl_object ? from.ddl_object() : null) : null;
             if (ddl) {
-                const resolved = this._resolveQualifier(this._clean(ddl.getText()));
-                if (resolved && resolved !== DERIVED) {
-                    this._scope.tables.add(resolved);
+                // A target that is a CTE writes the tables of its body.
+                for (const target of this._writeTargets(ddl.getText())) {
+                    this._scope.tables.add(target);
                     // A DELETE writes the table but no column value: only the
                     // table level can carry that.
-                    this._recordWrite(resolved, 'delete');
+                    this._recordWrite(target, 'delete');
                 }
             }
             this.visitChildren(ctx);
@@ -454,42 +517,65 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     visitMerge_statement(ctx) {
         this._enterStatement(ctx, () => {
             const ddl = this._first(ctx.ddl_object ? ctx.ddl_object() : null);
-            let target = null;
-            if (ddl) {
-                target = this._resolveQualifier(this._clean(ddl.getText()));
-                if (target && target !== DERIVED) {
-                    this._scope.writeTarget = target;
-                    this._scope.tables.add(target);
-                    // A MERGE always writes its target (insert, update or
-                    // delete), even when the WHEN clauses name no column. The
-                    // clauses say which of the three it does.
-                    const clauses = ctx.getText().toUpperCase();
-                    const ops = ['INSERT', 'UPDATE', 'DELETE'].filter(op => clauses.includes(`THEN${op}`)).map(op => op.toLowerCase());
-                    this._recordWrite(target, ...(ops.length > 0 ? ops : ['insert', 'update', 'delete']));
+            // A target that is a CTE writes the tables of its body.
+            const targets = this._writeTargets(ddl ? ddl.getText() : null);
+            const target = targets.length === 1 ? targets[0] : null;
+            if (targets.length > 0) {
+                this._scope.writeTarget = target;
+                // A MERGE always writes its target (insert, update or
+                // delete), even when the WHEN clauses name no column. The
+                // clauses say which of the three it does.
+                const ops = ColumnLineageVisitor._mergeOps(ctx);
+                for (const t of targets) {
+                    this._scope.tables.add(t);
+                    this._recordWrite(t, ...(ops.length > 0 ? ops : ['insert', 'update', 'delete']));
                 }
             }
 
             // MERGE dbo.Target AS tgt: the target alias is a direct child of the
             // statement (the USING source aliases live inside table_sources)
             const aliasCtx = this._first(ctx.as_table_alias ? ctx.as_table_alias() : null);
-            if (aliasCtx && target && target !== DERIVED) {
+            const level = this._currentLevel();
+            if (aliasCtx && level && targets.length > 0) {
                 const aliasNode = this._findFirst(aliasCtx, TSqlParser.RULE_table_alias);
-                if (aliasNode) this._scope.aliases.set(this._clean(aliasNode.getText()), target);
+                if (aliasNode) {
+                    // The alias of a target that is a CTE stands for the CTE:
+                    // the columns written through it belong to the tables of
+                    // the CTE body.
+                    const name = target || this._clean(ddl ? ddl.getText() : '');
+                    level.aliases.set(this._clean(aliasNode.getText()), name);
+                }
             }
 
             // WHEN NOT MATCHED THEN INSERT (col, ...): written columns of the target
-            if (target && target !== DERIVED) {
+            for (const t of targets) {
                 for (const notMatched of this._findAll(ctx, TSqlParser.RULE_merge_not_matched)) {
                     const list = this._findFirst(notMatched, TSqlParser.RULE_column_name_list);
                     if (!list) continue;
                     for (const idNode of this._findAll(list, TSqlParser.RULE_id)) {
-                        this._record(target, this._clean(idNode.getText()), { write: true, confident: true });
+                        this._record(t, this._clean(idNode.getText()), { write: true, confident: targets.length === 1 });
                     }
                 }
             }
 
             this.visitChildren(ctx);
         });
+    }
+
+    // The kinds of write the WHEN clauses of a MERGE say: 'insert', 'update'
+    // or 'delete'. The clauses are read from the tree, not from the text: a
+    // column named 'ThenInsert' is not an INSERT clause.
+    static _mergeOps(ctx) {
+        const ops = new Set();
+        // WHEN MATCHED THEN UPDATE/DELETE, and WHEN NOT MATCHED BY SOURCE
+        // THEN UPDATE/DELETE: both are a merge_matched clause.
+        for (const clause of findAllRule(ctx, TSqlParser.RULE_merge_matched)) {
+            if (findFirstRule(clause, TSqlParser.RULE_update_elem_merge)) ops.add('update');
+            else ops.add('delete');
+        }
+        // WHEN NOT MATCHED THEN INSERT
+        if (findAllRule(ctx, TSqlParser.RULE_merge_not_matched).length > 0) ops.add('insert');
+        return [...ops];
     }
 
     // WHEN MATCHED THEN UPDATE SET x = ...: same semantics as update_elem

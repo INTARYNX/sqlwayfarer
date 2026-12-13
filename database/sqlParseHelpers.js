@@ -25,15 +25,59 @@ function extractFromDdlObject(ddlCtx) {
     return null;
 }
 
-// Common normalization of the table keys: brackets removed + lower-cased,
+// Common normalization of the table keys: delimiters removed + lower-cased,
 // aligned with the DependencyService lookup. Used by both visitors.
 function cleanTableKey(name) {
-    return name
-        // The delimiters of a delimited identifier ("dbo"."Users", [dbo].[Users])
-        // are not part of the name: the index keys are the bare names.
-        .replace(/"([^"]*)"/g, '$1')
+    return stripDelimitedQuotes(name)
+        // The delimiters of a delimited identifier ([dbo].[Users]) are not
+        // part of the name: the index keys are the bare names.
         .replace(/\[|\]/g, '')
         .toLowerCase();
+}
+
+// Removes the delimiting double quotes of the identifiers of a name, and
+// unescapes the quotes they hold: "my""table" is the name my"table, and
+// its key is the one of the index - the quote belongs to the name, only
+// the delimiting pairs are removed.
+function stripDelimitedQuotes(name) {
+    const text = String(name);
+    let out = '';
+    let i = 0;
+    while (i < text.length) {
+        const ch = text[i];
+        if (ch !== '"') {
+            out += ch;
+            i++;
+            continue;
+        }
+        // The name of the identifier, up to its closing delimiter: a doubled
+        // quote is a quote of the name itself.
+        let content = '';
+        let j = i + 1;
+        let closed = false;
+        while (j < text.length) {
+            if (text[j] === '"') {
+                if (text[j + 1] === '"') {
+                    content += '"';
+                    j += 2;
+                    continue;
+                }
+                closed = true;
+                j++;
+                break;
+            }
+            content += text[j];
+            j++;
+        }
+        // No closing delimiter: the text is left as it is.
+        if (!closed) {
+            out += text.slice(i);
+            break;
+        }
+        out += content;
+        i = j;
+    }
+    return out;
 }
 
 // Generated accessors return an array when the rule can repeat - normalize
@@ -88,12 +132,44 @@ function collectAliasesFromItem(item, out) {
 // physical table: qualified refs through them are not physical columns.
 const DERIVED = Symbol('derived-table');
 
+// The rules that open a scope of their own: a statement inside another
+// one (a subquery) has its own aliases, and may even reuse the alias of the
+// statement around it.
+const SCOPE_RULES = new Set([
+    TSqlParser.RULE_select_statement,
+    TSqlParser.RULE_select_statement_standalone,
+    TSqlParser.RULE_insert_statement,
+    TSqlParser.RULE_update_statement,
+    TSqlParser.RULE_delete_statement,
+    TSqlParser.RULE_merge_statement
+]);
+
 // Collects the tables and aliases of a statement. The leaf table_source_item
 // nodes carry the reliable table/alias pairing: a joined source is ONE
 // flattened ctx with nested table_source_item children, and only the leaves
 // are actual sources. Shared by the column lineage and the join graph.
+//
+// The aliases are collected twice: in scope.aliases (one entry per name, the
+// last one wins - what the join graph reads) and in scope.aliasScopes (one
+// scope per statement, each one chained to the scope of the statement around
+// it): only the scopes tell an alias of a subquery from the alias of the same
+// name in the statement around it.
 function collectStatementScope(node, scope, ctes) {
     if (!node || node.symbol !== undefined) return;
+    const levels = scope.aliasScopes || (scope.aliasScopes = []);
+    collectScope(node, scope, ctes, levels, null);
+}
+
+function collectScope(node, scope, ctes, levels, level) {
+    if (!node || node.symbol !== undefined) return;
+
+    // A statement of its own opens a scope: its aliases are its own, and it
+    // is resolved inside the scope of the statement around it.
+    let current = level;
+    if (SCOPE_RULES.has(node.ruleIndex)) {
+        current = { aliases: new Map(), parent: level };
+        levels.push(current);
+    }
 
     if (node.ruleIndex === TSqlParser.RULE_table_source_item) {
         const nested = node.table_source_item ? node.table_source_item() : [];
@@ -105,7 +181,11 @@ function collectStatementScope(node, scope, ctes) {
             if (fon) scope.tables.add(table);
             if (aliasCtx) {
                 const aliasNode = findFirstRule(aliasCtx, TSqlParser.RULE_table_alias);
-                if (aliasNode) scope.aliases.set(cleanTableKey(aliasNode.getText()), table);
+                if (aliasNode) {
+                    const alias = cleanTableKey(aliasNode.getText());
+                    scope.aliases.set(alias, table);
+                    if (current) current.aliases.set(alias, table);
+                }
             }
         }
     } else if (node.ruleIndex === TSqlParser.RULE_common_table_expression) {
@@ -114,7 +194,7 @@ function collectStatementScope(node, scope, ctes) {
     }
 
     const count = node.getChildCount();
-    for (let i = 0; i < count; i++) collectStatementScope(node.getChild(i), scope, ctes);
+    for (let i = 0; i < count; i++) collectScope(node.getChild(i), scope, ctes, levels, current);
 }
 
 // The physical tables of a statement body (a derived table or a CTE body).
