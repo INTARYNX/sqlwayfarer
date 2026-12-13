@@ -158,6 +158,10 @@ class JoinGraphVisitor {
         const condition = conditionCtx ? this._text(conditionCtx) : '';
         const kind = this._joinKind(node);
         const refs = conditionCtx ? this._conditionRefs(conditionCtx, scopes, ctes) : [];
+        // The aliases of each side: a self-join has the same table on both
+        // sides, and the alias is what tells the two apart.
+        const leftAliases = this._aliasesOf(nested[0]);
+        const rightAliases = this._aliasesOf(nested[1]);
 
         for (const rt of rightTables) {
             const columns = {};
@@ -167,8 +171,18 @@ class JoinGraphVisitor {
             for (const ref of refs) {
                 if (ref.table) {
                     if (!columns[ref.table]) columns[ref.table] = [];
-                    columns[ref.table].push(ref.column);
-                    if (ref.table !== rt) partners.add(ref.table);
+                    if (!columns[ref.table].includes(ref.column)) columns[ref.table].push(ref.column);
+                    // Which side the qualified column belongs to decides the
+                    // partner: an alias of the left side is the partner of the
+                    // right table, even when both sides are the same table (a
+                    // self-join), which the names alone would hide.
+                    if (ref.qualifier && rightAliases.has(ref.qualifier)) {
+                        // The right side qualifies itself: not a partner.
+                    } else if (ref.qualifier && leftAliases.has(ref.qualifier)) {
+                        partners.add(ref.table);
+                    } else if (ref.table !== rt) {
+                        partners.add(ref.table);
+                    }
                 } else {
                     // Unqualified column: which side it belongs to is unknown.
                     confident = false;
@@ -186,6 +200,24 @@ class JoinGraphVisitor {
 
             for (const pt of partners) this._addJoin(pt, rt, condition, columns, confident, kind);
         }
+    }
+
+    // The aliases of the sources of one side of a join: the alias is what
+    // tells a self-join (the same table twice) from a join of two tables.
+    _aliasesOf(node, out = new Set()) {
+        if (!node || node.symbol !== undefined) return out;
+        if (node.ruleIndex === TSqlParser.RULE_table_source_item) {
+            const nested = node.table_source_item ? node.table_source_item() : [];
+            if (!nested || nested.length === 0) {
+                const aliasCtx = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
+                const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
+                if (aliasNode) out.add(cleanTableKey(aliasNode.getText()));
+                return out;
+            }
+        }
+        const count = node.getChildCount();
+        for (let i = 0; i < count; i++) this._aliasesOf(node.getChild(i), out);
+        return out;
     }
 
     // The columns of a join condition, resolved to the table they belong to.
@@ -217,7 +249,7 @@ class JoinGraphVisitor {
                 if (resolved && ctes.has(resolved)) resolved = null;
                 table = resolved;
             }
-            refs.push({ table, column });
+            refs.push({ table, column, qualifier: qualifier || null });
         }
         return refs;
     }

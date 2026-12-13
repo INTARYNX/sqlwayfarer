@@ -735,9 +735,10 @@ class DataDictionaryService {
             { key: 'procedures', label: 'Procedures' },
             { key: 'functions', label: 'Functions' }
         ];
+        const usedSlugs = new Set();
         for (const schemaName of Object.keys(data.schemas).sort()) {
             const s = data.schemas[schemaName];
-            const schemaSlug = DataDictionaryService.slugFile(schemaName);
+            const schemaSlug = DataDictionaryService._uniqueSlug(schemaName, usedSlugs);
             for (const cat of categories) {
                 const entries = s[cat.key] || [];
                 if (entries.length === 0) continue;
@@ -852,6 +853,21 @@ class DataDictionaryService {
         }
         DataDictionaryService.renderFooter(lines);
         return lines.join('\n');
+    }
+
+    // Two schemas can share a slug ("My Schema" and "My-Schema"): their
+    // pages would overwrite each other in the export, and one of the schemas
+    // would disappear. The second one gets a name of its own.
+    static _uniqueSlug(schemaName, used) {
+        const base = DataDictionaryService.slugFile(schemaName);
+        let slug = base;
+        let n = 1;
+        while (used.has(slug.toLowerCase())) {
+            n += 1;
+            slug = `${base}-${n}`;
+        }
+        used.add(slug.toLowerCase());
+        return slug;
     }
 
     // Filesystem-safe slug for a schema/database name used in file names.

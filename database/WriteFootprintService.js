@@ -43,13 +43,22 @@ class WriteFootprintService {
         const index = await this._indexService.requireIndex(database);
         const triggers = await this._getTriggerParents(database);
         const synonyms = await this._getSynonyms(database);
-        const { indexes: externals, missing } = await this._collectExternalIndexes(database, index);
+        const { indexes: externals, missing, notFollowed } = await this._collectExternalIndexes(database, index);
 
         // The triggers of the other databases, named the way the footprint
-        // shows their tables: 'OtherDb.dbo.Orders'.
+        // shows their tables: 'OtherDb.dbo.Orders'. A database that cannot be
+        // read (the permission was taken away, it is OFFLINE or RESTORING) is
+        // left out: the local part of the footprint is still worth having.
         const externalTriggers = [];
         for (const externalDatabase of externals.keys()) {
-            const external = await this._getTriggerParents(externalDatabase);
+            let external = null;
+            try {
+                external = await this._getTriggerParents(externalDatabase);
+            } catch (error) {
+                console.warn(`[WriteFootprintService] Could not read the triggers of ${externalDatabase}: ${error.message}`);
+                WriteFootprintService._markUnreadable(missing, externalDatabase);
+                continue;
+            }
             for (const t of external) {
                 externalTriggers.push({
                     ...t,
@@ -71,7 +80,16 @@ class WriteFootprintService {
             const allFks = await this._databaseService.getForeignKeys(database);
             // The foreign keys of the other databases, named the same way.
             for (const [externalDatabase] of externals) {
-                const external = await this._databaseService.getForeignKeys(externalDatabase);
+                let external = null;
+                try {
+                    external = await this._databaseService.getForeignKeys(externalDatabase);
+                } catch (error) {
+                    // The footprint is already computed: an unreadable other
+                    // database only costs its relationships.
+                    console.warn(`[WriteFootprintService] Could not read the foreign keys of ${externalDatabase}: ${error.message}`);
+                    WriteFootprintService._markUnreadable(missing, externalDatabase);
+                    continue;
+                }
                 for (const fk of external) {
                     allFks.push({
                         ...fk,
@@ -88,6 +106,9 @@ class WriteFootprintService {
         // The databases this one references whose index is not built: their
         // objects are not resolved, and the UI says so.
         footprint.missingIndexes = missing;
+        // The databases the bound left out: what they hold stays unresolved,
+        // and the footprint says so.
+        if (notFollowed.length > 0) footprint.truncatedDatabases = notFollowed;
         return footprint;
     }
 
@@ -98,14 +119,22 @@ class WriteFootprintService {
     async _collectExternalIndexes(database, index) {
         const found = new Map();
         const missing = [];
+        // The databases the bound leaves out: they are not followed, and the
+        // footprint says so instead of dropping them without a word.
+        const notFollowed = [];
         const seen = new Set([String(database || '').toLowerCase()]);
         const queue = [index];
-        while (queue.length > 0 && found.size < WriteFootprintService.MAX_EXTERNAL_DATABASES) {
+        while (queue.length > 0) {
             const current = queue.shift();
             for (const name of WriteFootprintService._externalDatabasesOf(current, database)) {
                 const key = name.toLowerCase();
                 if (seen.has(key)) continue;
                 seen.add(key);
+                if (found.size >= WriteFootprintService.MAX_EXTERNAL_DATABASES) {
+                    // The bound is reached: this database is not followed.
+                    if (!notFollowed.some(n => n.toLowerCase() === key)) notFollowed.push(name);
+                    continue;
+                }
                 let external = null;
                 try {
                     external = await this._indexService.peekIndex(name);
@@ -122,7 +151,21 @@ class WriteFootprintService {
                 queue.push(external);
             }
         }
-        return { indexes: found, missing };
+        return { indexes: found, missing, notFollowed };
+    }
+
+    // A temporary table (#t) or a table variable (@t): it lives in the
+    // session, not in the catalog - it is not an unresolved reference.
+    static _isScratch(name) {
+        return !!name && /^[#@]/.test(String(name));
+    }
+
+    // A database that cannot be read is reported like one whose index is not
+    // built: what it holds stays unresolved.
+    static _markUnreadable(missing, database) {
+        const key = String(database || '').toLowerCase();
+        if (!key) return;
+        if (!missing.some(m => String(m).toLowerCase() === key)) missing.push(database);
     }
 
     // The databases the objects of an index reference, apart from the one the
@@ -586,7 +629,11 @@ class WriteFootprintService {
                     }
                     continue;
                 }
-                unresolved.add(WriteFootprintService._clean(tableKey));
+                // A temporary table or a table variable lives in the session,
+                // not in the catalog: it is not an unresolved reference.
+                if (!WriteFootprintService._isScratch(tableKey)) {
+                    unresolved.add(WriteFootprintService._clean(tableKey));
+                }
             }
 
             // Referenced entities: recurse into code, add unclassified tables as reads.
@@ -600,7 +647,12 @@ class WriteFootprintService {
                     const base = WriteFootprintService._synonymTarget(dep, entry.schema, synonyms);
                     if (base) found = WriteFootprintService._resolveAcross(scopes, scope, base);
                 }
-                if (!found) { unresolved.add(WriteFootprintService._clean(dep)); continue; }
+                // A temporary table or a table variable is not a reference:
+                // it lives in the session, not in the catalog.
+                if (!found) {
+                    if (!WriteFootprintService._isScratch(dep)) unresolved.add(WriteFootprintService._clean(dep));
+                    continue;
+                }
                 const de = WriteFootprintService._qualified(found.scope, found.entry);
                 if (de.type === 'U') {
                     if (!tableAcc.has(WriteFootprintService._clean(de.qualifiedName))) recordTable(de, false, cause);

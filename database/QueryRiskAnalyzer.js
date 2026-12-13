@@ -25,6 +25,25 @@ function stripCommentsAndStrings(sql, keepStrings = false) {
             i = stop;
             continue;
         }
+        // A delimited identifier: [name] or "name". It is copied as it is:
+        // an apostrophe inside it does not open a string (that would hide
+        // everything after it from the scans below), and the name it carries
+        // is the one the messages name.
+        if (sql[i] === '[' || sql[i] === '"') {
+            const close = sql[i] === '[' ? ']' : '"';
+            let j = i + 1;
+            while (j < n) {
+                if (sql[j] === close) {
+                    if (sql[j + 1] === close) { j += 2; continue; }
+                    j += 1;
+                    break;
+                }
+                j++;
+            }
+            result += sql.slice(i, j);
+            i = j;
+            continue;
+        }
         if (sql[i] === "'") {
             let j = i + 1;
             while (j < n) {
@@ -279,7 +298,7 @@ class QueryRiskAnalyzer {
         }
         const drop = new RegExp(`\\bdrop\\s+(${DROP_KINDS})\\s+(?:if\\s+exists\\s+)?([^\\s;]+)`, 'gi');
         for (const m of cleaned.matchAll(drop)) if (!isScratchTarget(m[2])) risks.push(`DROP ${m[1].toUpperCase()} ${m[2]}`);
-        for (const m of cleaned.matchAll(/\balter\s+table\s+([^\s;]+)\s+(drop\s+column|alter\s+column)\b/gi)) {
+        for (const m of cleaned.matchAll(/\balter\s+table\s+([^\s;]+)\s+(drop\s+column|drop\s+constraint|alter\s+column)\b/gi)) {
             risks.push(`ALTER TABLE ${m[1]} ${m[2].replace(/\s+/g, ' ').toUpperCase()}`);
         }
         for (const m of cleaned.matchAll(/\balter\s+database\s+([^\s;]+)\s+set\s+(single_user|offline|emergency)\b/gi)) {
