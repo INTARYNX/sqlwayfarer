@@ -34,20 +34,43 @@ suite('e2e: double-click an object name in the query editor', function () {
 		};
 		const menuItems = () => p.evaluate(() => [...document.querySelectorAll('.script-menu .script-menu-item')].map(i => i.textContent));
 		const menuOpen = () => p.evaluate(() => !!document.querySelector('.script-menu'));
+		// The menu closes when the click is handled: a short wait keeps the
+		// check from depending on the speed of the machine that runs it.
+		const menuClosed = async () => {
+			for (let i = 0; i < 20; i++) {
+				if (!(await menuOpen())) return true;
+				await p.waitForTimeout(50);
+			}
+			return false;
+		};
 
 		await dblclickWord('Employees');
 		check(JSON.stringify(await menuItems()) === JSON.stringify(['Find in Instance', 'View definition in Explorer', 'Close']),
 			'the three actions are offered (' + (await menuItems()) + ')');
 
-		// Closed by an outside click, like every other popup menu here.
-		await p.mouse.click(5, 5);
-		check(!(await menuOpen()), 'an outside click closes the menu');
+		// Closed by an outside click, like every other popup menu here. The
+		// click lands on a point that is on no control: a click on a button of
+		// the toolbar would change the page instead of only dismissing the
+		// menu, and where those buttons stand depends on the fonts.
+		const neutral = await p.evaluate(() => {
+			for (let y = 4; y < 600; y += 8) {
+				for (let x = 4; x < 900; x += 8) {
+					const el = document.elementFromPoint(x, y);
+					if (!el) continue;
+					if (el.closest('button, a, input, select, textarea, .cm-editor, .script-menu')) continue;
+					return { x, y };
+				}
+			}
+			return { x: 4, y: 4 };
+		});
+		await p.mouse.click(neutral.x, neutral.y);
+		check(await menuClosed(), 'an outside click closes the menu');
 
 		// Its own "Close" item just dismisses it, nothing else happens.
 		await dblclickWord('Employees');
 		await p.evaluate(() => { window.__sent.length = 0; });
 		await p.click('.script-menu-item:has-text("Close")');
-		check(!(await menuOpen()), '"Close" dismisses the menu too');
+		check(await menuClosed(), '"Close" dismisses the menu too');
 		check((await sent()).length === 0, 'and sends nothing');
 
 		// "View definition in Explorer": same jump Ctrl+click already does.

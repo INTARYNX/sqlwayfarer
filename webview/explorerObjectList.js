@@ -130,8 +130,10 @@ class ExplorerObjectListMethods {
         this._popupMenuCloser = (e) => {
             if (!menu.contains(e.target)) this.closePopupMenu();
         };
-        // Deferred so the opening click does not immediately close the menu
-        setTimeout(() => document.addEventListener('click', this._popupMenuCloser), 0);
+        // Taken on the document, in the capture phase: a control that stops
+        // the propagation of its own click does not keep the menu open, and
+        // the click that opened the menu is over before it is attached.
+        document.addEventListener('click', this._popupMenuCloser, true);
         const first = menu.querySelector('.script-menu-item');
         if (first) first.focus();
     }
@@ -160,7 +162,7 @@ class ExplorerObjectListMethods {
     closePopupMenu() {
         if (this._popupMenu) {
             this._popupMenu.remove();
-            document.removeEventListener('click', this._popupMenuCloser);
+            document.removeEventListener('click', this._popupMenuCloser, true);
             this._popupMenu = null;
             this._popupMenuCloser = null;
         }
