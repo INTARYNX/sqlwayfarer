@@ -4,6 +4,12 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.30] - 2026-12-14
+
+### Fixed
+
+- **Selecting an object no longer keeps the CPU busy.** The list of the objects that reference a table says what each of them does to it (SELECT, INSERT, UPDATE, DELETE), and that comes from the parse of their definitions. Every selection read and parsed all of them again on the parser threads: a click on a table referenced by hundreds of objects used up the processor for seconds, each time, as if the database were being indexed. The parse of an object is kept in memory now - per server, database and object - while the object is unchanged, so selecting the same table again costs nothing, and only the objects that changed are parsed again. The first selection of a session on such a table still parses them once.
+
 ## [0.99.29] - 2026-12-13
 
 ### Fixed
