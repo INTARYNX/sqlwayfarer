@@ -11,11 +11,20 @@ const CODE_TYPES = ['P', 'V', 'FN', 'IF', 'TF', 'TR'];
 const OPERATION_ORDER = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
 
 class DependencyService {
+    // How many parses are kept (see _operationsCache).
+    static OPERATIONS_CACHE_LIMIT = 20000;
+
     constructor() {
         this._indexService = null;
         this._connectionManager = null;
         this._databaseService = null;
         this._sqlParser = new BabelfishSqlParser();
+        // (server, database, object id) -> { stamp, ops }: what the parse of a
+        // definition said, kept while the object is the same one. Selecting a
+        // table lists every object that references it, and the operations of
+        // each come from the parse of its definition: without this, every
+        // click on a central table parsed hundreds of definitions again.
+        this._operationsCache = new Map();
     }
 
     setIndexService(indexService) {
@@ -418,28 +427,77 @@ class DependencyService {
         const codeReferers = referers.filter(r => CODE_TYPES.includes(r.object.type) && r.object.objectId);
         if (codeReferers.length === 0) return;
 
-        let definitions;
-        try {
-            definitions = await this._fetchDefinitions(database, codeReferers.map(r => r.object.objectId));
-        } catch (error) {
-            console.warn(`[DependencyService] Failed to fetch the definitions of the referencing objects: ${error.message}`);
-            return;
+        // The objects already parsed, and unchanged since, are not read nor
+        // parsed again: the definitions are fetched for the others only.
+        const analysisOf = new Map();
+        const pending = [];
+        for (const referer of codeReferers) {
+            const cached = this._cachedOperations(database, referer.object);
+            if (cached) analysisOf.set(referer, cached.ops);
+            else pending.push(referer);
         }
 
-        const sources = codeReferers.filter(r => definitions.has(r.object.objectId));
-        if (sources.length === 0) return;
+        if (pending.length > 0) {
+            let definitions;
+            try {
+                definitions = await this._fetchDefinitions(database, pending.map(r => r.object.objectId));
+            } catch (error) {
+                console.warn(`[DependencyService] Failed to fetch the definitions of the referencing objects: ${error.message}`);
+                definitions = null;
+            }
 
-        const analyses = await this._analyzeOperations(sources.map(r => definitions.get(r.object.objectId)));
+            const sources = definitions ? pending.filter(r => definitions.has(r.object.objectId)) : [];
+            if (sources.length > 0) {
+                const analyses = await this._analyzeOperations(sources.map(r => definitions.get(r.object.objectId)));
+                sources.forEach((referer, index) => {
+                    this._rememberOperations(database, referer.object, analyses[index]);
+                    analysisOf.set(referer, analyses[index]);
+                });
+            }
+        }
 
-        sources.forEach((referer, index) => {
-            const operations = DependencyService._operationsOn(analyses[index], referer.matched);
-            if (operations.length === 0) return;
+        for (const referer of codeReferers) {
+            if (!analysisOf.has(referer)) continue;
+            const operations = DependencyService._operationsOn(analysisOf.get(referer), referer.matched);
+            if (operations.length === 0) continue;
             referer.entry.operations = operations;
             referer.entry.is_selected = operations.includes('SELECT') || operations.includes('MERGE') ? 1 : 0;
             referer.entry.is_updated = operations.includes('UPDATE') || operations.includes('MERGE') ? 1 : 0;
             referer.entry.is_insert_all = operations.includes('INSERT') || operations.includes('MERGE') ? 1 : 0;
             referer.entry.is_delete = operations.includes('DELETE') || operations.includes('MERGE') ? 1 : 0;
-        });
+        }
+    }
+
+    // The key of an object in the cache of the parses: the server, the
+    // database and the id of the object, so that two servers (or two
+    // databases) never share an entry.
+    _operationsKey(database, object) {
+        const server = this._connectionManager && typeof this._connectionManager.getServerName === 'function'
+            ? this._connectionManager.getServerName() : '';
+        return `${String(server).toLowerCase()}\u0000${String(database).toLowerCase()}\u0000${object.objectId}`;
+    }
+
+    // What distinguishes the object that was parsed from another one that took
+    // its id (dropped and created again) or from the same one, altered.
+    static _operationsStamp(object) {
+        return `${object.createDate || ''}|${object.modifyDate || ''}|${object.checksum || ''}`;
+    }
+
+    // The parse of an object, when it was kept and the object has not changed
+    // since. An entry that carries no date is never served from the cache:
+    // nothing says it is still the same object.
+    _cachedOperations(database, object) {
+        if (!object.modifyDate) return null;
+        const hit = this._operationsCache.get(this._operationsKey(database, object));
+        return hit && hit.stamp === DependencyService._operationsStamp(object) ? hit : null;
+    }
+
+    _rememberOperations(database, object, ops) {
+        if (!object.modifyDate) return;
+        // Bounded: a database of a hundred thousand modules must not keep
+        // every parse for the whole session.
+        if (this._operationsCache.size >= DependencyService.OPERATIONS_CACHE_LIMIT) this._operationsCache.clear();
+        this._operationsCache.set(this._operationsKey(database, object), { stamp: DependencyService._operationsStamp(object), ops });
     }
 
     // The operations of a parse on the tables named by the dependencies. The

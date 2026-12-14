@@ -573,3 +573,85 @@ suite('DependencyService.getIndexReport', () => {
 		assert.strictEqual(report.externalDatabases[0].indexBuilt, true);
 	});
 });
+
+suite('DependencyService: the operations of the objects that reference a table', () => {
+	// A service whose connection counts the definitions it is asked for. The
+	// parse is the costly part of selecting a table, so the test counts what
+	// the service sends to the parser, not the time it takes.
+	function makeService(objects) {
+		const service = new DependencyService();
+		service.setIndexService({ peekIndex: async () => ({ objects }) });
+		const calls = { fetched: [], parsed: 0 };
+		service.setConnectionManager({
+			getServerName: () => 'localhost',
+			executeQueryInDatabase: async (database, query) => {
+				const ids = (query.match(/IN \(([\d,]+)\)/) || [])[1].split(',').map(Number);
+				calls.fetched.push(ids);
+				return { recordset: ids.map(id => ({ object_id: id, definition: 'SELECT * FROM dbo.Orders' })) };
+			}
+		});
+		const analyze = service._sqlParser.analyzeOperations.bind(service._sqlParser);
+		service._sqlParser.analyzeOperations = definition => { calls.parsed++; return analyze(definition); };
+		return { service, calls };
+	}
+
+	const entry = (id, name, modifyDate) => ({
+		name, schema: 'dbo', qualifiedName: `dbo.${name}`, type: 'P', objectId: id,
+		createDate: '2026-01-01', modifyDate, dependencies: ['dbo.Orders']
+	});
+
+	test('selecting the same table again does not parse the definitions again', async () => {
+		const { service, calls } = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', objectId: 1, dependencies: [] },
+			'dbo.uspA': entry(10, 'uspA', '2026-02-01'),
+			'dbo.uspB': entry(11, 'uspB', '2026-02-01')
+		});
+
+		const first = await service.getDependencies('MyDb', 'dbo.Orders');
+		const parsedOnce = calls.parsed;
+		const second = await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.ok(parsedOnce > 0, 'the first selection parses the definitions');
+		assert.strictEqual(calls.parsed, parsedOnce, 'the second one parses nothing');
+		assert.strictEqual(calls.fetched.length, 1, 'and does not read them from the server either');
+		assert.deepStrictEqual(second.referencedBy.map(r => r.operations), first.referencedBy.map(r => r.operations));
+		assert.deepStrictEqual(first.referencedBy[0].operations, ['SELECT']);
+	});
+
+	test('an object that changed is parsed again, the others are not', async () => {
+		const objects = {
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', objectId: 1, dependencies: [] },
+			'dbo.uspA': entry(10, 'uspA', '2026-02-01'),
+			'dbo.uspB': entry(11, 'uspB', '2026-02-01')
+		};
+		const { service, calls } = makeService(objects);
+		await service.getDependencies('MyDb', 'dbo.Orders');
+
+		objects['dbo.uspB'] = entry(11, 'uspB', '2026-03-01');
+		await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.deepStrictEqual(calls.fetched[1], [11], 'only the object that was altered is read again');
+	});
+
+	test('two databases do not share the parse of an object id', async () => {
+		const { service, calls } = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', objectId: 1, dependencies: [] },
+			'dbo.uspA': entry(10, 'uspA', '2026-02-01')
+		});
+		await service.getDependencies('DbOne', 'dbo.Orders');
+		await service.getDependencies('DbTwo', 'dbo.Orders');
+
+		assert.strictEqual(calls.fetched.length, 2, 'the same id in another database is another object');
+	});
+
+	test('an entry without a date is never served from the cache', async () => {
+		const { service, calls } = makeService({
+			'dbo.Orders': { name: 'Orders', schema: 'dbo', qualifiedName: 'dbo.Orders', type: 'U', objectId: 1, dependencies: [] },
+			'dbo.uspA': { ...entry(10, 'uspA', undefined), createDate: undefined }
+		});
+		await service.getDependencies('MyDb', 'dbo.Orders');
+		await service.getDependencies('MyDb', 'dbo.Orders');
+
+		assert.strictEqual(calls.fetched.length, 2);
+	});
+});
