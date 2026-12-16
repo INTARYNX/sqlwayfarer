@@ -1607,7 +1607,9 @@ class FootprintManager {
             const key = FootprintManager._cleanName(related.qualifiedName);
             if (seen.has(key)) continue;
             seen.add(key);
-            rows.push({ name: related.qualifiedName, kind: related.via === 'fk' ? 'fk' : 'usage' });
+            // The kind is the one the host gave it ('fk', 'usage'), not a
+            // guess: the list shows what the graph draws.
+            rows.push({ name: related.qualifiedName, kind: related.via });
         }
         for (const name of this._manual || []) {
             const key = FootprintManager._cleanName(name);

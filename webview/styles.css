@@ -3133,7 +3133,6 @@ table.fp-cols .fp-center { text-align: center; }
 .fp-chip.fp-via-code  { background: #7d3c98; border: 1px dashed #c39bd3; }
 .fp-chip.fp-schema-seed  { background: #1f3a52; border: 1px solid #3794ff; }
 .fp-chip.fp-schema-fk    { background: #2d3340; border: 1px solid #8892a0; }
-.fp-chip.fp-schema-usage { background: #2d3340; border: 1px dashed #c39bd3; color: #cfd6de; }
 .fp-chip.fp-schema-added { background: #2d3340; border: 1px solid #e8a33d; color: #ffd866; }
 
 /* Shared with the right-click context menu (.script-menu); the tables panel's
