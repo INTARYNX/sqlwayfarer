@@ -144,6 +144,38 @@ suite('e2e: the tables panel of the Schema tab', function () {
 		await p.close();
 	});
 
+	test('nothing to show: the tabs are hidden and a message says so', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		await post(p, { command: 'connectionStatus', success: true, message: 'ok' });
+		await post(p, { command: 'databasesLoaded', databases: ['master'], currentDatabase: 'master' });
+
+		// A query that reads no table: there is nothing to graph.
+		await p.evaluate(() => window.footprintManager.openQueryGraph('select 1'));
+		await post(p, {
+			command: 'queryGraphResult', success: true,
+			graph: { tables: [], joins: [], relationships: [], unresolved: [], truncated: false }
+		});
+		check(await p.$eval('#footprintTabs', el => el.hidden), 'the tabs are hidden');
+		check(await p.$eval('#footprintEmpty', el => !el.hidden), 'the message is shown');
+		const message = await p.$eval('#footprintEmpty', el => el.textContent);
+		check(message.includes('No table found in this query'), 'the message says there is nothing to show: ' + message);
+		check(await p.$eval('#footprintSchemaGraph', el => !el.textContent.includes('Loading')), 'no "Loading..." is left behind');
+
+		// An object the index does not know: the same, with another reason.
+		await p.evaluate(() => window.footprintManager.open('dbo.pMissing'));
+		await post(p, {
+			command: 'writeFootprintResult', success: true, objectName: 'dbo.pMissing',
+			footprint: { found: false, target: null, tables: [], triggersFired: [], unresolved: [], parseIssues: [], truncated: false }
+		});
+		const other = await p.$eval('#footprintEmpty', el => el.textContent);
+		check(other.includes('not in the dependency index'), 'the message says why there is nothing to show: ' + other);
+
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
+
 	test('the panel has nothing to show: its tabs are hidden and a message says so', async () => {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });

@@ -23,6 +23,7 @@ class FootprintManager {
         this.schemaHistoryBackBtn = document.getElementById('footprintSchemaHistoryBack');
         this.schemaHistoryForwardBtn = document.getElementById('footprintSchemaHistoryForward');
         this.docEl = document.getElementById('footprintTablesDoc');
+        this.emptyEl = document.getElementById('footprintEmpty');
         this.legendEl = document.getElementById('footprintLegend');
         this.queryLegendEl = document.getElementById('queryGraphLegend');
         this._mode = 'footprint';
@@ -239,6 +240,7 @@ class FootprintManager {
         this._destroyGraphs();
         this.schemaEl.innerHTML = '';
         this.docEl.innerHTML = '';
+        this._showTabs();
         this.switchTab('graph', true);
 
         this._mode = 'footprint';
@@ -274,6 +276,7 @@ class FootprintManager {
         this._destroyGraphs();
         this.schemaEl.innerHTML = '';
         this.docEl.innerHTML = '';
+        this._showTabs();
         this.switchTab('graph', true);
 
         this._mode = 'query';
@@ -319,11 +322,14 @@ class FootprintManager {
         }
         if (!this._open) return;
         if (!message.success) {
-            this.metaEl.textContent = message.message || 'Analysis failed.';
+            const text = message.message || 'Analysis failed.';
+            this.metaEl.textContent = text;
+            this._showEmpty(text);
             return;
         }
         // The Schema and Tables tabs work on the same shape as the footprint.
         this._fp = message.graph;
+        this._showTabs();
         this.renderQueryGraph(this._fp);
         if (this._activeTab === 'schema') this._showSchema();
         else if (this._activeTab === 'tables') this._showTables();
@@ -334,12 +340,9 @@ class FootprintManager {
         if (!this._ensureRegistered()) { this.metaEl.textContent = 'Graph library failed to load.'; return; }
         if (tables.length === 0) {
             this.metaEl.innerHTML = '';
-            const empty = document.createElement('div');
-            empty.className = 'footprint-summary';
-            empty.textContent = graph && graph.parseFailed
+            this._showEmpty(graph && graph.parseFailed
                 ? 'The query could not be parsed - nothing to graph.'
-                : 'No table found in this query.';
-            this.metaEl.appendChild(empty);
+                : 'No table found in this query - nothing to show.');
             return;
         }
 
@@ -470,6 +473,27 @@ class FootprintManager {
         [this._cy, this._schemaCy].forEach(cy => { if (cy) { cy.resize(); this._fitCapped(cy, undefined, 30); } });
     }
 
+    // The analysis has nothing to show: the tabs are hidden and a message
+    // says why. A tab bar whose three tabs are all empty (or stuck on a
+    // "Loading..." that never ends) is worse than a plain message.
+    _showEmpty(message) {
+        const tabs = this.overlay.querySelector('.footprint-tabs');
+        if (tabs) tabs.hidden = true;
+        this.overlay.querySelectorAll('.fp-panel').forEach(p => p.classList.remove('active'));
+        if (this.emptyEl) {
+            this.emptyEl.textContent = message;
+            this.emptyEl.hidden = false;
+        }
+    }
+
+    // The tabs are back: the modal shows what it has.
+    _showTabs() {
+        const tabs = this.overlay.querySelector('.footprint-tabs');
+        if (tabs) tabs.hidden = false;
+        if (this.emptyEl) this.emptyEl.hidden = true;
+        this.overlay.querySelectorAll('.fp-panel').forEach(p => p.classList.toggle('active', p.dataset.fppanel === this._activeTab));
+    }
+
     _destroyGraphs() {
         if (this._cy) { this._cy.destroy(); this._cy = null; }
         if (this._schemaCy) { this._schemaCy.destroy(); this._schemaCy = null; }
@@ -493,8 +517,14 @@ class FootprintManager {
         // The answer of another object is not shown: the user opened another
         // one while the analysis was running.
         if (this._footprintObject && message.objectName && message.objectName !== this._footprintObject) return;
-        if (!message.success) { this.metaEl.textContent = message.message || 'Analysis failed.'; return; }
+        if (!message.success) {
+            const text = message.message || 'Analysis failed.';
+            this.metaEl.textContent = text;
+            this._showEmpty(text);
+            return;
+        }
         this._fp = message.footprint;
+        this._showTabs();
         this.renderGraph(this._fp);
         // If the user is already on Schema/Tables, populate it now that data exists.
         if (this._activeTab === 'schema') this._showSchema();
@@ -546,7 +576,11 @@ class FootprintManager {
     }
 
     renderGraph(fp) {
-        if (!fp || !fp.found) { this.metaEl.textContent = 'Object not found in the index.'; return; }
+        if (!fp || !fp.found) {
+            this.metaEl.textContent = 'Object not found in the index.';
+            this._showEmpty('This object is not in the dependency index of the database, so there is nothing to show.');
+            return;
+        }
         if (!this._ensureRegistered()) { this.metaEl.textContent = 'Graph library failed to load.'; return; }
 
         const targetId = `obj::${fp.target.qualifiedName}`;
@@ -695,7 +729,7 @@ class FootprintManager {
         if (!this._open) return;
         if (!message.success) {
             const msg = `<p class="fp-doc-msg">${FootprintManager._esc(message.message || 'Failed to load table documentation.')}</p>`;
-            this.schemaEl.innerHTML = ''; this.docEl.innerHTML = msg;
+            this.schemaEl.innerHTML = msg; this.docEl.innerHTML = msg;
             return;
         }
         // Merged, not replaced: a later fetch (Expand related tables) only
@@ -726,7 +760,7 @@ class FootprintManager {
         if (this._schemaCy) { this._schemaCy.resize(); this._fitCapped(this._schemaCy, undefined, 30); this._renderTablesPanel(); return; }
         if (this._doc) { this._renderSchema(); return; }
         this._ensureDoc();
-        this.schemaEl.innerHTML = '<p class="fp-doc-msg">Loading…</p>';
+        this.schemaEl.innerHTML = `<p class="fp-doc-msg">${this._docPendingText()}</p>`;
         // The tables panel has its own lists: they are shown even when the
         // schema itself has no table to draw.
         this._renderTablesPanel();
@@ -1248,7 +1282,15 @@ class FootprintManager {
     _showTables() {
         if (!this._fp) return;
         if (this._doc) this._renderTablesDoc();
-        else { this._ensureDoc(); this.docEl.innerHTML = '<p class="fp-doc-msg">Loading…</p>'; }
+        else { this._ensureDoc(); this.docEl.innerHTML = `<p class="fp-doc-msg">${this._docPendingText()}</p>`; }
+    }
+
+    // What the Schema and Tables panes say while they wait for the doc: with
+    // no table to document, it is not a wait - the view is simply empty, and
+    // a "Loading…" that never ends is a lie.
+    _docPendingText() {
+        const tables = (this._fp && this._fp.tables) || [];
+        return tables.length === 0 ? 'No table to show.' : 'Loading…';
     }
 
     _renderTablesDoc() {
