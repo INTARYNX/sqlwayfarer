@@ -306,6 +306,24 @@ class QueryFileManager {
         this._pendingTabDatabase = false;
     }
 
+    // A kept query (the history) comes back on the database it was run on:
+    // the active sub-tab takes it, and the shared selector switches to it when
+    // the connection lists that database (an entry from a dropped database
+    // leaves the selector alone).
+    applyQueryDatabase(database) {
+        if (!database) return;
+        const match = [...this.databaseSelect.options]
+            .find(o => o.value.toLowerCase() === String(database).toLowerCase());
+        const tab = this._activeTab();
+        if (tab) tab.database = match ? match.value : database;
+        if (!match) return;
+        this._pendingTabDatabase = false;
+        if (this.databaseSelect.value !== match.value) {
+            this.databaseSelect.value = match.value;
+            this.databaseSelect.dispatchEvent(new Event('change'));
+        }
+    }
+
     // A brand-new tab adopts whatever database is currently selected (first
     // activation only); an already-known one restores its own.
     _applyTabDatabase(tab) {

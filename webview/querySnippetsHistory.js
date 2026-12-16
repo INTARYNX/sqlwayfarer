@@ -58,6 +58,11 @@ class QuerySnippetsMethods {
         const entry = this.history[Number(value)];
         if (entry) {
             this.input.value = entry.query;
+            // The query comes back with the database it was run on - which the
+            // history keeps across a restart.
+            if (entry.database && window.queryFileManager) {
+                window.queryFileManager.applyQueryDatabase(entry.database);
+            }
             this.input.focus();
         }
     }
