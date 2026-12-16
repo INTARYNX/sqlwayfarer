@@ -1,6 +1,9 @@
 'use strict';
 
 const vscode = require('vscode');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const SqlWayfarerPanel = require('./panels/SqlWayfarerPanel');
 const PanelRegistry = require('./panels/PanelRegistry');
 const SnippetSidebarProvider = require('./panels/SnippetSidebarProvider');
@@ -52,7 +55,30 @@ function activate(context) {
         // Palette and title bar entry.
         vscode.commands.registerCommand('sqlwayfarer.sqlwayfarer', () => launcher.openDefault()),
         // What the sidebar's Connect button runs.
-        vscode.commands.registerCommand('sqlwayfarer.openConnection', name => launcher.open(name))
+        vscode.commands.registerCommand('sqlwayfarer.openConnection', name => launcher.open(name)),
+        // Removes what the extension keeps on this computer: the index cache
+        // (both the current storage folder and the old ~/.vscode one) and the
+        // query history of every connection.
+        vscode.commands.registerCommand('sqlwayfarer.clearLocalCache', async () => {
+            const folders = [
+                path.join(context.globalStorageUri.fsPath, 'indexes'),
+                path.join(os.homedir(), '.vscode', 'sqlwayfarer', 'indexes')
+            ];
+            for (const folder of folders) {
+                try {
+                    await fs.promises.rm(folder, { recursive: true, force: true });
+                } catch (error) {
+                    console.warn(`Could not remove ${folder}: ${error.message}`);
+                }
+            }
+            const keys = typeof context.globalState.keys === 'function' ? context.globalState.keys() : [];
+            for (const key of keys) {
+                if (key === 'sqlwayfarer.queryHistory' || key.startsWith('sqlwayfarer.queryHistory::')) {
+                    await context.globalState.update(key, []);
+                }
+            }
+            vscode.window.showInformationMessage('SQL Wayfarer: local index cache and query history cleared.');
+        })
     );
 }
 

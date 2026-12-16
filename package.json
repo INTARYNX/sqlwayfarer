@@ -71,6 +71,10 @@
         "command": "sqlwayfarer.openConnection",
         "title": "SQL Wayfarer: Open a Saved Connection",
         "icon": "$(compass)"
+      },
+      {
+        "command": "sqlwayfarer.clearLocalCache",
+        "title": "SQL Wayfarer: Clear Local Cache"
       }
     ],
     "configuration": {
@@ -236,6 +240,22 @@
           "default": true,
           "order": 16,
           "description": "Show a details line under the suggestions (full type, nullability, primary key, foreign key...)."
+        },
+        "sqlwayfarer.index.persist": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep the dependency index on disk between sessions, in the extension's own storage folder (removed when the extension is uninstalled). When off, the index lives in memory for the current session only and is rebuilt at the next launch."
+        },
+        "sqlwayfarer.queryHistory.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Record executed queries in the query history. When off, nothing is recorded and the saved history is cleared."
+        },
+        "sqlwayfarer.queryHistory.retentionDays": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 0,
+          "description": "Days an entry is kept in the query history. 0 keeps entries until the history is cleared."
         }
       }
     },

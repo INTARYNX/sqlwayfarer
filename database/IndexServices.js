@@ -69,11 +69,18 @@ class IndexService {
     // some headroom for a query the user runs in the Query tab at the same time.
     static CONCURRENT_BATCH_SIZE = 8;
 
-    constructor(connectionManager, databaseService) {
+    constructor(connectionManager, databaseService, options = {}) {
         this._connectionManager = connectionManager;
         this._databaseService = databaseService;
         this._parserPool = new ParserWorkerPool();
-        this._indexDir = path.join(os.homedir(), '.vscode', 'sqlwayfarer', 'indexes');
+        // The extension passes its globalStorageUri folder: VS Code removes it
+        // when the extension is uninstalled. The home-directory fallback keeps
+        // the standalone tools and the tests working outside VS Code.
+        this._indexDir = options.indexDir || path.join(os.homedir(), '.vscode', 'sqlwayfarer', 'indexes');
+        // sqlwayfarer.index.persist: when off, the index lives in memory for
+        // the current session only - nothing is read from or written to disk.
+        this._isPersistEnabled = options.isPersistEnabled || (() => true);
+        this._memoryIndexes = new Map();
         // (server, database) -> { promise, forced, cancelRequested, subscribers: Set<fn>, lastReportedPct, server }
         // One entry per database currently building/loading, instead of single
         // shared fields - two databases can be indexed concurrently (switching
@@ -86,6 +93,10 @@ class IndexService {
         this._builds = new Map();
         // index file -> { mtime, index }: the parsed index peekIndex last read.
         this._peeked = new Map();
+    }
+
+    _persistEnabled() {
+        try { return this._isPersistEnabled() !== false; } catch { return true; }
     }
 
     // The key of a build in the registry: the server AND the database.
@@ -157,6 +168,10 @@ class IndexService {
         const building = this._getBuild(database);
         if (building) {
             try { return await building.promise; } catch { return null; }
+        }
+        if (!this._persistEnabled()) {
+            const server = this._getCurrentServerName();
+            return this._memoryIndexes.get(this._buildKey(server, database)) || null;
         }
         const indexFile = await this._migrateLegacyIndexFile(database);
         let mtime;
@@ -379,14 +394,19 @@ class IndexService {
     }
 
     async _runGetIndex(database, build) {
-        const indexFile = await this._migrateLegacyIndexFile(database, build.server);
-        await this._ensureIndexDir(path.dirname(indexFile));
+        const persisted = this._persistEnabled();
+        const indexFile = persisted
+            ? await this._migrateLegacyIndexFile(database, build.server)
+            : this._getIndexFilePath(database, build.server);
+        if (persisted) await this._ensureIndexDir(path.dirname(indexFile));
 
         const t0 = IndexBuildStats.now();
         const liveObjects = await this._getLiveObjects(database);
         const listMs = IndexBuildStats.now() - t0;
         const liveChecksum = this._checksumFromObjects(liveObjects);
-        let index = await this._loadIndex(indexFile, { database, server: build.server });
+        let index = persisted
+            ? await this._loadIndex(indexFile, { database, server: build.server })
+            : (this._memoryIndexes.get(this._buildKey(build.server, database)) || null);
 
         if (!index || index.schemaChecksum !== liveChecksum) {
             // With a cached index, only re-analyze objects whose modify_date changed
@@ -438,7 +458,7 @@ class IndexService {
 
     async _runForceReindex(database, build) {
         const indexFile = this._getIndexFilePath(database, build.server);
-        await this._ensureIndexDir(path.dirname(indexFile));
+        if (this._persistEnabled()) await this._ensureIndexDir(path.dirname(indexFile));
         // The index that exists stays until the new one replaces it: a build that
         // is cancelled or fails must not leave the user without any.
 
@@ -469,6 +489,7 @@ class IndexService {
         // build, and the user asked for the index to be gone.
         const legacyFile = this._legacyIndexFilePath(database);
         this._peeked.delete(indexFile);
+        this._memoryIndexes.delete(this._buildKey(this._getCurrentServerName(), database));
         for (const file of [indexFile, legacyFile]) {
             try {
                 await fs.unlink(file);
@@ -1516,6 +1537,7 @@ class IndexService {
 
     // Keeps the figures of this build next to the index. Never fails the build.
     async _recordStats(indexFile, stats, index, before) {
+        if (!this._persistEnabled()) return;
         try {
             const total = Object.keys(index.objects || {}).length;
             const cachedBefore = before && before.objects ? before.objects : {};
@@ -1554,6 +1576,10 @@ class IndexService {
     }
 
     async _saveIndex(indexFile, index) {
+        if (!this._persistEnabled()) {
+            this._memoryIndexes.set(this._buildKey(index.server || this._getCurrentServerName(), index.database), index);
+            return;
+        }
         try {
             // Written to a temporary file and renamed: a rename is atomic on
             // the same file system, so an interrupted write never leaves a

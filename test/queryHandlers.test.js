@@ -238,7 +238,7 @@ suite('QueryHandlers', () => {
 		const state = makeState();
 		const legacy = makeState();
 		const key = 'sqlwayfarer.queryHistory::(disconnected)';
-		const old = [{ query: 'SELECT 1', database: 'Db1', success: true, durationMs: 1, timestamp: 1 }];
+		const old = [{ query: 'SELECT 1', database: 'Db1', success: true, durationMs: 1, timestamp: Date.now() }];
 		await legacy.update(key, old);
 
 		const posts = [];

@@ -10,6 +10,7 @@ const { readMigrating } = require('../../storage/migrateState');
 
 const HISTORY_KEY = 'sqlwayfarer.queryHistory';
 const HISTORY_LIMIT = 50;
+const HISTORY_DEFAULT_RETENTION_DAYS = 30;
 const DEFAULT_MAX_ROWS = 1000;
 const QUERY_TIMEOUT_MS = 5 * 60 * 1000;
 // "Unlimited" still needs a ceiling - without one, a multi-million-row SELECT
@@ -617,7 +618,13 @@ class QueryHandlers {
     }
 
     async handleGetQueryHistory() {
-        this._post({ command: 'queryHistoryLoaded', history: this._getHistory() });
+        if (!this._historyEnabled()) {
+            // Turning the history off clears what was kept before.
+            await this._state.update(this._historyKey(), []);
+            this._post({ command: 'queryHistoryLoaded', history: [] });
+            return;
+        }
+        this._post({ command: 'queryHistoryLoaded', history: this._pruneHistory(this._getHistory()) });
     }
 
     async handleClearQueryHistory() {
@@ -660,9 +667,35 @@ class QueryHandlers {
         return readMigrating(this._state, this._legacyState, this._historyKey(), []);
     }
 
+    // sqlwayfarer.queryHistory.enabled: when off, nothing is recorded and the
+    // saved history of the connection is cleared.
+    _historyEnabled() {
+        try { return vscode.workspace.getConfiguration('sqlwayfarer.queryHistory').get('enabled', true) !== false; } catch { return true; }
+    }
+
+    // sqlwayfarer.queryHistory.retentionDays: 0 keeps entries until cleared.
+    _historyRetentionMs() {
+        let days;
+        try { days = vscode.workspace.getConfiguration('sqlwayfarer.queryHistory').get('retentionDays', HISTORY_DEFAULT_RETENTION_DAYS); } catch { days = HISTORY_DEFAULT_RETENTION_DAYS; }
+        const n = Number(days);
+        if (!Number.isFinite(n) || n <= 0) return 0;
+        return n * 24 * 60 * 60 * 1000;
+    }
+
+    _pruneHistory(history) {
+        const retention = this._historyRetentionMs();
+        if (!retention) return history;
+        const cutoff = Date.now() - retention;
+        return history.filter(e => !e || typeof e.timestamp !== 'number' || e.timestamp >= cutoff);
+    }
+
     // Prepend the query, dropping any older identical entry so re-runs don't pile up.
     async _recordHistory(database, query, success, durationMs) {
-        const history = this._getHistory().filter(e => !(e.query === query && e.database === database));
+        if (!this._historyEnabled()) {
+            await this._state.update(this._historyKey(), []);
+            return;
+        }
+        const history = this._pruneHistory(this._getHistory()).filter(e => !(e.query === query && e.database === database));
         history.unshift({ query, database, success, durationMs, timestamp: Date.now() });
         if (history.length > HISTORY_LIMIT) history.length = HISTORY_LIMIT;
         await this._state.update(this._historyKey(), history);

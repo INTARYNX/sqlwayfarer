@@ -117,7 +117,12 @@ class SqlWayfarerPanel {
         this._schemaRouter = new ConnectionRouter(this._connectionManager);
         this._databaseService = new DatabaseService(this._schemaRouter);
         this._targetDatabaseService = new DatabaseService(this._connectionManager);
-        this._indexService = new IndexService(this._schemaRouter, this._databaseService);
+        this._indexService = new IndexService(this._schemaRouter, this._databaseService, {
+            // The extension's own storage folder: VS Code removes it when the
+            // extension is uninstalled (the old ~/.vscode path stayed forever).
+            indexDir: path.join(context.globalStorageUri.fsPath, 'indexes'),
+            isPersistEnabled: () => vscode.workspace.getConfiguration('sqlwayfarer.index').get('persist', true) === true
+        });
         this._dependencyService = new DependencyService();
         this._commentsService = new CommentsService(this._schemaRouter);
         this._dataDictionaryService = new DataDictionaryService(this._schemaRouter, this._indexService);
