@@ -120,8 +120,24 @@ suite('e2e: the tables panel of the Schema tab', function () {
 		await p.click('#footprintTablesList .fp-tables-row');
 		await post(p, DOC_ORDERLINES);
 		await waitForLayout(p);
+		await p.waitForTimeout(600);
 		const nodes = await p.evaluate(() => window.footprintManager._schemaCy.nodes().map(n => n.id()));
 		check(nodes.includes('s::dbo.OrderLines'), 'the table is added to the schema: ' + JSON.stringify(nodes));
+
+		// The zoom lands on the table that was just added.
+		const selected = await p.evaluate(() => window.footprintManager._schemaCy.$(':selected').map(n => n.id()));
+		check(selected.includes('s::dbo.OrderLines'), 'the added table is selected: ' + JSON.stringify(selected));
+		const centered = await p.evaluate(() => {
+			const cy = window.footprintManager._schemaCy;
+			const node = cy.getElementById('s::dbo.OrderLines');
+			const box = node.renderedBoundingBox();
+			const pane = document.getElementById('footprintSchemaGraph').getBoundingClientRect();
+			return {
+				dx: Math.abs((box.x1 + box.x2) / 2 - pane.width / 2),
+				dy: Math.abs((box.y1 + box.y2) / 2 - pane.height / 2)
+			};
+		});
+		check(centered.dx < 80 && centered.dy < 80, 'the added table is in the middle of the pane: ' + JSON.stringify(centered));
 
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		check.done();

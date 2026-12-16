@@ -878,8 +878,10 @@ class FootprintManager {
         const clean = (s) => (s || '').replace(/\[|\]/g, '').toLowerCase();
         const already = new Set(this._shownTableNames().map(clean));
         if (already.has(clean(qualifiedName))) return;
-        // Another table joins the view: no table is focused anymore.
-        this._schemaFocus = null;
+        // Another table joins the view: it becomes the focus of the pane, so
+        // the zoom lands on the table that was just added - the same as the
+        // "+1 level" action does (see _applySchemaFocus).
+        this._schemaFocus = { name: qualifiedName, added: [], animated: true };
         this._manual.push(qualifiedName);
         this._fetchDoc([qualifiedName]);
         this._refreshRelationships(this._pushSchemaHistory());
@@ -1172,8 +1174,10 @@ class FootprintManager {
                 SchemaLayout.apply(cy, layout);
                 this._schemaLayoutEngine = 'elk';
                 this._setSchemaPending(false);
-                this._fitCapped(cy, undefined, 30);
-                await this._applySchemaFocus(cy);
+                // The focus, when there is one, is the view the user asked
+                // for: fitting the whole graph first would only be a step
+                // towards it.
+                if (!await this._applySchemaFocus(cy)) this._fitCapped(cy, undefined, 30);
                 this._captureLayoutSnapshot(cy);
                 return;
             }
@@ -1183,8 +1187,7 @@ class FootprintManager {
         cy.layout({ name: 'dagre', rankDir: 'LR', nodeSep: 35, rankSep: 80, animate: false }).run();
         this._schemaLayoutEngine = 'dagre';
         this._setSchemaPending(false);
-        this._fitCapped(cy, undefined, 30);
-        await this._applySchemaFocus(cy);
+        if (!await this._applySchemaFocus(cy)) this._fitCapped(cy, undefined, 30);
         this._captureLayoutSnapshot(cy);
     }
 
@@ -1208,25 +1211,29 @@ class FootprintManager {
             const node = cy.getElementById(`s::${name}`);
             if (node && !node.empty()) nodes.push(node);
         }
+        // A collection, not a plain array: Cytoscape reads an array as
+        // "no element in particular" and would fit the whole graph instead
+        // of the tables of the focus.
+        const eles = cy.collection(nodes);
         cy.nodes().unselect();
-        for (const node of nodes) node.select();
+        eles.select();
         if (!focus.animated) {
             // The tables are drawn again when the doc of the new ones and
             // their relationships arrive: the focus is kept, but the pane
             // does not zoom again - it is already where the user left it.
-            cy.fit(nodes, 80);
-            return false;
+            cy.fit(eles, 80);
+            return true;
         }
         focus.animated = false;
         // The animation is waited for, but not forever: it only runs while
         // the pane is on screen. The layout snapshot taken after it (see
         // _captureLayoutSnapshot) has to hold the focused view, not the one
         // the pane had before.
-        const animation = cy.animation({ fit: { eles: nodes, padding: 80 } }, { duration: 250 });
+        const animation = cy.animation({ fit: { eles, padding: 80 } }, { duration: 250 });
         const done = animation.promise();
         animation.play();
         await Promise.race([done, new Promise(resolve => setTimeout(resolve, 400))]);
-        return false;
+        return true;
     }
 
     // While ELK places the tables, the pane stays empty: the tables piled up
