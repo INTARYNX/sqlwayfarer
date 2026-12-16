@@ -1,7 +1,10 @@
 const assert = require('assert');
 const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { SspiPool } = require('../database/SspiPool');
+const { SspiPool, verifyHelperFile } = require('../database/SspiPool');
 
 const FAKE_HELPER = path.join(__dirname, 'fixtures', 'fakeSspiHelper.js');
 const fakeSpawn = (_helperPath, _args, options) => spawn(process.execPath, [FAKE_HELPER], options);
@@ -148,5 +151,28 @@ suite('SspiPool', () => {
 		await pool.close();
 		assert.strictEqual(pool.connected, false);
 		await assert.rejects(pool.request().query('SELECT'), /closed/);
+	});
+
+	// C3: the executable ships with a fingerprint file; a replaced binary is
+	// refused before the process is ever started.
+	test('the helper is checked against its shipped fingerprint', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sqlwayfarer-sspi-'));
+		const helperPath = path.join(dir, 'helper.exe');
+		const bytes = Buffer.from('a helper binary');
+		fs.writeFileSync(helperPath, bytes);
+
+		await assert.rejects(
+			new SspiPool({ server: 'srv' }, helperPath, spawn, 'win32').connect(),
+			/no fingerprint file/);
+
+		const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+		fs.writeFileSync(helperPath + '.sha256', `${hash}  helper.exe`);
+		assert.doesNotThrow(() => verifyHelperFile(helperPath));
+
+		fs.writeFileSync(helperPath, Buffer.from('a replaced helper'));
+		await assert.rejects(
+			new SspiPool({ server: 'srv' }, helperPath, spawn, 'win32').connect(),
+			/integrity check/);
+		fs.rmSync(dir, { recursive: true, force: true });
 	});
 });

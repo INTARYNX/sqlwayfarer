@@ -3,6 +3,8 @@
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const readline = require('readline');
+const fs = require('fs');
+const crypto = require('crypto');
 
 // Windows integrated authentication.
 //
@@ -87,6 +89,28 @@ function columnsObject(columns) {
         result[c.name] = { index, name: c.name, type: c.type, nullable: true };
     });
     return result;
+}
+
+// The helper ships with the fingerprint the build wrote next to it
+// (helper/SqlWayfarerSspi.exe.sha256): a replaced or corrupted executable is
+// refused before it is ever started. A helper that does not exist is left to
+// spawn, which reports the ENOENT in its own words.
+function verifyHelperFile(helperPath) {
+    if (!fs.existsSync(helperPath)) return;
+    const manifest = `${helperPath}.sha256`;
+    let expected;
+    try {
+        expected = fs.readFileSync(manifest, 'utf8').trim().split(/\s+/)[0].toLowerCase();
+    } catch {
+        throw new Error(`The Windows authentication helper has no fingerprint file (${manifest}).`);
+    }
+    if (!/^[0-9a-f]{64}$/.test(expected)) {
+        throw new Error(`The fingerprint file of the Windows authentication helper is unreadable (${manifest}).`);
+    }
+    const actual = crypto.createHash('sha256').update(fs.readFileSync(helperPath)).digest('hex');
+    if (actual !== expected) {
+        throw new Error('The Windows authentication helper failed its integrity check: it does not match the fingerprint shipped with the extension.');
+    }
 }
 
 // The helper process of one connection pool.
@@ -319,8 +343,11 @@ class SspiPool {
         return !this._closed && this._helper !== null;
     }
 
-    // (Re)starts the helper process. Its sessions died with it.
+    // (Re)starts the helper process. Its sessions died with it. The program is
+    // checked against its shipped fingerprint before every start, so a helper
+    // swapped on disk is never run, not even after a restart.
     _startHelper() {
+        verifyHelperFile(this._helperPath);
         this._sessions = [];
         this._helper = new SspiHelper(this._helperPath, this._spawn, error => this._onHelperExit(error));
         this._helper.start();
@@ -451,4 +478,4 @@ class SspiPool {
     }
 }
 
-module.exports = { SspiPool, SspiError };
+module.exports = { SspiPool, SspiError, verifyHelperFile };

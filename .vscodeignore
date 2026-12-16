@@ -66,6 +66,7 @@ helper/**
 
 # Keep these
 !helper/SqlWayfarerSspi.exe
+!helper/SqlWayfarerSspi.exe.sha256
 !dist/extension.js
 !dist/parseColumnsWorker.js
 !dist/webview/sqlEditor.js

@@ -89,7 +89,14 @@ jobs:
   # file missing from the .vsix, would only show up on a user's machine. This
   # job builds the bundle and looks at what would be published.
   package:
-    runs-on: ubuntu-latest
+    # Windows, because the native helper (System.Data.SqlClient) is compiled
+    # there from helper/SqlWayfarerSspi.cs by the .NET Framework compiler: the
+    # package builds the helper itself instead of trusting a binary compiled
+    # on a developer's machine, and checks it against its fingerprint.
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: The code
         run: |
@@ -101,6 +108,15 @@ jobs:
       - run: npm ci
 
       - run: npm run build
+
+      - run: npm run build:helper
+
+      - name: The helper matches its fingerprint
+        run: |
+          set -e
+          test -f helper/SqlWayfarerSspi.exe
+          test -f helper/SqlWayfarerSspi.exe.sha256
+          (cd helper && sha256sum -c SqlWayfarerSspi.exe.sha256)
 
       # The webview is loaded as plain <script> tags, not bundled: a pattern
       # that excludes it would ship an extension with an empty page, with no
@@ -122,6 +138,8 @@ jobs:
             webview/index.html \
             webview/main.js \
             webview/styles.css \
+            helper/SqlWayfarerSspi.exe \
+            helper/SqlWayfarerSspi.exe.sha256 \
             package.json \
             LICENSE \
             THIRD_PARTY_NOTICES.md
