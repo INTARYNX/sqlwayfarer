@@ -1464,7 +1464,19 @@ class FootprintManager {
     // whatever the width was when the popup opened.
     _updateLeftOffset() {
         const filesPanel = document.querySelector('.sql-files-panel.visible');
-        this.overlay.style.setProperty('--fp-left-offset', `${filesPanel ? Math.max(0, filesPanel.getBoundingClientRect().right) : 0}px`);
+        if (!filesPanel) {
+            this.overlay.style.setProperty('--fp-left-offset', '0px');
+            [this._cy, this._schemaCy].forEach(cy => { if (cy) { cy.resize(); this._fitCapped(cy, undefined, 30); } });
+            return;
+        }
+        // The drag bar of the panel is 4px wide and sits right after it. The
+        // overlay starts *after* the bar, not after the panel: the bar would
+        // otherwise be under the overlay, and the panel could not be resized
+        // while the popup is open.
+        const bar = document.getElementById('sqlFilesSplitter');
+        const barBox = bar ? bar.getBoundingClientRect() : null;
+        const right = barBox && barBox.width ? barBox.right : filesPanel.getBoundingClientRect().right;
+        this.overlay.style.setProperty('--fp-left-offset', `${Math.max(0, right)}px`);
         [this._cy, this._schemaCy].forEach(cy => { if (cy) { cy.resize(); this._fitCapped(cy, undefined, 30); } });
     }
 

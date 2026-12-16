@@ -206,6 +206,56 @@ suite('e2e: the tables panel of the Schema tab', function () {
 		await p.close();
 	});
 
+	test('the Query tab left panel can still be resized while the popup is open', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1400, height: 900 });
+		await post(p, { command: 'connectionStatus', success: true, message: 'ok' });
+		await post(p, { command: 'databasesLoaded', databases: ['master'], currentDatabase: 'master' });
+		// The Query tab's own left panel (Files / Instance), open.
+		await p.evaluate(() => window.queryFileManager._setFilesPanel(true));
+		await p.waitForTimeout(150);
+
+		await p.evaluate(() => window.footprintManager.openQueryGraph('select 1'));
+		await post(p, {
+			command: 'queryGraphResult', success: true,
+			graph: { tables: [{ qualifiedName: 'dbo.Orders', access: 'direct' }], joins: [], relationships: [], unresolved: [], truncated: false }
+		});
+		await p.waitForTimeout(400);
+		check(await p.evaluate(() => document.querySelector('.modal-dialog-footprint').classList.contains('fp-maximized')),
+			'the popup is maximized');
+
+		// The drag bar of the panel is not under the popup: it is what the
+		// cursor finds at its own place.
+		const under = await p.evaluate(() => {
+			const bar = document.getElementById('sqlFilesSplitter');
+			const box = bar.getBoundingClientRect();
+			const el = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+			return el ? (el.id || el.className) : 'none';
+		});
+		check(under === 'sqlFilesSplitter', 'the drag bar is under the cursor, not under the popup: ' + under);
+
+		// And it can be dragged: the panel grows, and the popup follows.
+		const before = await p.evaluate(() => document.getElementById('sqlFilesPanel').getBoundingClientRect().width);
+		const bar = await p.evaluate(() => {
+			const b = document.getElementById('sqlFilesSplitter').getBoundingClientRect();
+			return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+		});
+		await p.mouse.move(bar.x, bar.y);
+		await p.mouse.down();
+		await p.mouse.move(bar.x + 120, bar.y, { steps: 8 });
+		await p.mouse.up();
+		await p.waitForTimeout(400);
+		const after = await p.evaluate(() => document.getElementById('sqlFilesPanel').getBoundingClientRect().width);
+		check(after > before + 60, 'the panel was resized while the popup was open: ' + before + ' -> ' + after);
+
+		const offset = await p.evaluate(() => document.getElementById('writeFootprintOverlay').style.getPropertyValue('--fp-left-offset'));
+		check(offset !== '', 'the popup follows the panel: --fp-left-offset = ' + offset);
+
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
+
 	test('clicking a table of the schema centers the graph on it', async () => {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
