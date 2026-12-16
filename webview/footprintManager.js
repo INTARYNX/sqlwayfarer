@@ -23,6 +23,8 @@ class FootprintManager {
         this.schemaHistoryBackBtn = document.getElementById('footprintSchemaHistoryBack');
         this.schemaHistoryForwardBtn = document.getElementById('footprintSchemaHistoryForward');
         this.docEl = document.getElementById('footprintTablesDoc');
+        this.docSearchInput = document.getElementById('footprintTablesDocSearch');
+        this.docCountEl = document.getElementById('footprintTablesDocCount');
         this.emptyEl = document.getElementById('footprintEmpty');
         this.legendEl = document.getElementById('footprintLegend');
         this.queryLegendEl = document.getElementById('queryGraphLegend');
@@ -158,6 +160,7 @@ class FootprintManager {
 
         if (this.expandBtn) this.expandBtn.addEventListener('click', () => this._expandRelated());
         if (this.tablesSearchInput) this.tablesSearchInput.addEventListener('input', () => this._renderTablesPanel());
+        if (this.docSearchInput) this.docSearchInput.addEventListener('input', () => this._renderTablesDoc());
         // The three lists of the panel: the tables on screen, the ones the
         // code uses most, and the rest of the database.
         if (this.tablesTabsEl) {
@@ -235,6 +238,8 @@ class FootprintManager {
         this._docByName = {};
         this._docRequested = false;
         this._docRequestedNames = new Set();
+        if (this.docSearchInput) this.docSearchInput.value = '';
+        if (this.docCountEl) this.docCountEl.textContent = '';
         this._footprintObject = objectName;
         this._resetRelated();
         this._destroyGraphs();
@@ -270,6 +275,8 @@ class FootprintManager {
         this._docByName = {};
         this._docRequested = false;
         this._docRequestedNames = new Set();
+        if (this.docSearchInput) this.docSearchInput.value = '';
+        if (this.docCountEl) this.docCountEl.textContent = '';
         this._queryGraphSql = sql;
         this._queryGraphPending = null;
         this._resetRelated();
@@ -1294,23 +1301,41 @@ class FootprintManager {
     }
 
     _renderTablesDoc() {
-        const tables = (this._doc && this._doc.tables) || [];
-        if (tables.length === 0) { this.docEl.innerHTML = '<p class="fp-doc-msg">No tables to document.</p>'; return; }
+        const allTables = (this._doc && this._doc.tables) || [];
+        if (allTables.length === 0) {
+            this.docEl.innerHTML = '<p class="fp-doc-msg">No tables to document.</p>';
+            if (this.docCountEl) this.docCountEl.textContent = '';
+            return;
+        }
         const esc = FootprintManager._esc;
-        const html = tables.map(t => {
-            const rows = t.columns.map(c => {
-                const fk = c.fkRef ? `<span class="fp-fk" title="References ${esc(c.fkRef)}">FK</span> ` : '';
-                const pk = c.isPk ? `${swIcon('key')} ` : '';
-                return `<tr>
-                    <td>${pk}${fk}<strong>${esc(c.name)}</strong></td>
-                    <td>${esc(c.type)}</td>
-                    <td class="fp-center">${c.nullable ? '<i class="codicon codicon-check"></i>' : ''}</td>
-                    <td>${esc(c.default)}</td>
-                    <td>${esc(c.description)}</td>
-                </tr>`;
-            }).join('');
+        const query = this.docSearchInput ? this.docSearchInput.value.trim() : '';
+        const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+        const matches = text => tokens.every(tok => String(text || '').toLowerCase().includes(tok));
+
+        const cards = [];
+        for (const t of allTables) {
+            const columns = Array.isArray(t.columns) ? t.columns : [];
+            const tableMatches = tokens.length === 0 || matches(`${t.qualifiedName} ${t.description || ''}`);
+            const shownColumns = tableMatches
+                ? columns
+                : columns.filter(c => matches(`${c.name} ${c.type} ${c.default == null ? '' : c.default} ${c.description || ''}`));
+            if (tokens.length > 0 && !tableMatches && shownColumns.length === 0) continue;
+
+            const rows = shownColumns.length === 0
+                ? '<tr><td colspan="5" class="fp-doc-msg">No columns found.</td></tr>'
+                : shownColumns.map(c => {
+                    const fk = c.fkRef ? `<span class="fp-fk" title="References ${esc(c.fkRef)}">FK</span> ` : '';
+                    const pk = c.isPk ? `${swIcon('key')} ` : '';
+                    return `<tr>
+                        <td>${pk}${fk}<strong>${esc(c.name)}</strong></td>
+                        <td>${esc(c.type)}</td>
+                        <td class="fp-center">${c.nullable ? '<i class="codicon codicon-check"></i>' : ''}</td>
+                        <td>${esc(c.default)}</td>
+                        <td>${esc(c.description)}</td>
+                    </tr>`;
+                }).join('');
             const desc = t.description ? `<div class="fp-table-desc">${esc(t.description)}</div>` : '';
-            return `<div class="fp-table-card">
+            cards.push(`<div class="fp-table-card">
                 <h4>${esc(t.qualifiedName)}</h4>
                 ${desc}
                 <table class="fp-cols">
@@ -1321,9 +1346,14 @@ class FootprintManager {
                     <thead><tr><th>Column</th><th>Type</th><th>Null</th><th>Default</th><th>Description</th></tr></thead>
                     <tbody>${rows}</tbody>
                 </table>
-            </div>`;
-        }).join('');
-        this.docEl.innerHTML = html;
+            </div>`);
+        }
+        if (this.docCountEl) this.docCountEl.textContent = !query ? '' : `${cards.length} / ${allTables.length} tables`;
+        if (cards.length === 0) {
+            this.docEl.innerHTML = `<p class="fp-doc-msg">No table matches "${esc(query)}".</p>`;
+            return;
+        }
+        this.docEl.innerHTML = cards.join('');
     }
 
     // Never closes the modal - the whole point is to check a table while
