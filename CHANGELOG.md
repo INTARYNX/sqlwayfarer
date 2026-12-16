@@ -4,6 +4,20 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.31] - 2026-12-16
+
+### Added
+
+- **The tables of the Schema tab are in three lists.** The panel on the left of the Schema tab listed every table of the database in one list, searched by name alone. It has three lists now: the tables the schema draws, where a click centers and zooms the graph on the table; the tables the code of the database uses most, ranked by the number of objects that reference them - a proposal only, they are never added to the schema on their own; and the other tables of the database. Every list is searched by table name or by column name, and the column that matched is named. The tables and their columns are read from the catalog of the database in one query, and the ranking is mined from the dependency index the Schema tab already reads.
+
+### Fixed
+
+- **The zoom lands on the table that was added.** A table added from the list was drawn, and the pane showed the whole graph again: the focus of the pane was handed to a plain array, and Cytoscape reads an array as "no element in particular" and fits everything. The focus is a collection now, and the pane goes straight to the table instead of showing the whole graph first. The same defect made the "Add adjacent tables (+1 level)" action of a table show the whole graph instead of the table that was acted on.
+- **The panel says when it has nothing to show.** The Schema tab opened on an object the index does not know showed three empty tabs and a "Loading..." that never ended: the tabs are hidden now, and a message says why there is nothing to show. The tables panel of the Schema tab does the same when the database holds no table at all.
+- **The popup leaves the left panel of the Query tab resizable.** The maximized popup started at the edge of the Files / Instance panel and covered its drag bar, which is 4px wide and sits right after the panel: the popup starts after the bar now, and the panel can be resized while the popup is open.
+- **The icons of the tables panel say what the table is.** A table that is on the schema was marked with a target, which announces a sighting rather than a state; it is a check mark now, and the pinned one is the table of the query itself.
+- **The legend of the Schema tab no longer announces a kind of table that no longer exists.** "Used together" was the signal of the tables other objects touch alongside the query's own: the Expand action follows the foreign keys only since, so no table was of that kind any more, and the legend kept it.
+
 ## [0.99.30] - 2026-12-14
 
 ### Fixed
