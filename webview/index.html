@@ -637,7 +637,7 @@
                     <button id="writeFootprintCloseBtn" class="modal-close">×</button>
                 </div>
             </div>
-            <div class="footprint-tabs">
+            <div class="footprint-tabs" id="footprintTabs">
                 <button class="fp-tab active" data-fptab="graph">Graph</button>
                 <button class="fp-tab" data-fptab="schema">Schema</button>
                 <button class="fp-tab" data-fptab="tables">Tables</button>
@@ -697,19 +697,39 @@
                     <label class="fp-toggle" title="List every column of each table instead of only its keys">
                         <input type="checkbox" id="footprintSchemaAllColumns"> All columns
                     </label>
+                    <!-- Expand is a schema-wide action, not a tool of the tables
+                         list: it lives in the bar of the tab, with the other
+                         controls that apply to the whole schema. -->
+                    <div class="fp-depth-row" title="How many hops of FK neighbors Expand pulls in at once">
+                        <button id="footprintExpandBtn" class="fp-expand-btn"
+                            title="Show tables linked by a foreign key to the query's own tables (up to the depth next to it), or commonly used alongside them">
+                            <i class="codicon codicon-type-hierarchy"></i> Expand
+                        </button>
+                        <label for="footprintExpandDepth">Depth</label>
+                        <input type="number" id="footprintExpandDepth" min="1" max="5" value="1">
+                    </div>
                 </div>
                 <div class="fp-schema-body">
                     <aside id="footprintTablesPanel" class="fp-tables-panel">
                         <div class="fp-tables-panel-head">
-                            <input type="text" id="footprintTablesSearch" class="script-menu-search" placeholder="Search a table: click to add it, or to jump to it if it's already shown…" spellcheck="false">
-                            <div class="fp-depth-row" title="How many hops of FK neighbors Expand pulls in at once">
-                                <label for="footprintExpandDepth">Depth</label>
-                                <input type="number" id="footprintExpandDepth" min="1" max="5" value="1">
-                                <button id="footprintExpandBtn" class="fp-expand-btn"
-                                    title="Show tables linked by a foreign key to the query's own tables (up to the depth above), or commonly used alongside them">
-                                    <i class="codicon codicon-type-hierarchy"></i> Expand
+                            <!-- Three lists of the database's tables: the ones the schema
+                                 shows, the ones the code uses most, and the rest of the
+                                 database (searched by table name or by column name). -->
+                            <div class="fp-tables-tabs" role="tablist" aria-label="The tables of the database">
+                                <button class="fp-tables-tab active" role="tab" data-fpltab="shown" aria-selected="true"
+                                    title="The tables the schema shows. Click one to center the graph on it.">
+                                    <i class="codicon codicon-list-tree"></i> On screen
+                                </button>
+                                <button class="fp-tables-tab" role="tab" data-fpltab="frequent" aria-selected="false"
+                                    title="The tables the database's code uses most. Click one to add it to the schema.">
+                                    <i class="codicon codicon-flame"></i> Most used
+                                </button>
+                                <button class="fp-tables-tab" role="tab" data-fpltab="all" aria-selected="false"
+                                    title="Every other table of the database, searched by table name or by column name.">
+                                    <i class="codicon codicon-table"></i> All tables
                                 </button>
                             </div>
+                            <input type="text" id="footprintTablesSearch" class="script-menu-search" placeholder="Search the tables on screen (table or column)…" spellcheck="false">
                         </div>
                         <div id="footprintTablesList" class="fp-tables-list"></div>
                     </aside>
@@ -731,6 +751,10 @@
             <div class="fp-panel" data-fppanel="tables">
                 <div id="footprintTablesDoc" class="footprint-doc"></div>
             </div>
+
+            <!-- Shown instead of the tabs when the analysis has nothing to
+                 display: no tab would have anything in it. -->
+            <div class="fp-empty" id="footprintEmpty" hidden></div>
         </div>
     </div>
 

@@ -324,3 +324,48 @@ suite('DatabaseService.getObjectTypes (live SQL Server)', () => {
 		assert.deepStrictEqual(types, { 'dbo.livetable': 'Table' });
 	});
 });
+suite('DatabaseService.getTableColumnCatalog', () => {
+	function makeService(recordset, calls) {
+		const connectionManager = {
+			isConnected: () => true,
+			executeQueryInDatabase: async (database, query, params) => {
+				calls.push({ database, query, params });
+				return { recordset };
+			}
+		};
+		return new DatabaseService(connectionManager);
+	}
+
+	test('every table comes with its columns, in the order of the catalog', async () => {
+		const calls = [];
+		const service = makeService([
+			{ qualified_name: 'dbo.Orders', column_name: 'Id' },
+			{ qualified_name: 'dbo.Orders', column_name: 'CustomerId' },
+			{ qualified_name: 'dbo.Invoices', column_name: 'Id' }
+		], calls);
+
+		const tables = await service.getTableColumnCatalog('Sales');
+
+		assert.deepStrictEqual(tables, [
+			{ name: 'dbo.Orders', columns: ['Id', 'CustomerId'] },
+			{ name: 'dbo.Invoices', columns: ['Id'] }
+		]);
+		assert.strictEqual(calls[0].database, 'Sales');
+	});
+
+	test('one query reads the whole catalog', async () => {
+		const calls = [];
+		const service = makeService([], calls);
+
+		await service.getTableColumnCatalog('Sales');
+
+		assert.strictEqual(calls.length, 1);
+		assert.ok(calls[0].query.includes('sys.columns'));
+	});
+
+	test('without a connection there is nothing to read', async () => {
+		const service = new DatabaseService({ isConnected: () => false });
+		await assert.rejects(() => service.getTableColumnCatalog('Sales'), /No active connection/);
+	});
+});
+

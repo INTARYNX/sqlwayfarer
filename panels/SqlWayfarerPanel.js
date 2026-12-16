@@ -195,7 +195,7 @@ class SqlWayfarerPanel {
             ask: async (prompt, value, validateInput) => vscode.window.showInputBox({ prompt, value, validateInput }),
             confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action
         });
-        this._footprint = new FootprintHandlers(post, this._writeFootprintService, this._dataDictionaryService, getDb, this._relatedTablesService);
+        this._footprint = new FootprintHandlers(post, this._writeFootprintService, this._dataDictionaryService, getDb, this._relatedTablesService, this._databaseService);
         this._queryGraph = new QueryGraphHandlers(post, this._queryGraphService, getDb);
         this._snippets = new SnippetHandlers(post, context.globalState, broadcast);
         this._schemaSource = new SchemaSourceHandlers(post, {
@@ -632,6 +632,8 @@ class SqlWayfarerPanel {
             case 'getFootprintDoc':             await this._footprint.handleGetFootprintDoc(message.database, message.tableNames); break;
             case 'getRelatedTables':             await this._footprint.handleGetRelatedTables(message.database, message.tableNames, message.depth); break;
             case 'getRelationshipsAmong':        await this._footprint.handleGetRelationshipsAmong(message.database, message.tableNames, message.requestId); break;
+            case 'getSchemaCatalog':            await this._footprint.handleGetSchemaCatalog(message.database); break;
+            case 'getFrequentTables':            await this._footprint.handleGetFrequentTables(message.database); break;
             case 'buildExternalIndex':            await this._idx.handleBuildExternalIndex(message.database); break;
 
             // Query graph (tables read by the editor's SQL, and how they join)

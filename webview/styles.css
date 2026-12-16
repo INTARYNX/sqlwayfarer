@@ -2784,6 +2784,21 @@ th.rs-sortable.sorted {
 
 /* Only the active tab's panel fills the dialog; others are removed from layout. */
 .fp-panel { display: none; }
+.fp-panel[hidden] { display: none; }
+
+/* Shown instead of the tabs when the analysis has nothing to display. */
+.footprint-tabs[hidden] { display: none; }
+.fp-empty {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px;
+    text-align: center;
+    font-size: 13px;
+    color: var(--vscode-descriptionForeground, var(--vscode-foreground));
+}
+.fp-empty[hidden] { display: none; }
 .fp-panel.active {
     display: flex;
     flex-direction: column;
@@ -2812,7 +2827,7 @@ th.rs-sortable.sorted {
 }
 
 .fp-tables-panel {
-    width: 220px;
+    width: 260px;
     flex: none;
     display: flex;
     flex-direction: column;
@@ -2832,11 +2847,55 @@ th.rs-sortable.sorted {
     box-sizing: border-box;
 }
 
+/* The three lists of the tables panel: the tables on screen, the ones the
+   code uses most, and the rest of the database. A segmented bar, like the
+   tabs of the panel it sits in. */
+.fp-tables-tabs {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+.fp-tables-tab {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 3px 4px;
+    margin: 0;
+    width: auto;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 3px 3px 0 0;
+    color: var(--vscode-foreground);
+    font-size: 11px;
+    opacity: 0.72;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+}
+.fp-tables-tab .codicon { font-size: 12px; }
+.fp-tables-tab:hover { opacity: 1; background: var(--vscode-list-hoverBackground); }
+.fp-tables-tab:focus-visible { outline: 1px solid var(--vscode-focusBorder, #3794ff); outline-offset: -1px; }
+.fp-tables-tab.active {
+    opacity: 1;
+    font-weight: 600;
+    border-bottom-color: var(--vscode-focusBorder, #3794ff);
+}
+/* The panel has nothing to show: its tabs and its search go away. */
+.fp-tables-tabs[hidden] { display: none; }
+.fp-tables-panel-head .script-menu-search[hidden] { display: none; }
+
+/* Expand and its depth, in the bar of the Schema tab: they act on the
+   whole schema, not on the tables list. */
 .fp-depth-row {
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 8px;
+    margin: 0;
     font-size: 12px;
 }
 .fp-depth-row label { opacity: 0.75; }
@@ -2849,7 +2908,9 @@ th.rs-sortable.sorted {
     border-radius: 3px;
     font-size: 12px;
 }
-.fp-depth-row .fp-expand-btn { margin: 0 0 0 auto; }
+/* The button first, its setting right after it: "Expand, depth 3" reads
+   as one thing. */
+.fp-depth-row .fp-expand-btn { margin: 0; }
 
 .fp-tables-list {
     flex: 1;
@@ -2887,7 +2948,32 @@ th.rs-sortable.sorted {
 }
 .fp-tables-row.fp-tables-row-shown { opacity: 0.85; }
 .fp-tables-row .codicon-add { color: var(--vscode-gitDecoration-addedResourceForeground, #3794ff); }
-.fp-tables-row .codicon-target { color: var(--vscode-focusBorder, #3794ff); }
+
+/* How many objects use a table (the most used list), and the column a
+   search matched - both on the right of the name, out of the way. */
+.fp-tables-row .fp-tables-badge {
+    flex: none;
+    min-width: 16px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--vscode-badge-background, rgba(255, 255, 255, 0.1));
+    color: var(--vscode-badge-foreground, var(--vscode-foreground));
+    font-size: 10px;
+    line-height: 15px;
+    text-align: center;
+    opacity: 0.85;
+}
+.fp-tables-row em.fp-tables-hint {
+    flex: none;
+    max-width: 90px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-style: normal;
+    font-size: 10px;
+    opacity: 0.6;
+}
+.fp-tables-row .codicon-check { color: var(--vscode-focusBorder, #3794ff); }
 .fp-tables-row .codicon-pinned { opacity: 0.6; }
 
 /* The ✕ that removes a shown (non-seed) table - a separate click target from

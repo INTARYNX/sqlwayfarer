@@ -4,12 +4,13 @@
 // a programmable object, returns every table it reads/writes including the
 // tables reached only through trigger cascades, plus the FK edges between them.
 class FootprintHandlers {
-    constructor(postMessage, footprintService, dataDictionaryService, getCurrentDatabase, relatedTablesService) {
+    constructor(postMessage, footprintService, dataDictionaryService, getCurrentDatabase, relatedTablesService, databaseService) {
         this._post = postMessage;
         this._service = footprintService;
         this._dataDictionaryService = dataDictionaryService;
         this._getCurrentDatabase = getCurrentDatabase;
         this._relatedTablesService = relatedTablesService;
+        this._databaseService = databaseService;
     }
 
     async handleGetWriteFootprint(database, objectName) {
@@ -62,6 +63,41 @@ class FootprintHandlers {
         } catch (error) {
             console.error('Related tables failed:', error);
             this._post({ command: 'relatedTablesResult', success: false, message: error.message });
+        }
+    }
+
+    // The tables of the database with their column names: the tables panel of
+    // the Schema tab, which is searched by table name or by column name.
+    async handleGetSchemaCatalog(database) {
+        const db = database || this._getCurrentDatabase();
+        if (!db) {
+            this._post({ command: 'schemaCatalogResult', success: false, message: 'No database selected.' });
+            return;
+        }
+        try {
+            const tables = await this._databaseService.getTableColumnCatalog(db);
+            this._post({ command: 'schemaCatalogResult', success: true, database: db, tables });
+        } catch (error) {
+            console.error('Schema catalog failed:', error);
+            this._post({ command: 'schemaCatalogResult', success: false, message: error.message });
+        }
+    }
+
+    // The tables the database's code uses most: the proposal of the tables
+    // panel's second list. Nothing is added to the schema on its own - the
+    // user picks the ones they want.
+    async handleGetFrequentTables(database) {
+        const db = database || this._getCurrentDatabase();
+        if (!db) {
+            this._post({ command: 'frequentTablesResult', success: false, message: 'No database selected.' });
+            return;
+        }
+        try {
+            const result = await this._relatedTablesService.frequentlyUsed(db);
+            this._post({ command: 'frequentTablesResult', success: true, database: db, tables: result.tables, available: result.available });
+        } catch (error) {
+            console.error('Frequent tables failed:', error);
+            this._post({ command: 'frequentTablesResult', success: false, message: error.message });
         }
     }
 

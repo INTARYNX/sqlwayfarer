@@ -98,6 +98,88 @@ suite('RelatedTablesService.usageNeighbors', () => {
 	});
 });
 
+
+suite('RelatedTablesService.rankByUsage', () => {
+	function writer(qualifiedName, writes) {
+		return { qualifiedName, type: 'P', dependencies: [], tableWrites: writes };
+	}
+
+	test('a table is ranked by how many distinct objects read it', () => {
+		const index = {
+			objects: {
+				A: table('dbo.A'), B: table('dbo.B'), C: table('dbo.C'),
+				P1: proc('dbo.P1', ['dbo.A', 'dbo.B']),
+				P2: proc('dbo.P2', ['dbo.A'])
+			}
+		};
+		const ranked = RelatedTablesService.rankByUsage(index);
+		assert.deepStrictEqual(ranked.map(r => [r.qualifiedName, r.count]), [['dbo.A', 2], ['dbo.B', 1]]);
+		assert.deepStrictEqual(ranked[0].objects, ['dbo.P1', 'dbo.P2']);
+	});
+
+	test('a write is a use too, and the same object is counted once', () => {
+		const index = {
+			objects: {
+				A: table('dbo.A'), B: table('dbo.B'),
+				P1: writer('dbo.P1', ['dbo.B']),
+				P2: writer('dbo.P2', ['dbo.B']),
+				P3: { qualifiedName: 'dbo.P3', type: 'P', dependencies: ['dbo.B'], tableWrites: ['dbo.B'] }
+			}
+		};
+		const ranked = RelatedTablesService.rankByUsage(index);
+		assert.deepStrictEqual(ranked.map(r => [r.qualifiedName, r.count]), [['dbo.B', 3]]);
+	});
+
+	test('a table is not ranked for itself, and a view is not a table', () => {
+		const index = {
+			objects: {
+				A: { qualifiedName: 'dbo.A', type: 'U', dependencies: ['dbo.A'] },
+				V: { qualifiedName: 'dbo.V', type: 'V', dependencies: [] },
+				P1: proc('dbo.P1', ['dbo.V'])
+			}
+		};
+		assert.deepStrictEqual(RelatedTablesService.rankByUsage(index), []);
+	});
+
+	test('a reference by its bare name still finds its table', () => {
+		const index = {
+			objects: {
+				Orders: table('dbo.Orders'),
+				P1: proc('dbo.P1', ['Orders'])
+			}
+		};
+		const ranked = RelatedTablesService.rankByUsage(index);
+		assert.deepStrictEqual(ranked.map(r => r.qualifiedName), ['dbo.Orders']);
+	});
+
+	test('the ranking is capped, and the best tables come first', () => {
+		const objects = { A: table('dbo.A'), B: table('dbo.B'), C: table('dbo.C') };
+		objects.P1 = proc('dbo.P1', ['dbo.A', 'dbo.B', 'dbo.C']);
+		objects.P2 = proc('dbo.P2', ['dbo.A']);
+		const ranked = RelatedTablesService.rankByUsage({ objects }, 2);
+		assert.deepStrictEqual(ranked.map(r => r.qualifiedName), ['dbo.A', 'dbo.B']);
+	});
+
+	test('an index that is not there means no ranking, and no build', async () => {
+		let peeks = 0;
+		const service = new RelatedTablesService(
+			{ peekIndex: async () => { peeks++; return null; } },
+			{}
+		);
+		const result = await service.frequentlyUsed('Sales');
+		assert.deepStrictEqual(result, { tables: [], available: false });
+		assert.strictEqual(peeks, 1);
+	});
+
+	test('the ranking of a database comes from its cached index', async () => {
+		const index = { objects: { A: table('dbo.A'), P1: proc('dbo.P1', ['dbo.A']) } };
+		const service = new RelatedTablesService({ peekIndex: async () => index }, {});
+		const result = await service.frequentlyUsed('Sales');
+		assert.strictEqual(result.available, true);
+		assert.deepStrictEqual(result.tables.map(r => r.qualifiedName), ['dbo.A']);
+	});
+});
+
 suite('RelatedTablesService.merge', () => {
 	test('an FK neighbor also found by usage keeps its FK label, with the usage count attached', () => {
 		const fkNeighbors = [{ qualifiedName: 'dbo.B', via: 'fk', fkName: 'FK1', direction: 'parent' }];

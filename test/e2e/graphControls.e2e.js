@@ -18,7 +18,8 @@ const DOC_SEEDS = {
 		{ qualifiedName: 'dbo.Customers', description: '', columns: [], primaryKey: ['CustomerID'], foreignKeys: [] }
 	] }
 };
-// A table and a non-table object, so Add table can prove it offers only tables.
+// The Explorer still lists a procedure among the objects: the tables panel
+// does not offer it (it offers the tables of the catalog).
 const OBJECTS = {
 	command: 'objectsLoaded', database: 'master',
 	objects: [
@@ -26,6 +27,16 @@ const OBJECTS = {
 		{ qualified_name: 'dbo.Customers', object_name: 'Customers', name: 'Customers', object_type: 'Table' },
 		{ qualified_name: 'dbo.Suppliers', object_name: 'Suppliers', name: 'Suppliers', object_type: 'Table' },
 		{ qualified_name: 'dbo.pGetOrders', object_name: 'pGetOrders', name: 'pGetOrders', object_type: 'Procedure' }
+	]
+};
+// The tables of the database, with their columns: what the "All tables" list
+// of the panel shows.
+const CATALOG = {
+	command: 'schemaCatalogResult', success: true, database: 'master',
+	tables: [
+		{ name: 'dbo.Orders', columns: ['OrderID', 'CustomerID'] },
+		{ name: 'dbo.Customers', columns: ['CustomerID', 'Name'] },
+		{ name: 'dbo.Suppliers', columns: ['SupplierID', 'Name'] }
 	]
 };
 const REL_AMONG = {
@@ -101,6 +112,8 @@ suite('e2e: Schema tab graph controls (zoom, context menu, add table, fullscreen
 		await p.mouse.click(ordersPos.x + 150, ordersPos.y + 150);
 
 		// --- Add table (tables panel): only tables, and only ones not already shown ---
+		await post(p, CATALOG);
+		await p.click('.fp-tables-tab[data-fpltab="all"]');
 		const candidates = await p.$$eval('.fp-tables-row:not(.fp-tables-row-shown) span', els => els.map(e => e.textContent));
 		check(JSON.stringify(candidates) === JSON.stringify(['dbo.Suppliers']),
 			'the panel offers to add only tables not already on screen: ' + JSON.stringify(candidates));

@@ -264,6 +264,36 @@ class DatabaseService {
         }));
     }
 
+    // Every table of the database with the names of its columns: the tables
+    // panel of the Schema tab, which is searched by table name or by column
+    // name. One query over the catalog - no definition is read, so it stays
+    // cheap on a database with thousands of objects.
+    async getTableColumnCatalog(database) {
+        if (!this._connectionManager.isConnected()) throw new Error('No active connection');
+
+        const result = await this._connectionManager.executeQueryInDatabase(database, `
+            SELECT s.name + '.' + o.name AS qualified_name, c.name AS column_name
+            FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            JOIN sys.columns c ON c.object_id = o.object_id
+            WHERE o.type = 'U'
+            ORDER BY s.name, o.name, c.column_id
+        `);
+        const tables = [];
+        const byName = new Map();
+        for (const row of result.recordset) {
+            const key = String(row.qualified_name).toLowerCase();
+            let entry = byName.get(key);
+            if (!entry) {
+                entry = { name: row.qualified_name, columns: [] };
+                byName.set(key, entry);
+                tables.push(entry);
+            }
+            entry.columns.push(row.column_name);
+        }
+        return tables;
+    }
+
     // Lightweight column list for query autocompletion - getTableDetails is far
     // too heavy (indexes, FKs, dependencies) to call on every completion request.
     // The type is the full one (nvarchar(50), decimal(18,2)); the flags feed the

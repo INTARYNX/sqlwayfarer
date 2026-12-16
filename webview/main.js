@@ -207,6 +207,14 @@ class MessageHandler {
                 if (window.footprintManager) window.footprintManager.onRelationshipsAmongResult(message);
                 break;
 
+            case 'schemaCatalogResult':
+                if (window.footprintManager) window.footprintManager.onCatalogResult(message);
+                break;
+
+            case 'frequentTablesResult':
+                if (window.footprintManager) window.footprintManager.onFrequentTablesResult(message);
+                break;
+
             case 'objectDetailsLoaded':
                 this.explorerManager.onObjectDetailsLoaded(
                     message.objectName,

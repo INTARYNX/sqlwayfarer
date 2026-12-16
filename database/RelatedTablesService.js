@@ -32,6 +32,69 @@ class RelatedTablesService {
         return RelatedTablesService.expand(allFks, tableNames, depth);
     }
 
+    // The tables of the database the code uses most, ranked by how many
+    // distinct objects (procedures, views, functions, triggers) read them or
+    // write to them. Mined from the cached dependency index - never a build
+    // (the index is only built when the user asks for it): the Schema tab is
+    // only reachable from an analysis that already reads one.
+    //
+    // The ranking is a proposal, never an addition: the tables are listed,
+    // and the user decides to put one on the schema.
+    async frequentlyUsed(database, limit = 50) {
+        const index = await this._indexService.peekIndex(database);
+        if (!index) return { tables: [], available: false };
+        return { tables: RelatedTablesService.rankByUsage(index, limit), available: true };
+    }
+
+    // The ranking itself, as a pure function of the index: a table's score is
+    // the number of distinct objects that reference it. A reference is either
+    // a dependency (the object reads the table) or a table write (it changes
+    // it) - a write is a use too.
+    static rankByUsage(index, limit = 50) {
+        const clean = RelatedTablesService._clean;
+        const objects = (index && index.objects) || {};
+
+        // The tables of the index, by the name a reference uses: the
+        // qualified name first, the bare name as a fallback.
+        const tablesByName = new Map();
+        const tablesByBare = new Map();
+        for (const obj of Object.values(objects)) {
+            if (obj.type !== 'U') continue;
+            const name = obj.qualifiedName || obj.name;
+            tablesByName.set(clean(name), obj);
+            const bare = clean(name).split('.').pop();
+            if (!tablesByBare.has(bare)) tablesByBare.set(bare, obj);
+        }
+        // table key -> { name, objects: Set }
+        const usage = new Map();
+        const count = (referenced, objectName) => {
+            const key = clean(referenced);
+            const table = tablesByName.get(key) || tablesByBare.get(key.split('.').pop());
+            if (!table) return;
+            // The table is counted once, whatever the name the reference used.
+            const tableKey = clean(table.qualifiedName || table.name);
+            let entry = usage.get(tableKey);
+            if (!entry) {
+                entry = { name: table.qualifiedName || table.name, objects: new Set() };
+                usage.set(tableKey, entry);
+            }
+            entry.objects.add(objectName);
+        };
+
+        for (const obj of Object.values(objects)) {
+            // A table has no module of its own: it uses nothing.
+            if (obj.type === 'U') continue;
+            const objectName = obj.qualifiedName || obj.name;
+            for (const dependency of obj.dependencies || []) count(dependency, objectName);
+            for (const written of obj.tableWrites || []) count(written, objectName);
+        }
+
+        return [...usage.values()]
+            .map(e => ({ qualifiedName: e.name, count: e.objects.size, objects: [...e.objects].sort() }))
+            .sort((a, b) => b.count - a.count || a.qualifiedName.localeCompare(b.qualifiedName))
+            .slice(0, limit);
+    }
+
     // BFS over foreignKeyNeighbors only - real adjacency, so it alone makes
     // sense to chase hop by hop: hop 1 is the direct FK neighbors of
     // `tableNames`, hop 2 the FK neighbors of whatever hop 1 found that

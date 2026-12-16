@@ -18,6 +18,7 @@ class FootprintManager {
         this.expandDepthInput = document.getElementById('footprintExpandDepth');
         this.tablesSearchInput = document.getElementById('footprintTablesSearch');
         this.tablesListEl = document.getElementById('footprintTablesList');
+        this.tablesTabsEl = document.querySelector('#footprintTablesPanel .fp-tables-tabs');
         this.maximizeBtn = document.getElementById('footprintMaximizeBtn');
         this.schemaHistoryBackBtn = document.getElementById('footprintSchemaHistoryBack');
         this.schemaHistoryForwardBtn = document.getElementById('footprintSchemaHistoryForward');
@@ -103,6 +104,19 @@ class FootprintManager {
         this._relationships = null;
         // Schema tab node labels: keys only (default, compact) or every column.
         this._schemaAllColumns = false;
+        // The tables panel's three lists: the tables the schema shows, the
+        // ones the database's code uses most (a proposal - the user is the
+        // one who adds them), and the rest of the database. The two lists
+        // that need the host are asked for once per database - see
+        // _requestPanelData.
+        this._panelTab = 'shown';
+        this._catalog = null;
+        this._catalogByName = new Map();
+        this._catalogError = '';
+        this._frequent = null;
+        this._frequentAvailable = false;
+        this._frequentError = '';
+        this._panelDataDatabase = null;
         // True from open()/openQueryGraph() to close(). The overlay itself
         // keeps the 'visible' class the whole time - it belongs to whichever
         // app tab opened it (see _attachToTab) and is hidden/shown by that
@@ -143,6 +157,14 @@ class FootprintManager {
 
         if (this.expandBtn) this.expandBtn.addEventListener('click', () => this._expandRelated());
         if (this.tablesSearchInput) this.tablesSearchInput.addEventListener('input', () => this._renderTablesPanel());
+        // The three lists of the panel: the tables on screen, the ones the
+        // code uses most, and the rest of the database.
+        if (this.tablesTabsEl) {
+            this.tablesTabsEl.querySelectorAll('.fp-tables-tab').forEach(btn => {
+                btn.addEventListener('click', () => this._setPanelTab(btn.dataset.fpltab));
+            });
+        }
+        this._updateSearchPlaceholder();
         if (this.maximizeBtn) this.maximizeBtn.addEventListener('click', () => this._toggleMaximize());
 
         this.overlay.querySelectorAll('.fp-tab').forEach(btn => {
@@ -697,9 +719,17 @@ class FootprintManager {
 
     _showSchema() {
         if (!this._fp) return;
+        // The tables panel's lists (the tables of the database, the ones the
+        // code uses most) are asked for as soon as the tab is opened, so they
+        // are there when the schema is drawn.
+        this._requestPanelData();
         if (this._schemaCy) { this._schemaCy.resize(); this._fitCapped(this._schemaCy, undefined, 30); this._renderTablesPanel(); return; }
-        if (this._doc) this._renderSchema();
-        else { this._ensureDoc(); this.schemaEl.innerHTML = '<p class="fp-doc-msg">Loading…</p>'; }
+        if (this._doc) { this._renderSchema(); return; }
+        this._ensureDoc();
+        this.schemaEl.innerHTML = '<p class="fp-doc-msg">Loading…</p>';
+        // The tables panel has its own lists: they are shown even when the
+        // schema itself has no table to draw.
+        this._renderTablesPanel();
     }
 
     _resetRelated() {
@@ -1170,9 +1200,9 @@ class FootprintManager {
     // those redraws.
     async _applySchemaFocus(cy) {
         const focus = this._schemaFocus;
-        if (!focus || !cy) return;
+        if (!focus || !cy) return false;
         const origin = cy.getElementById(`s::${focus.name}`);
-        if (!origin || origin.empty()) { this._schemaFocus = null; return; }
+        if (!origin || origin.empty()) { this._schemaFocus = null; return false; }
         const nodes = [origin];
         for (const name of focus.added || []) {
             const node = cy.getElementById(`s::${name}`);
@@ -1185,7 +1215,7 @@ class FootprintManager {
             // their relationships arrive: the focus is kept, but the pane
             // does not zoom again - it is already where the user left it.
             cy.fit(nodes, 80);
-            return;
+            return false;
         }
         focus.animated = false;
         // The animation is waited for, but not forever: it only runs while
@@ -1196,6 +1226,7 @@ class FootprintManager {
         const done = animation.promise();
         animation.play();
         await Promise.race([done, new Promise(resolve => setTimeout(resolve, 400))]);
+        return false;
     }
 
     // While ELK places the tables, the pane stays empty: the tables piled up
@@ -1393,74 +1424,290 @@ class FootprintManager {
         this._setMaximized(!(dialog && dialog.classList.contains('fp-maximized')));
     }
 
-    // === Tables panel (Schema tab): browse/search every table of the database,
-    // add it, jump to it if it's already on screen, or remove it ===
+    // === Tables panel (Schema tab): three lists of the database's tables ===
+    //
+    //   - On screen  : the tables the schema draws. Clicking one centers and
+    //     zooms the graph on it. The search matches a table name or one of
+    //     its columns.
+    //   - Most used  : the tables the database's code uses most, ranked. A
+    //     proposal only: clicking one adds it to the schema, and nothing is
+    //     ever added on its own.
+    //   - All tables : every other table of the database, searched by table
+    //     name or by column name. Clicking one adds it to the schema.
+    //
+    // The two lists that need the host are asked for once per database (see
+    // _requestPanelData): the tables of the database with their columns, and
+    // the ones the code uses most.
 
-    // Every table of the database, searched live by the panel's own input,
-    // each row showing whether it is on screen already. Re-rendered on every
-    // state change that affects "what is shown" (see _renderSchema).
-    //   - Not shown: click adds it (_addTable).
-    //   - Already shown (seed or not): click jumps to it on the canvas
-    //     (_centerOnTable) - this is also how a table is found on the
-    //     schema once it's there, since typing its name narrows the list to
-    //     it. Removing it is a separate, explicit action (the small ✕), not
-    //     the same click as locating it - the two are easy to confuse
-    //     otherwise, and a search should never risk removing what it finds.
-    //   - Seed tables can't be removed (they are the query/footprint itself),
-    //     so they get no ✕.
+    // Asks the host for the two lists the panel needs. The answers are kept
+    // until the database changes.
+    _requestPanelData() {
+        const database = appState.currentDatabase;
+        if (!database) return;
+        if (this._panelDataDatabase === database) return;
+        this._panelDataDatabase = database;
+        this._catalog = null;
+        this._catalogByName = new Map();
+        this._catalogError = '';
+        this._frequent = null;
+        this._frequentAvailable = false;
+        this._frequentError = '';
+        vscode.postMessage({ command: 'getSchemaCatalog', database });
+        vscode.postMessage({ command: 'getFrequentTables', database });
+    }
+
+    // The tables of the database, with the names of their columns.
+    onCatalogResult(message) {
+        // An answer about another database is not this one's.
+        if (message.database && message.database !== appState.currentDatabase) return;
+        this._panelDataDatabase = message.database || this._panelDataDatabase;
+        this._catalog = [];
+        this._catalogByName = new Map();
+        for (const table of (message.tables || [])) {
+            const entry = { name: table.name, columns: table.columns || [] };
+            this._catalog.push(entry);
+            this._catalogByName.set(String(entry.name).toLowerCase(), entry);
+        }
+        this._catalogError = message.success ? '' : (message.message || 'The tables of the database could not be read.');
+        this._renderTablesPanel();
+    }
+
+    // The tables the code uses most, ranked. A proposal, never an addition.
+    onFrequentTablesResult(message) {
+        if (message.database && message.database !== appState.currentDatabase) return;
+        this._panelDataDatabase = message.database || this._panelDataDatabase;
+        this._frequentAvailable = message.available !== false;
+        this._frequent = message.success ? (message.tables || []) : [];
+        this._frequentError = message.success ? '' : (message.message || 'The most used tables could not be read.');
+        this._renderTablesPanel();
+    }
+
+    // The list the panel shows: 'shown', 'frequent' or 'all'.
+    _setPanelTab(name) {
+        if (!name) return;
+        this._panelTab = name;
+        if (this.tablesTabsEl) {
+            this.tablesTabsEl.querySelectorAll('.fp-tables-tab').forEach(btn => {
+                const active = btn.dataset.fpltab === name;
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-selected', active ? 'true' : 'false');
+            });
+        }
+        this._updateSearchPlaceholder();
+        this._renderTablesPanel();
+    }
+
+    // The search box says what it searches in the list that is shown.
+    _updateSearchPlaceholder() {
+        if (!this.tablesSearchInput) return;
+        const placeholders = {
+            shown: 'Search the tables on screen (table or column)…',
+            frequent: 'Search the most used tables…',
+            all: 'Search a table or a column…'
+        };
+        this.tablesSearchInput.placeholder = placeholders[this._panelTab] || placeholders.all;
+    }
+
+    // Nothing to show in any of the three lists: the schema shows no table
+    // and the database has none. The tabs are then hidden - three empty tabs
+    // are worse than a plain message. While the answers are still coming,
+    // the tabs stay: there may well be something.
+    _panelIsEmpty() {
+        if (this._catalog === null || this._frequent === null) return false;
+        return this._shownTableNames().length === 0
+            && this._frequent.length === 0
+            && this._catalog.length === 0;
+    }
+
+    // What the panel says when it has nothing to show.
+    _emptyPanelMessage() {
+        if (this._catalogError) return this._catalogError;
+        if (this._frequentError) return this._frequentError;
+        return 'This database has no table.';
+    }
+
+    // The rows of the list the active tab shows.
+    _panelRows() {
+        if (this._panelTab === 'frequent') return this._frequentRows();
+        if (this._panelTab === 'all') return this._otherRows();
+        return this._shownRows();
+    }
+
+    // The tables the schema draws: the query's own, the ones Expand brought
+    // in, and the ones the user added by hand.
+    _shownRows() {
+        const rows = [];
+        const seen = new Set();
+        for (const table of this._fp.tables) {
+            rows.push({ name: table.qualifiedName, kind: 'seed' });
+            seen.add(FootprintManager._cleanName(table.qualifiedName));
+        }
+        for (const related of this._related || []) {
+            const key = FootprintManager._cleanName(related.qualifiedName);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            rows.push({ name: related.qualifiedName, kind: related.via === 'fk' ? 'fk' : 'usage' });
+        }
+        for (const name of this._manual || []) {
+            const key = FootprintManager._cleanName(name);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            rows.push({ name, kind: 'added' });
+        }
+        return rows;
+    }
+
+    // The tables the code uses most. They are a proposal: the user adds the
+    // ones they want to the schema.
+    _frequentRows() {
+        if (!this._frequent) return [];
+        return this._frequent.map(entry => ({ name: entry.qualifiedName, kind: 'frequent', count: entry.count }));
+    }
+
+    // Every table of the database that the schema does not show yet.
+    _otherRows() {
+        if (!this._catalog) return [];
+        const shown = new Set(this._shownTableNames().map(FootprintManager._cleanName));
+        const rows = [];
+        for (const table of this._catalog) {
+            if (shown.has(FootprintManager._cleanName(table.name))) continue;
+            rows.push({ name: table.name, kind: 'other' });
+        }
+        return rows;
+    }
+
+    // The rows the search keeps: a table matches its own name, or the name of
+    // one of its columns - the column it matched is kept, to say what the
+    // hit was.
+    _panelMatches(rows, needle) {
+        if (!needle) return rows;
+        const kept = [];
+        for (const row of rows) {
+            if (row.name.toLowerCase().includes(needle)) { kept.push(row); continue; }
+            const column = this._columnsOf(row.name).find(c => c.toLowerCase().includes(needle));
+            if (column) kept.push({ ...row, matchedColumn: column });
+        }
+        return kept;
+    }
+
+    // The columns of a table: the doc of the tables on screen (fetched with
+    // the schema), the catalog for the others.
+    _columnsOf(name) {
+        const key = FootprintManager._cleanName(name);
+        const doc = this._docByName[key];
+        if (doc && doc.columns) return doc.columns.map(c => c.name);
+        const entry = this._catalogByName.get(key);
+        return entry ? entry.columns : [];
+    }
+
+    // Whether a table is on the schema right now.
+    _isShownName(name) {
+        const key = FootprintManager._cleanName(name);
+        return this._shownTableNames().some(n => FootprintManager._cleanName(n) === key);
+    }
+
+    // A table name without its brackets and in lower case: the key two
+    // names are compared with.
+    static _cleanName(name) {
+        return (name || '').replace(/\[|\]/g, '').toLowerCase();
+    }
+
+    // The list of the active tab, filtered by the panel's own search.
+    // Re-rendered on every state change that affects "what is shown" (see
+    // _renderSchema).
     _renderTablesPanel() {
         if (!this.tablesListEl || !this._fp) return;
-        const clean = (s) => (s || '').replace(/\[|\]/g, '').toLowerCase();
-        const seed = new Set(this._fp.tables.map(t => clean(t.qualifiedName)));
-        const shown = new Set(this._shownTableNames().map(clean));
-        const allTables = (appState.allObjects || [])
-            .filter(o => o.object_type === 'Table')
-            .map(o => o.qualified_name || o.object_name || o.name)
-            .filter(Boolean)
-            .sort((a, b) => a.localeCompare(b));
-
+        this._requestPanelData();
+        const nothing = this._panelIsEmpty();
+        // Nothing to show: the tabs and the search would be three empty
+        // lists and a search that finds nothing.
+        if (this.tablesTabsEl) this.tablesTabsEl.hidden = nothing;
+        if (this.tablesSearchInput) this.tablesSearchInput.hidden = nothing;
         const needle = this.tablesSearchInput ? this.tablesSearchInput.value.trim().toLowerCase() : '';
-        const matches = needle ? allTables.filter(n => n.toLowerCase().includes(needle)) : allTables;
+        const rows = nothing ? [] : this._panelMatches(this._panelRows(), needle);
 
         this.tablesListEl.innerHTML = '';
-        if (matches.length === 0) {
+        if (rows.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'script-menu-empty';
-            empty.textContent = 'No match.';
+            empty.textContent = nothing ? this._emptyPanelMessage() : this._emptyPanelText(needle);
             this.tablesListEl.appendChild(empty);
             return;
         }
-        for (const name of matches) {
-            const key = clean(name);
-            const isSeed = seed.has(key);
-            const isShown = shown.has(key);
-            const row = document.createElement('div');
-            row.className = 'fp-tables-row' + (isShown ? ' fp-tables-row-shown' : '');
-            row.setAttribute('role', 'menuitem');
-            row.tabIndex = 0;
-            row.title = isSeed ? `${name} - in your query/footprint, click to locate it`
-                : isShown ? `${name} - click to locate it, or remove it with ✕`
-                    : `${name} - click to add it to the view`;
-            const icon = document.createElement('i');
-            icon.className = 'codicon ' + (isSeed ? 'codicon-pinned' : isShown ? 'codicon-target' : 'codicon-add');
-            row.appendChild(icon);
-            const label = document.createElement('span');
-            label.textContent = name;
-            row.appendChild(label);
-            const activate = () => { if (isShown) this._centerOnTable(name); else this._addTable(name); };
-            row.addEventListener('click', activate);
-            row.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); } });
-            if (isShown && !isSeed) {
-                const remove = document.createElement('button');
-                remove.className = 'fp-tables-row-remove';
-                remove.title = `Remove ${name} from view`;
-                remove.setAttribute('aria-label', `Remove ${name} from view`);
-                remove.innerHTML = '<i class="codicon codicon-close"></i>';
-                remove.addEventListener('click', (e) => { e.stopPropagation(); this._removeFromSchema(name); });
-                row.appendChild(remove);
+        for (const row of rows) this.tablesListEl.appendChild(this._panelRow(row));
+    }
+
+    // What the list says when it has nothing to show.
+    _emptyPanelText(needle) {
+        if (needle) return 'No match.';
+        if (this._panelTab === 'shown') return 'No table on screen.';
+        if (this._panelTab === 'frequent') {
+            if (this._frequent === null) return 'Looking for the tables the code uses most…';
+            if (this._frequentError) return this._frequentError;
+            if (!this._frequentAvailable) {
+                return 'The dependency index of this database is not built, so its tables cannot be ranked. Build it in the Explorer.';
             }
-            this.tablesListEl.appendChild(row);
+            return 'No table.';
         }
+        if (!this._catalog) return this._catalogError || 'Reading the tables of the database…';
+        return 'No other table.';
+    }
+
+    // One row of the list: the name of the table, what it is (an icon), and
+    // for the most used list, how many objects use it.
+    //   - On screen: click centers the graph on the table (_centerOnTable).
+    //   - Elsewhere: click adds the table to the schema (_addTable) - the
+    //     proposal the user accepts. Removing a table is a separate, explicit
+    //     action (the small ✕), not the same click as locating it: the two
+    //     are easy to confuse otherwise, and a search should never risk
+    //     removing what it finds.
+    //   - A seed table (the query's own) can't be removed: it gets no ✕.
+    _panelRow(row) {
+        const isSeed = row.kind === 'seed';
+        const isShown = this._isShownName(row.name);
+        const el = document.createElement('div');
+        el.className = 'fp-tables-row' + (isShown ? ' fp-tables-row-shown' : '');
+        el.setAttribute('role', 'menuitem');
+        el.tabIndex = 0;
+        el.title = isShown
+            ? `${row.name} - click to center the schema on it`
+            : `${row.name} - click to add it to the schema`;
+        // The icon says what the row is, not what the click does: a pinned
+        // table is the query's own, a checked one is already on the schema,
+        // a plus one is not there yet.
+        const icon = document.createElement('i');
+        icon.className = 'codicon ' + (isSeed ? 'codicon-pinned' : isShown ? 'codicon-check' : 'codicon-add');
+        el.appendChild(icon);
+        const label = document.createElement('span');
+        label.textContent = row.name;
+        el.appendChild(label);
+        if (row.matchedColumn) {
+            const hint = document.createElement('em');
+            hint.className = 'fp-tables-hint';
+            hint.textContent = row.matchedColumn;
+            hint.title = 'the column that matched';
+            el.appendChild(hint);
+        }
+        if (row.count) {
+            const badge = document.createElement('span');
+            badge.className = 'fp-tables-badge';
+            badge.textContent = String(row.count);
+            badge.title = `used by ${row.count} object${row.count === 1 ? '' : 's'}`;
+            el.appendChild(badge);
+        }
+        const activate = () => { if (isShown) this._centerOnTable(row.name); else this._addTable(row.name); };
+        el.addEventListener('click', activate);
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); } });
+        if (isShown && !isSeed) {
+            const remove = document.createElement('button');
+            remove.className = 'fp-tables-row-remove';
+            remove.title = `Remove ${row.name} from view`;
+            remove.setAttribute('aria-label', `Remove ${row.name} from view`);
+            remove.innerHTML = '<i class="codicon codicon-close"></i>';
+            remove.addEventListener('click', (e) => { e.stopPropagation(); this._removeFromSchema(row.name); });
+            el.appendChild(remove);
+        }
+        return el;
     }
 
     // Jumps the schema graph to an already-shown table, by name - the tables
