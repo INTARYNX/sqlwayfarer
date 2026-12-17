@@ -30,6 +30,9 @@ coverage/
 test/tools/screenshots/
 /data-compare*.png
 
+# The debug captures of the query graph, left in the root of the repository
+/query-graph-tables*.png
+
 # Database backups used to try the extension on a real database
 bak/
 
