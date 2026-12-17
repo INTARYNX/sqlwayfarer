@@ -13,14 +13,14 @@ suite('Management catalogue', () => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 33, P2: 46, P3: 26 });
-		assert.strictEqual(actions.length, 105);
+		assert.deepStrictEqual(byPriority, { P1: 35, P2: 49, P3: 26 });
+		assert.strictEqual(actions.length, 110);
 		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
 	test('the inventory is complete, deadlocks, health, Query Store and index advice included', () => {
 		const ids = new Set(actions.map(action => action.id));
-		for (const id of ['S1', 'S10', 'S11', 'S12', 'S17', 'B1', 'B20', 'B21', 'B22', 'B24', 'B25', 'T1', 'T10', 'V1', 'V7', 'P1', 'P12', 'I1', 'I7', 'I10', 'SEC1', 'SEC13', 'M1', 'M10', 'M11']) {
+		for (const id of ['S1', 'S10', 'S11', 'S12', 'S17', 'B1', 'B20', 'B21', 'B22', 'B24', 'B25', 'T1', 'T10', 'V1', 'V7', 'P1', 'P12', 'I1', 'I7', 'I10', 'SEC1', 'SEC13', 'SEC14', 'SEC18', 'M1', 'M10', 'M11']) {
 			assert.ok(ids.has(id), id);
 		}
 	});
@@ -126,7 +126,7 @@ suite('Management catalogue', () => {
 
 	test('the actions Azure SQL Database cannot run are flagged, and the risky options are opt-in', () => {
 		const flagged = [...actionById.values()].filter(action => action.notOnAzureSql).map(action => action.id);
-		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S10', 'S12', 'S15', 'S17', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25']);
+		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S10', 'S12', 'S15', 'S17', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25', 'SEC18']);
 		for (const id of ['B7', 'B8']) {
 			const replace = actionById.get(id).params.find(param => param.name === 'replace');
 			assert.deepStrictEqual(replace.options, ['NO', 'YES'], id);

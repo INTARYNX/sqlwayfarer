@@ -127,6 +127,12 @@ function fakeConnection() {
 			] };
 		}
 		if (text.includes('RESTORE VERIFYONLY')) return { recordset: [] };
+		if (text.includes('AS sid_hex')) {
+			return { recordset: [{ sid_hex: '0x0105000000000005150000001122', type: 'S' }] };
+		}
+		if (text.includes('SUSER_SID(@login)') && text.includes('AS principal_id')) {
+			return { recordset: [{ sid: '0x0105', principal_id: 270 }] };
+		}
 		if (text.includes('AS PhysicalDeviceName')) {
 			const row = (type, first, last, finish, file, extra) => Object.assign({
 				DatabaseName: 'Demo', BackupType: type, Position: 1, FirstLSN: first, LastLSN: last, CheckpointLSN: first,
@@ -335,6 +341,18 @@ suite('Management reports', () => {
 		const query = connection.executed.find(item => String(item.sql).includes('AS PhysicalDeviceName'));
 		assert.deepStrictEqual(query.params, { database: 'Demo' });
 		assert.ok(query.sql.includes('DATEADD(DAY, -14, GETDATE())'));
+	});
+
+	test('SEC15 creates the login with the SID of the orphaned user, read from the database', async () => {
+		const { handlers, last, connection } = setup();
+		await handlers.handleScript('SEC15', 'Demo', { mode: 'CREATE_LOGIN', userName: 'app_user' });
+		const message = last();
+		assert.strictEqual(message.command, 'scriptGenerated');
+		assert.ok(message.script.includes('CREATE LOGIN [app_user] WITH PASSWORD = N\'<replace with a strong password>\', SID = 0x0105000000000005150000001122'));
+		assert.strictEqual(message.database, 'Demo');
+		assert.deepStrictEqual(connection.executed.find(item => String(item.sql).includes('AS sid_hex')).params, { user: 'app_user' });
+		await handlers.handleScript('SEC15', 'Demo', { mode: 'MAP', userName: 'app_user', loginName: 'app_login' });
+		assert.ok(last().script.includes('ALTER USER [app_user] WITH LOGIN = [app_login];'));
 	});
 
 	test('B25 needs a selected database', async () => {

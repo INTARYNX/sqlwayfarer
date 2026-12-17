@@ -520,6 +520,38 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
             const principal = bracketIdentifier(required(p.principalName, 'Name'));
             return warning(`drops the database ${kind.toLowerCase()}.`, `DROP ${kind} IF EXISTS ${principal};`);
         }
+        case 'SEC15': {
+            const userName = required(p.userName, 'User');
+            const user = bracketIdentifier(userName);
+            const mode = choice(p.mode, 'Action', ['MAP', 'CREATE_LOGIN'], 'MAP');
+            if (mode === 'MAP') {
+                return `-- Links the orphaned user to an existing login; its permissions are kept.\nALTER USER ${user} WITH LOGIN = ${bracketIdentifier(required(p.loginName, 'Login'))};`;
+            }
+            const sid = text(c.sidHex);
+            if (!/^0x[0-9A-Fa-f]+$/.test(sid)) throw new Error('The SID of the user is not known.');
+            if (['U', 'G'].includes(text(c.userType))) {
+                return `-- A Windows login takes the SID of the Windows account, which is the one the user holds.\nCREATE LOGIN ${user} FROM WINDOWS;`;
+            }
+            return warning(
+                'replace the password placeholder before running; the login is created with the SID the user already holds, so no ALTER USER is needed.',
+                `CREATE LOGIN ${user} WITH PASSWORD = N'<replace with a strong password>', SID = ${sid}, CHECK_POLICY = ON;`
+            );
+        }
+        case 'SEC17': {
+            const user = literal(required(p.userName, 'User'));
+            const objectName = text(p.objectName);
+            const lines = [
+                `-- Effective permissions of the user: EXECUTE AS impersonates it until REVERT (it needs the IMPERSONATE permission).`,
+                `EXECUTE AS USER = ${user};`,
+                `SELECT entity_name, subentity_name, permission_name FROM fn_my_permissions(NULL, N'DATABASE') ORDER BY permission_name;`
+            ];
+            if (objectName) {
+                const object = qualifiedObject(objectName, 'Object name');
+                lines.push(`SELECT entity_name, subentity_name, permission_name FROM fn_my_permissions(${literal(object)}, N'OBJECT') ORDER BY permission_name;`);
+            }
+            lines.push('REVERT;');
+            return lines.join('\n');
+        }
 
         // === Maintenance ====================================================
         case 'M1': {

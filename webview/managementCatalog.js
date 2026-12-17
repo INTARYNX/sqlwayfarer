@@ -296,7 +296,21 @@ const MANAGEMENT_GROUPS = [
             { id: 'SEC13', label: 'Script DROP USER / ROLE', kind: 'script', priority: 'P3', description: 'Drops a database user or role.', params: [
                 { name: 'kind', label: 'Kind', type: 'select', value: 'USER', options: ['USER', 'ROLE'] },
                 { name: 'principalName', label: 'Name', placeholder: 'app_user', required: true }
-            ] }
+            ] },
+            { id: 'SEC14', label: 'Orphaned users', kind: 'report', priority: 'P1', description: 'Users of the database whose login is gone (typical after a restore on another server), and the login of the same name if there is one.' },
+            { id: 'SEC15', label: 'Script fix an orphaned user', kind: 'script', priority: 'P1', description: 'ALTER USER … WITH LOGIN to link the user to a login, or CREATE LOGIN with the SID the user already holds.', params: [
+                { name: 'mode', label: 'Action', type: 'select', value: 'MAP', options: ['MAP', 'CREATE_LOGIN'] },
+                { name: 'userName', label: 'User', placeholder: 'app_user', required: true },
+                { name: 'loginName', label: 'Login', placeholder: 'app_login' }
+            ] },
+            { id: 'SEC16', label: 'Where a login has a user', kind: 'report', priority: 'P2', description: 'The server roles of a login and its user, with database roles, in every database.', params: [
+                { name: 'loginName', label: 'Login', placeholder: 'app_login', required: true }
+            ] },
+            { id: 'SEC17', label: 'Script effective permissions', kind: 'script', priority: 'P2', description: 'EXECUTE AS USER … fn_my_permissions … REVERT: what a user can really do in the database, and on one object.', params: [
+                { name: 'userName', label: 'User', placeholder: 'app_user', required: true },
+                { name: 'objectName', label: 'Object', placeholder: 'dbo.Orders (optional)' }
+            ] },
+            { id: 'SEC18', notOnAzureSql: true, label: 'Encryption (TDE)', kind: 'report', priority: 'P2', description: 'Which databases are encrypted, the state, the key and the certificate with its expiry and the last backup of its private key.' }
         ]
     },
     {
@@ -464,6 +478,11 @@ const PARAM_CONTROLS = {
     'SEC10.permission': { type: 'select', source: 'objectPermissions', value: 'SELECT' },
     'SEC10.target': { type: 'select', source: 'objects' },
     'SEC10.principal': { type: 'select', source: 'databasePrincipals' },
+    'SEC15.userName': { type: 'select', source: 'databaseUsers' },
+    'SEC15.loginName': { type: 'select', source: 'logins', required: true, when: { param: 'mode', equals: ['MAP'] } },
+    'SEC16.loginName': { type: 'select', source: 'logins' },
+    'SEC17.userName': { type: 'select', source: 'databaseUsers' },
+    'SEC17.objectName': { type: 'select', source: 'objects', emptyLabel: '(database only)' },
     'SEC12.roleName': { type: 'select', source: 'serverRoles' },
     'SEC12.loginName': { type: 'select', source: 'logins' },
     'SEC13.principalName': {

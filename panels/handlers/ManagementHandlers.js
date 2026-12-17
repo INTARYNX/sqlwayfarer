@@ -441,6 +441,19 @@ class ManagementHandlers {
                 };
                 return { script: buildManagementScript('I5', db, p, { indexMeta }), database: db };
             }
+            case 'SEC15': {
+                const db = this._requireDatabase(database);
+                const userName = String(p.userName == null ? '' : p.userName).trim();
+                const context = {};
+                if (choiceParam(p.mode, 'Action', ['MAP', 'CREATE_LOGIN'], 'MAP') === 'CREATE_LOGIN') {
+                    if (!userName) throw new Error('User is required.');
+                    const rows = await this._rows(db, 'SELECT CONVERT(varchar(200), sid, 1) AS sid_hex, type FROM sys.database_principals WHERE name = @user AND type IN (\'S\', \'U\', \'G\')', { user: userName });
+                    if (!rows.length) throw new Error(`The user ${userName} was not found in ${db}.`);
+                    context.sidHex = rows[0].sid_hex;
+                    context.userType = String(rows[0].type).trim();
+                }
+                return { script: buildManagementScript('SEC15', db, p, context), database: db };
+            }
             case 'M1':
             case 'M3': {
                 const db = this._requireDatabase(database);
