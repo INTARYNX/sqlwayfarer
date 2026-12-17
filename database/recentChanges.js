@@ -51,6 +51,13 @@ ORDER BY o.modify_date DESC, o.name;
 SELECT CONVERT(varchar(19), GETDATE(), 120) AS server_time, CONVERT(varchar(19), @since, 120) AS since`;
 }
 
+// The read-only SQL of the report, to open it in a new query tab.
+function buildRecentChangesQuery(minutes) {
+    const span = Math.floor(Number(minutes));
+    if (!Number.isFinite(span) || span < 1 || span > MAX_MINUTES) throw new Error('The period is not valid.');
+    return query(sinceMinutes(span));
+}
+
 // The objects created or altered in a period, the newest first.
 function buildItems(rows) {
     return rows.filter(r => KINDS[String(r.type_code).trim()]).map(r => ({
@@ -113,4 +120,4 @@ async function readDefinition(connectionManager, database, schema, name) {
     }
 }
 
-module.exports = { readRecentChanges, readDefinition, buildItems, KINDS, MAX_ITEMS };
+module.exports = { readRecentChanges, readDefinition, buildItems, buildRecentChangesQuery, KINDS, MAX_ITEMS };
