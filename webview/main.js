@@ -541,7 +541,9 @@ class MessageHandler {
                 break;
 
             case 'resultsExported':
-                if (this.queryManager) {
+                if (window.managementManager && window.managementManager.takeExport()) {
+                    window.managementManager.onExported(message);
+                } else if (this.queryManager) {
                     this.queryManager.onCsvExported(message);
                 }
                 break;

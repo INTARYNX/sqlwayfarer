@@ -470,6 +470,16 @@
                         <div class="management-report-head">
                             <div id="managementReportTitle" class="management-report-title">Report</div>
                             <div class="management-report-actions">
+                                <button id="managementRefreshBtn" class="mgmt-btn" hidden title="Run the report again with the parameters now in its form"><i class="codicon codicon-refresh"></i> Refresh</button>
+                                <label class="mgmt-auto-refresh" title="Read the report again at this interval while this tab is shown">
+                                    <span>Auto</span>
+                                    <select id="managementAutoRefresh" aria-label="Refresh the report automatically">
+                                        <option value="0">Off</option>
+                                        <option value="15">15 s</option>
+                                        <option value="30">30 s</option>
+                                        <option value="60">60 s</option>
+                                    </select>
+                                </label>
                                 <button id="managementOpenQueryBtn" class="mgmt-btn" hidden title="Open the read-only SQL in a new query tab"><i class="codicon codicon-file-code"></i> Open in query</button>
                                 <button id="managementOpenCompareBtn" class="mgmt-btn" hidden title="Open this period in Compare > Modified since…"><i class="codicon codicon-history"></i> Open in Compare</button>
                                 <button id="managementUseLogicalBtn" class="mgmt-btn" hidden title="Fill the MOVE restore fields with the logical names of this backup"><i class="codicon codicon-arrow-right"></i> Use in MOVE restore</button>

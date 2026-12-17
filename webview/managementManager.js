@@ -208,6 +208,52 @@ function headerLabel(column) {
     return String(column).replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 }
 
+// === Report grid helpers ====================================================
+// Sorting and filtering of the rows of a report section, kept pure so they can be tested.
+
+const NUMBER_TEXT = /^-?\d+(\.\d+)?$/;
+
+function cellText(value) {
+    if (value === null || value === undefined) return '';
+    return String(value);
+}
+
+// Numbers (and numbers a bigint column answers as text) compare as numbers, the rest as
+// text with embedded numbers read as numbers; an empty cell is the last whatever the direction.
+function compareCells(a, b) {
+    const left = cellText(a);
+    const right = cellText(b);
+    if (NUMBER_TEXT.test(left) && NUMBER_TEXT.test(right)) return Number(left) - Number(right);
+    return left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+// `sort` is { column, direction: 'asc' | 'desc' } or null; the input array is left alone.
+function sortRows(rows, sort) {
+    if (!sort || !sort.column) return rows.slice();
+    const factor = sort.direction === 'desc' ? -1 : 1;
+    return rows.map((row, index) => ({ row, index })).sort((x, y) => {
+        const a = x.row[sort.column];
+        const b = y.row[sort.column];
+        const emptyA = cellText(a) === '';
+        const emptyB = cellText(b) === '';
+        if (emptyA || emptyB) return emptyA === emptyB ? x.index - y.index : (emptyA ? 1 : -1);
+        return factor * compareCells(a, b) || x.index - y.index;
+    }).map(entry => entry.row);
+}
+
+// The rows with some cell that contains the text (case-insensitive).
+function filterRows(rows, columns, text) {
+    const needle = String(text || '').trim().toLowerCase();
+    if (!needle) return rows.slice();
+    return rows.filter(row => columns.some(column => cellText(row[column]).toLowerCase().includes(needle)));
+}
+
+// The next direction when a header is clicked: ascending, descending, then the order of the report.
+function nextSort(sort, column) {
+    if (!sort || sort.column !== column) return { column, direction: 'asc' };
+    return sort.direction === 'asc' ? { column, direction: 'desc' } : null;
+}
+
 // Option lists that do not depend on the selected database: one cache entry serves every database.
 const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'engine']);
 // A list read from the server stays valid this long; after that it is read again when its action is on screen.
@@ -228,6 +274,8 @@ class ManagementManager {
             openQuery: document.getElementById('managementOpenQueryBtn'),
             openCompare: document.getElementById('managementOpenCompareBtn'),
             useLogical: document.getElementById('managementUseLogicalBtn'),
+            refresh: document.getElementById('managementRefreshBtn'),
+            autoRefresh: document.getElementById('managementAutoRefresh'),
             groupButtons: Array.from(document.querySelectorAll('.mgmt-segment-btn')),
             kindFilter: document.getElementById('managementKindFilter')
         };
@@ -238,6 +286,12 @@ class ManagementManager {
         this.report = null;
         this.reportDatabase = null;
         this.requestId = 0;
+        // Sort and filter of each section of the report on screen, kept while it is refreshed.
+        this.view = new Map();
+        this.viewAction = null;
+        this.pendingExport = false;
+        this.reportInFlight = false;
+        this.autoRefreshTimer = null;
         this.filter = '';
         // How the catalogue is read: 'object', 'category' or 'type'; and which kinds of action it shows.
         this.groupMode = 'object';
@@ -299,6 +353,16 @@ class ManagementManager {
                 this.setNote(`Selected database ${link.dataset.database}.`, 'success');
             }
         });
+        this.el.body.addEventListener('click', event => this.onSectionClick(event));
+        this.el.body.addEventListener('input', event => this.onSectionFilter(event));
+        this.el.body.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' && event.key !== ' ') return;
+            if (!event.target.closest('th.mgmt-sortable')) return;
+            event.preventDefault();
+            this.onSectionClick(event);
+        });
+        this.el.refresh.addEventListener('click', () => this.refreshReport());
+        this.el.autoRefresh.addEventListener('change', () => this.setAutoRefresh(Number(this.el.autoRefresh.value)));
         this.el.openQuery.addEventListener('click', () => this.openInQuery());
         this.el.openCompare.addEventListener('click', () => this.openInCompare());
         this.el.useLogical.addEventListener('click', () => this.useLogicalNames());
@@ -933,7 +997,26 @@ class ManagementManager {
         return params;
     }
 
-    run(actionId) {
+    // Runs the report on screen again with the parameters now in its form, keeping the grid as it is.
+    refreshReport() {
+        const action = this.actions.get(this.activeAction);
+        if (!action || action.kind !== 'report' || this.reportInFlight) return;
+        this.run(this.activeAction, { silent: true });
+    }
+
+    // Every `seconds` seconds (0 = never) the report on screen is read again while the tab is shown.
+    setAutoRefresh(seconds) {
+        if (this.autoRefreshTimer) clearInterval(this.autoRefreshTimer);
+        this.autoRefreshTimer = null;
+        if (!(seconds > 0)) return;
+        this.autoRefreshTimer = setInterval(() => {
+            if (document.hidden || this.el.body.offsetParent === null) return;
+            this.refreshReport();
+        }, seconds * 1000);
+    }
+
+    run(actionId, options) {
+        const silent = !!(options && options.silent);
         const action = this.actions.get(actionId);
         if (!action) return;
         this.activeAction = actionId;
@@ -951,10 +1034,13 @@ class ManagementManager {
         this.clearActionError(actionId);
         if (action.kind === 'report') {
             this.requestId += 1;
-            this.el.title.textContent = `${action.id} — ${action.label}`;
-            this.el.body.innerHTML = '<p class="management-empty">Running the read-only report…</p>';
-            this.resetReportActions();
-            this.setNote('');
+            this.reportInFlight = true;
+            if (!silent) {
+                this.el.title.textContent = `${action.id} — ${action.label}`;
+                this.el.body.innerHTML = '<p class="management-empty">Running the read-only report…</p>';
+                this.resetReportActions();
+                this.setNote('');
+            }
             vscode.postMessage({
                 command: 'managementReport',
                 action: actionId,
@@ -977,6 +1063,11 @@ class ManagementManager {
 
     onReportResult(message) {
         if (message.requestId !== undefined && message.requestId !== this.requestId) return;
+        this.reportInFlight = false;
+        if (message.action !== this.viewAction) {
+            this.view = new Map();
+            this.viewAction = message.action;
+        }
         const action = this.actions.get(message.action);
         const label = action ? `${action.id} — ${action.label}` : message.action;
         this.el.title.textContent = label;
@@ -993,6 +1084,7 @@ class ManagementManager {
     }
 
     onError(message) {
+        this.reportInFlight = false;
         const action = this.actions.get(message.action);
         const label = action ? `${action.id} — ${action.label}` : message.action;
         this.setNote(`${label}: ${message.message}`, 'error');
@@ -1007,6 +1099,7 @@ class ManagementManager {
         this.el.openQuery.hidden = true;
         this.el.openCompare.hidden = true;
         this.el.useLogical.hidden = true;
+        this.el.refresh.hidden = true;
         this.logicalFiles = null;
     }
 
@@ -1018,42 +1111,24 @@ class ManagementManager {
         if (sections.length === 0) {
             this.el.body.innerHTML = '<p class="management-empty">The report returned nothing.</p>';
         } else {
-            const html = [];
-            for (const part of sections) {
-                const columns = part.columns || [];
-                const rows = part.rows || [];
-                html.push(`<div class="mgmt-section"><div class="mgmt-section-title">${escapeHtml(part.title || '')} <span class="mgmt-section-count">(${part.truncated ? `first ${rows.length} of ${part.total} rows` : `${rows.length} row${rows.length === 1 ? '' : 's'}`})</span></div>`);
-                html.push('<div class="mgmt-table-wrap"><table class="mgmt-table"><thead><tr>');
-                for (const column of columns) html.push(`<th>${escapeHtml(headerLabel(column))}</th>`);
-                html.push('</tr></thead><tbody>');
-                if (rows.length === 0) {
-                    html.push(`<tr><td class="mgmt-empty-cell" colspan="${Math.max(1, columns.length)}">No rows.</td></tr>`);
+            // A refresh replaces the grid: the filter the user is typing in keeps its focus and caret.
+            const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.mgmt-section-filter') : null;
+            const focusedSection = focused ? this.sectionOf(focused) : null;
+            const caret = focused ? focused.selectionStart : 0;
+            this.el.body.innerHTML = sections.map((part, index) => this.sectionHtml(part, index)).join('');
+            sections.forEach((part, index) => this.updateSection(index));
+            if (focusedSection) {
+                const again = this.el.body.querySelector(`.mgmt-section[data-section="${focusedSection.index}"] .mgmt-section-filter`);
+                if (again) {
+                    again.focus();
+                    again.setSelectionRange(caret, caret);
                 }
-                for (const row of rows) {
-                    html.push('<tr>');
-                    for (const column of columns) {
-                        const value = row[column];
-                        const textValue = value === null || value === undefined ? '' : String(value);
-                        const link = report.rowLink && report.rowLink.kind === 'selectDatabase' && report.rowLink.column === column;
-                        const scriptLink = report.rowLink && report.rowLink.kind === 'openScript' && report.rowLink.column === column
-                            && Object.prototype.hasOwnProperty.call(report.rowLink.scripts || {}, textValue);
-                        if (link) {
-                            html.push(`<td><button type="button" class="mgmt-link" data-database="${escapeHtml(textValue)}" title="Select this database in the toolbar">${escapeHtml(textValue)}</button></td>`);
-                        } else if (scriptLink) {
-                            html.push(`<td><button type="button" class="mgmt-link" data-script="${escapeHtml(textValue)}" title="Open the T-SQL script of this path in a new query tab">${escapeHtml(textValue)}</button></td>`);
-                        } else {
-                            html.push(`<td>${escapeHtml(textValue)}</td>`);
-                        }
-                    }
-                    html.push('</tr>');
-                }
-                html.push('</tbody></table></div></div>');
             }
-            this.el.body.innerHTML = html.join('');
         }
 
         this.el.openQuery.hidden = !report.sql;
         this.el.openCompare.hidden = !report.compareLink;
+        this.el.refresh.hidden = false;
         if (this.activeAction === 'B9') {
             const files = sections.find(part => part.title === 'Files');
             const logical = files ? (files.rows || []).filter(row => row.logical_name) : [];
@@ -1062,6 +1137,143 @@ class ManagementManager {
                 this.el.useLogical.hidden = false;
             }
         }
+    }
+
+    // === The grid of a report section =======================================
+    // A section can be sorted (click a header), filtered, copied and saved as CSV: what is
+    // copied or saved is what is shown, in the order shown.
+
+    sectionState(part) {
+        const key = part.title || '';
+        if (!this.view.has(key)) this.view.set(key, { sort: null, filter: '' });
+        return this.view.get(key);
+    }
+
+    sectionHtml(part, index) {
+        const columns = part.columns || [];
+        const rows = part.rows || [];
+        const state = this.sectionState(part);
+        const tools = rows.length === 0 ? '' : `<div class="mgmt-section-tools">
+            <input type="search" class="mgmt-section-filter" placeholder="Filter rows" aria-label="Filter the rows of ${escapeHtml(part.title || 'this section')}" value="${escapeHtml(state.filter)}">
+            <button type="button" class="mgmt-btn mgmt-section-copy" title="Copy the rows shown, tab separated"><i class="codicon codicon-copy"></i> Copy</button>
+            <button type="button" class="mgmt-btn mgmt-section-csv" title="Save the rows shown as a CSV file"><i class="codicon codicon-save"></i> CSV</button>
+        </div>`;
+        const head = columns.map(column => `<th class="mgmt-sortable" data-column="${escapeHtml(column)}" tabindex="0" role="columnheader" aria-sort="none" title="Click to sort">${escapeHtml(headerLabel(column))}<span class="mgmt-sort-mark" aria-hidden="true"></span></th>`).join('');
+        return `<div class="mgmt-section" data-section="${index}">
+            <div class="mgmt-section-head"><div class="mgmt-section-title">${escapeHtml(part.title || '')} <span class="mgmt-section-count"></span></div>${tools}</div>
+            <div class="mgmt-table-wrap"><table class="mgmt-table"><thead><tr>${head}</tr></thead><tbody></tbody></table></div>
+        </div>`;
+    }
+
+    // The rows of a section as they are shown: filtered, then sorted.
+    visibleRows(part) {
+        const state = this.sectionState(part);
+        return sortRows(filterRows(part.rows || [], part.columns || [], state.filter), state.sort);
+    }
+
+    cellHtml(column, value) {
+        const textValue = cellText(value);
+        const links = this.report && this.report.rowLink;
+        const link = links && links.kind === 'selectDatabase' && links.column === column;
+        const scriptLink = links && links.kind === 'openScript' && links.column === column
+            && Object.prototype.hasOwnProperty.call(links.scripts || {}, textValue);
+        if (link) {
+            return `<td><button type="button" class="mgmt-link" data-database="${escapeHtml(textValue)}" title="Select this database in the toolbar">${escapeHtml(textValue)}</button></td>`;
+        }
+        if (scriptLink) {
+            return `<td><button type="button" class="mgmt-link" data-script="${escapeHtml(textValue)}" title="Open the T-SQL script of this path in a new query tab">${escapeHtml(textValue)}</button></td>`;
+        }
+        return `<td>${escapeHtml(textValue)}</td>`;
+    }
+
+    // Fills the rows, the count and the sort marks of one section.
+    updateSection(index) {
+        const part = ((this.report && this.report.sections) || [])[index];
+        const element = this.el.body.querySelector(`.mgmt-section[data-section="${index}"]`);
+        if (!part || !element) return;
+        const columns = part.columns || [];
+        const total = (part.rows || []).length;
+        const rows = this.visibleRows(part);
+        const state = this.sectionState(part);
+        const html = rows.map(row => `<tr>${columns.map(column => this.cellHtml(column, row[column])).join('')}</tr>`);
+        if (rows.length === 0) {
+            html.push(`<tr><td class="mgmt-empty-cell" colspan="${Math.max(1, columns.length)}">${total === 0 ? 'No rows.' : 'No row matches the filter.'}</td></tr>`);
+        }
+        element.querySelector('tbody').innerHTML = html.join('');
+        const shown = state.filter ? `${rows.length} of ${total} rows` : `${total} row${total === 1 ? '' : 's'}`;
+        element.querySelector('.mgmt-section-count').textContent = `(${part.truncated ? `first ${total} of ${part.total} rows` : shown})`;
+        for (const header of element.querySelectorAll('th.mgmt-sortable')) {
+            const sorted = state.sort && state.sort.column === header.dataset.column;
+            header.setAttribute('aria-sort', sorted ? (state.sort.direction === 'desc' ? 'descending' : 'ascending') : 'none');
+        }
+    }
+
+    sectionOf(element) {
+        const holder = element.closest('.mgmt-section');
+        if (!holder || !this.report) return null;
+        const index = Number(holder.dataset.section);
+        const part = (this.report.sections || [])[index];
+        return part ? { index, part } : null;
+    }
+
+    onSectionClick(event) {
+        const header = event.target.closest('th.mgmt-sortable');
+        const copy = event.target.closest('.mgmt-section-copy');
+        const csv = event.target.closest('.mgmt-section-csv');
+        const target = header || copy || csv;
+        if (!target) return;
+        const found = this.sectionOf(target);
+        if (!found) return;
+        if (header) {
+            const state = this.sectionState(found.part);
+            state.sort = nextSort(state.sort, header.dataset.column);
+            this.updateSection(found.index);
+        } else if (copy) {
+            this.copySection(found.part);
+        } else {
+            this.exportSection(found.part);
+        }
+    }
+
+    onSectionFilter(event) {
+        const input = event.target.closest('.mgmt-section-filter');
+        if (!input) return;
+        const found = this.sectionOf(input);
+        if (!found) return;
+        this.sectionState(found.part).filter = input.value;
+        this.updateSection(found.index);
+    }
+
+    sectionSet(part) {
+        return { columns: part.columns || [], rows: this.visibleRows(part) };
+    }
+
+    copySection(part) {
+        const set = this.sectionSet(part);
+        navigator.clipboard.writeText(QueryManager.toDelimited(set, '\t')).then(
+            () => this.setNote(`Copied ${set.rows.length} row${set.rows.length === 1 ? '' : 's'} of ${part.title} to the clipboard.`, 'success'),
+            () => this.setNote('Copy to the clipboard failed.', 'error')
+        );
+    }
+
+    exportSection(part) {
+        const set = this.sectionSet(part);
+        const slug = `${this.activeAction || 'report'}-${String(part.title || 'rows').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+        this.pendingExport = true;
+        vscode.postMessage({ command: 'exportCsv', csv: QueryManager.toDelimited(set, ','), defaultName: `${slug}.csv` });
+    }
+
+    // The answer to exportCsv is routed here when the export came from this tab.
+    takeExport() {
+        const mine = this.pendingExport;
+        this.pendingExport = false;
+        return mine;
+    }
+
+    onExported(message) {
+        if (message.success) this.setNote(`CSV saved to ${message.path}`, 'success');
+        else if (message.cancelled) this.setNote('CSV export cancelled.', '');
+        else this.setNote(`CSV export failed: ${message.message}`, 'error');
     }
 
     setNote(text, type) {
@@ -1183,6 +1395,7 @@ class ManagementManager {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         ManagementManager, MANAGEMENT_GROUPS: MANAGEMENT_CATALOG, MANAGEMENT_CATEGORIES: MANAGEMENT_CATEGORY_LIST,
-        validateParams, resolveParam, buildDefaultPath, maskOf, applyMask, maskedValue, validateMasked, isWideParam, groupActions
+        validateParams, resolveParam, buildDefaultPath, maskOf, applyMask, maskedValue, validateMasked, isWideParam, groupActions,
+        compareCells, sortRows, filterRows, nextSort
     };
 }

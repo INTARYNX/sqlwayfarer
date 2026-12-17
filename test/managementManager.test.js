@@ -1,7 +1,7 @@
 const assert = require('assert');
 const {
 	MANAGEMENT_GROUPS, MANAGEMENT_CATEGORIES, validateParams, resolveParam, buildDefaultPath,
-	applyMask, maskedValue, validateMasked, isWideParam, groupActions
+	applyMask, maskedValue, validateMasked, isWideParam, groupActions, compareCells, sortRows, filterRows, nextSort
 } = require('../webview/managementManager');
 
 const actions = MANAGEMENT_GROUPS.flatMap(group => group.actions.map(action => ({ ...action, group: group.id })));
@@ -275,5 +275,53 @@ suite('Management views', () => {
 		assert.strictEqual(category('SEC4'), 'security');
 		assert.strictEqual(category('T1'), 'schema');
 		assert.strictEqual(category('B19'), 'schema');
+	});
+});
+
+suite('Management report grid', () => {
+	const rows = [
+		{ name: 'beta', size: '10', at: '2026-12-02' },
+		{ name: 'Alpha', size: '9', at: null },
+		{ name: 'gamma', size: '100', at: '2026-12-01' },
+		{ name: 'delta', size: null, at: '2026-12-03' }
+	];
+	const names = list => list.map(row => row.name);
+
+	test('numbers sort as numbers, text without regard to case, with numbers inside read as numbers', () => {
+		assert.deepStrictEqual(names(sortRows(rows, { column: 'size', direction: 'asc' })), ['Alpha', 'beta', 'gamma', 'delta']);
+		assert.deepStrictEqual(names(sortRows(rows, { column: 'size', direction: 'desc' })), ['gamma', 'beta', 'Alpha', 'delta']);
+		assert.deepStrictEqual(names(sortRows(rows, { column: 'name', direction: 'asc' })), ['Alpha', 'beta', 'delta', 'gamma']);
+		assert.ok(compareCells('IX_2', 'IX_10') < 0);
+		assert.ok(compareCells('1858', '34') > 0);
+	});
+
+	test('an empty cell is last in both directions, and equal cells keep the order of the report', () => {
+		assert.strictEqual(sortRows(rows, { column: 'at', direction: 'asc' })[3].name, 'Alpha');
+		assert.strictEqual(sortRows(rows, { column: 'at', direction: 'desc' })[3].name, 'Alpha');
+		const same = [{ k: 1, v: 'x' }, { k: 2, v: 'x' }, { k: 3, v: 'x' }];
+		assert.deepStrictEqual(sortRows(same, { column: 'v', direction: 'desc' }).map(row => row.k), [1, 2, 3]);
+	});
+
+	test('sorting leaves the report alone, and no sort is the order of the report', () => {
+		const copy = rows.slice();
+		sortRows(rows, { column: 'name', direction: 'asc' });
+		assert.deepStrictEqual(rows, copy);
+		assert.deepStrictEqual(names(sortRows(rows, null)), names(rows));
+	});
+
+	test('the filter keeps the rows with a cell that contains the text, in any case', () => {
+		assert.deepStrictEqual(names(filterRows(rows, ['name', 'size', 'at'], 'ALP')), ['Alpha']);
+		assert.deepStrictEqual(names(filterRows(rows, ['name', 'size', 'at'], '2026-12-0')), ['beta', 'gamma', 'delta']);
+		assert.deepStrictEqual(names(filterRows(rows, ['name'], '2026')), []);
+		assert.strictEqual(filterRows(rows, ['name'], '  ').length, 4);
+	});
+
+	test('a header cycles ascending, descending, then back to the order of the report', () => {
+		let sort = nextSort(null, 'name');
+		assert.deepStrictEqual(sort, { column: 'name', direction: 'asc' });
+		sort = nextSort(sort, 'name');
+		assert.deepStrictEqual(sort, { column: 'name', direction: 'desc' });
+		assert.strictEqual(nextSort(sort, 'name'), null);
+		assert.deepStrictEqual(nextSort(sort, 'size'), { column: 'size', direction: 'asc' });
 	});
 });

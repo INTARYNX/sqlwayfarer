@@ -432,6 +432,73 @@ suite('e2e: the Management tab', function () {
 			check.done();
 		});
 
+		test(theme + ': report grid: sort, filter, copy, CSV, refresh', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			const reportRequests = () => p.evaluate(() => window.__sent.filter(m => m.command === 'managementReport'));
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Demo' });
+			await p.evaluate(() => {
+				window.__clip = null;
+				Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__clip = text; } } });
+			});
+			await p.click('[data-tab=management]');
+			await p.click('.mgmt-action[data-action=S2] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			let request = (await reportRequests()).pop();
+			await post({ command: 'managementReportResult', action: 'S2', database: 'Demo', requestId: request.requestId, report: S2_REPORT });
+			const firstRow = () => p.locator('#managementReportBody tbody tr:first-child td:first-child').textContent();
+
+			check(await firstRow() === 'Demo', theme + ': the rows come in the order of the report');
+			await p.click('th[data-column=data_mb]');
+			check(await p.getAttribute('th[data-column=data_mb]', 'aria-sort') === 'ascending' && await firstRow() === 'Demo', theme + ': a click sorts ascending (16.5 before 120.25, as numbers)');
+			await p.click('th[data-column=data_mb]');
+			check(await p.getAttribute('th[data-column=data_mb]', 'aria-sort') === 'descending' && await firstRow() === 'Sales', theme + ': a second click sorts descending');
+			await p.click('th[data-column=data_mb]');
+			check(await p.getAttribute('th[data-column=data_mb]', 'aria-sort') === 'none' && await firstRow() === 'Demo', theme + ': a third click goes back to the order of the report');
+
+			await p.fill('.mgmt-section-filter', 'sal');
+			check((await p.locator('#managementReportBody tbody tr').count()) === 1 && await firstRow() === 'Sales', theme + ': the filter keeps the matching rows');
+			check((await p.locator('.mgmt-section-count').textContent()).includes('1 of 2 rows'), theme + ': the count says what is shown');
+			await p.fill('.mgmt-section-filter', 'zzz');
+			check((await p.locator('.mgmt-empty-cell').textContent()).includes('No row matches'), theme + ': nothing matching is said');
+			await p.fill('.mgmt-section-filter', 'sal');
+
+			await p.click('.mgmt-section-copy');
+			await p.waitForTimeout(100);
+			const clip = await p.evaluate(() => window.__clip);
+			check(typeof clip === 'string' && clip.includes('Sales') && !clip.includes('Demo') && clip.split('\r\n')[0].includes('\t'), theme + ': Copy puts the rows shown on the clipboard, tab separated (' + JSON.stringify(clip) + ')');
+
+			await p.evaluate(() => { window.__sent.length = 0; });
+			await p.click('.mgmt-section-csv');
+			await p.waitForTimeout(100);
+			const exported = (await p.evaluate(() => window.__sent)).find(m => m.command === 'exportCsv');
+			check(exported && exported.defaultName === 'S2-databases.csv' && exported.csv.includes('Sales') && !exported.csv.includes('Demo'), theme + ': CSV saves the rows shown, named after the report (' + JSON.stringify(exported) + ')');
+			await post({ command: 'resultsExported', success: true, path: 'C:\\Out\\S2-databases.csv', format: 'CSV' });
+			check((await p.locator('#managementReportNote').textContent()).includes('CSV saved to C:\\Out\\S2-databases.csv'), theme + ': the answer of the export is said in this tab');
+
+			// Refresh keeps what the user did on the grid.
+			await p.evaluate(() => { window.__sent.length = 0; });
+			await p.click('#managementRefreshBtn');
+			await p.waitForTimeout(100);
+			request = (await reportRequests()).pop();
+			check(request && request.action === 'S2', theme + ': Refresh runs the report again');
+			check((await p.locator('#managementReportBody tbody tr').count()) === 1, theme + ': the grid stays while the report is read again');
+			await post({ command: 'managementReportResult', action: 'S2', database: 'Demo', requestId: request.requestId, report: S2_REPORT });
+			check(await p.inputValue('.mgmt-section-filter') === 'sal' && (await p.locator('#managementReportBody tbody tr').count()) === 1, theme + ': the filter survives the refresh');
+
+			// Auto refresh reads again by itself, once at a time.
+			await p.evaluate(() => { window.__sent.length = 0; window.managementManager.setAutoRefresh(1); });
+			await p.waitForTimeout(1400);
+			check((await reportRequests()).length === 1, theme + ': auto refresh asked for one new read, and waits for its answer');
+			await p.evaluate(() => window.managementManager.setAutoRefresh(0));
+
+			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
 		test(theme + ': views: by object, by category, by type, and the kind filter', async () => {
 			const check = checker();
 			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
