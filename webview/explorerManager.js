@@ -332,6 +332,8 @@ class ExplorerManager {
             database: database
         });
 
+        if (window.managementManager) window.managementManager.onDatabaseChanged();
+
         if (database) {
             this.elements.objectList.innerHTML = '<p class="placeholder-text">Loading objects...</p>';
             this.elements.detailsContent.innerHTML = '<p>Select an object to view its details.</p>';

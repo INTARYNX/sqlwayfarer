@@ -29,7 +29,7 @@ class TabManager {
 
     switchTab(tabName) {
         // Check if user can access tabs that require connection
-        if ((tabName === 'explorer' || tabName === 'query' || tabName === 'compare') && !appState.isConnected) {
+        if ((tabName === 'explorer' || tabName === 'query' || tabName === 'compare' || tabName === 'management') && !appState.isConnected) {
             this.showStatus('Please connect to a database first before using this feature.', 'error');
             return;
         }
@@ -64,6 +64,9 @@ class TabManager {
         }
         if (tabName === 'compare' && window.compareManager) {
             window.compareManager.onActivated();
+        }
+        if (tabName === 'management' && window.managementManager) {
+            window.managementManager.onActivated();
         }
     }
 

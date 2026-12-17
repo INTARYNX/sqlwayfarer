@@ -114,6 +114,7 @@
                     <div id="explorerTabsDropdown" class="query-tabs-dropdown" role="menu"></div>
                 </span>
                 <button class="tab-button" data-tab="compare" title="What changed in the database of this tab since a snapshot, and the script to repeat it elsewhere">Compare</button>
+                <button class="tab-button" data-tab="management" aria-label="Management" title="Management reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
             </div>
             <div class="header-actions">
                 <!-- Where the Explorer and the autocompletion read the schema from; queries always run on this tab's connection. -->
@@ -433,6 +434,50 @@
                             <button id="dataApplyBtn" disabled title="Apply the script to another database, after a confirmation"><i class="codicon codicon-play"></i> Apply…</button>
                             <button id="dataExportBtn" disabled title="Save the picked tables in a zip: the counts and the script"><i class="codicon codicon-file-zip"></i> Export zip…</button>
                             <button id="dataScriptBtn" class="primary" disabled title="Write the script in a new query, to read before it is run"><i class="codicon codicon-file-code"></i> Script to editor</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Management Tab -->
+            <div id="managementTab" class="tab-content">
+                <div class="management-body">
+                    <div class="management-catalog-pane">
+                        <div class="management-toolbar">
+                            <input type="text" id="managementFilter" class="management-filter" placeholder="Filter actions (name, id, category, report, script)…" spellcheck="false" aria-label="Filter management actions">
+                            <span id="managementDatabase" class="management-db-label" title="The database of the toolbar: database and object actions use it"></span>
+                        </div>
+                        <div class="management-views">
+                            <div class="management-segment" role="group" aria-label="Group the actions by">
+                                <span class="management-views-label">Group by</span>
+                                <button type="button" class="mgmt-segment-btn active" data-group="object" aria-pressed="true" title="Server, Database, Table, View...">Object</button>
+                                <button type="button" class="mgmt-segment-btn" data-group="category" aria-pressed="false" title="Configuration, Backup &amp; restore, Maintenance, Security...">Category</button>
+                                <button type="button" class="mgmt-segment-btn" data-group="type" aria-pressed="false" title="Reports (read-only) and Scripts (written to a query tab)">Type</button>
+                            </div>
+                            <label class="management-kind">
+                                <span class="management-views-label">Show</span>
+                                <select id="managementKindFilter" aria-label="Kinds of action to show">
+                                    <option value="all">All</option>
+                                    <option value="report">Reports</option>
+                                    <option value="script">Scripts</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="management-notice">Reports are read-only SELECT / DMV queries shown here. Scripts are written to a new query tab for you to review and run yourself; nothing is executed from this tab.</div>
+                        <div id="managementCatalog" class="management-catalog"></div>
+                    </div>
+                    <div class="management-report-pane">
+                        <div class="management-report-head">
+                            <div id="managementReportTitle" class="management-report-title">Report</div>
+                            <div class="management-report-actions">
+                                <button id="managementOpenQueryBtn" class="mgmt-btn" hidden title="Open the read-only SQL in a new query tab"><i class="codicon codicon-file-code"></i> Open in query</button>
+                                <button id="managementOpenCompareBtn" class="mgmt-btn" hidden title="Open this period in Compare > Modified since…"><i class="codicon codicon-history"></i> Open in Compare</button>
+                                <button id="managementUseLogicalBtn" class="mgmt-btn" hidden title="Fill the MOVE restore fields with the logical names of this backup"><i class="codicon codicon-arrow-right"></i> Use in MOVE restore</button>
+                            </div>
+                        </div>
+                        <div id="managementReportNote" class="management-report-note" role="status"></div>
+                        <div id="managementReportBody" class="management-report-body">
+                            <p class="management-empty">Pick an action on the left: a report shows its rows here, a script opens in a new query tab.</p>
                         </div>
                     </div>
                 </div>
@@ -813,6 +858,8 @@
     <script src="{{COMPARE_MANAGER_URI}}"></script>
     <script src="{{RECENT_CHANGES_URI}}"></script>
     <script src="{{DATA_COMPARE_MANAGER_URI}}"></script>
+    <script src="{{MANAGEMENT_CATALOG_URI}}"></script>
+    <script src="{{MANAGEMENT_MANAGER_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>
     <script src="{{INDEX_STATS_VIEW_URI}}"></script>

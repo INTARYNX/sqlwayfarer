@@ -1,0 +1,495 @@
+'use strict';
+
+const { buildManagementScript, splitObjectName } = require('../../database/managementScripts');
+const ManagementReports = require('../../database/managementReports');
+const { choiceParam } = ManagementReports;
+
+// === Management handler ====================================================
+// Reports (database/managementReports.js) are read-only SELECT / DMV queries
+// run on the tab's own connection and rendered in the Management tab. Scripts
+// are only text: they are posted as scriptGenerated (preview false) and land in
+// a new query tab. Nothing here runs a management action or writes to the
+// database.
+class ManagementHandlers {
+    constructor(post, { connectionManager, databaseService, scriptGeneratorService }) {
+        this._post = post;
+        this._connectionManager = connectionManager;
+        this._databaseService = databaseService;
+        this._scriptGeneratorService = scriptGeneratorService;
+        this._reports = new ManagementReports({ connectionManager, databaseService });
+    }
+
+    async handleReport(action, database, params, requestId) {
+        try {
+            const report = await this._report(action, database || null, params || {});
+            this._post({
+                command: 'managementReportResult',
+                action,
+                database: database || null,
+                requestId,
+                report
+            });
+        } catch (error) {
+            this._post({
+                command: 'managementReportResult',
+                action,
+                database: database || null,
+                requestId,
+                error: error.message
+            });
+        }
+    }
+
+    async handleScript(action, database, params) {
+        try {
+            const result = await this._script(action, database || null, params || {});
+            const message = {
+                command: 'scriptGenerated',
+                objectName: action,
+                scriptType: 'management',
+                script: result.script,
+                preview: false
+            };
+            if (result.database) message.database = result.database;
+            this._post(message);
+        } catch (error) {
+            this._post({ command: 'managementError', action, message: error.message });
+        }
+    }
+
+    // === Option lists for parameter controls ===============================
+    // Server-fed lists for the selects of the Management tab. Every query is
+    // read-only metadata on the tab's connection.
+
+    // Each list is posted as soon as it is read, so a select is filled without waiting
+    // for the slowest list of the batch.
+    async handleOptions(database, requests, requestId) {
+        for (const request of requests || []) {
+            let result;
+            try {
+                result = await this._optionLookup(request.kind, database || null, request.tableName || null);
+            } catch (error) {
+                result = { error: error.message };
+            }
+            this._post({ command: 'managementOptionsResult', requestId, database: database || null, results: { [request.key]: result } });
+        }
+    }
+
+    _optionRows(rows, label) {
+        return (rows || []).map(row => {
+            const value = row.name === undefined ? row.value : row.name;
+            return { value: String(value), label: label ? label(row) : String(value) };
+        });
+    }
+
+    async _optionLookup(kind, database, tableName) {
+        const requireDb = () => this._requireDatabase(database);
+        const tableParts = () => {
+            const raw = String(tableName == null ? '' : tableName).trim();
+            if (!raw) throw new Error('Select a table first.');
+            return splitObjectName(raw, 'Table name');
+        };
+        switch (kind) {
+            case 'databases': {
+                const rows = await this._rows(null, `
+                    SELECT name FROM sys.databases
+                    ORDER BY CASE WHEN database_id <= 4 THEN 0 ELSE 1 END, name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'serverOptions': {
+                const rows = await this._rows(null, `
+                    SELECT name, CAST(value_in_use AS nvarchar(64)) AS current_value
+                    FROM sys.configurations ORDER BY name`);
+                return { options: this._optionRows(rows, row => `${row.name} (current: ${row.current_value})`) };
+            }
+            case 'paths': {
+                const rows = await this._rows(null, `
+                    SELECT CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(260)) AS backup_path,
+                           CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(260)) AS data_path,
+                           CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(260)) AS log_path`);
+                const row = rows[0] || {};
+                return { paths: { backup: row.backup_path || null, data: row.data_path || null, log: row.log_path || null } };
+            }
+            case 'engine': {
+                // Azure SQL Database (5) lacks backups, attach / detach and sp_configure: the tab greys those out.
+                const rows = await this._rows(null, "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition");
+                const edition = rows[0] ? Number(rows[0].engine_edition) : NaN;
+                return { engineEdition: Number.isFinite(edition) ? edition : null };
+            }
+            case 'logins': {
+                const rows = await this._rows(null, `
+                    SELECT name FROM sys.server_principals
+                    WHERE type IN ('S', 'U', 'G') AND name NOT LIKE '##%'
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'serverRoles': {
+                const rows = await this._rows(null, `
+                    SELECT name FROM sys.server_principals
+                    WHERE type = 'R' AND name <> 'public' AND name NOT LIKE '##%'
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'objectPermissions': {
+                const rows = await this._rows(null, `
+                    SELECT DISTINCT permission_name AS name
+                    FROM sys.fn_builtin_permissions(DEFAULT)
+                    WHERE class_desc = 'OBJECT'
+                    ORDER BY permission_name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'tables': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT SCHEMA_NAME(schema_id) + '.' + name AS name
+                    FROM sys.tables WHERE is_ms_shipped = 0
+                    ORDER BY SCHEMA_NAME(schema_id), name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'views': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT SCHEMA_NAME(schema_id) + '.' + name AS name
+                    FROM sys.views WHERE is_ms_shipped = 0
+                    ORDER BY SCHEMA_NAME(schema_id), name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'procedures': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT SCHEMA_NAME(schema_id) + '.' + name AS name
+                    FROM sys.procedures WHERE is_ms_shipped = 0
+                    ORDER BY SCHEMA_NAME(schema_id), name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'functions': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT SCHEMA_NAME(o.schema_id) + '.' + o.name AS name
+                    FROM sys.objects o
+                    WHERE o.is_ms_shipped = 0 AND o.type IN ('FN', 'IF', 'TF', 'FS', 'FT')
+                    ORDER BY SCHEMA_NAME(o.schema_id), o.name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'modules': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT SCHEMA_NAME(o.schema_id) + '.' + o.name AS name,
+                           CASE WHEN o.type IN ('P', 'PC') THEN 'procedure' ELSE 'function' END AS kind
+                    FROM sys.objects o
+                    WHERE o.is_ms_shipped = 0 AND o.type IN ('P', 'PC', 'FN', 'IF', 'TF', 'FS', 'FT')
+                    ORDER BY 1`);
+                return { options: this._optionRows(rows, row => `${row.name} (${row.kind})`) };
+            }
+            case 'triggers': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT SCHEMA_NAME(o.schema_id) + '.' + tr.name AS name
+                    FROM sys.triggers tr
+                    JOIN sys.objects o ON o.object_id = tr.object_id
+                    WHERE tr.is_ms_shipped = 0 AND tr.parent_class_desc = 'OBJECT_OR_COLUMN'
+                    ORDER BY 1`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'schemas': {
+                const db = requireDb();
+                const rows = await this._rows(db, 'SELECT name FROM sys.schemas ORDER BY name');
+                return { options: this._optionRows(rows) };
+            }
+            case 'databaseFiles': {
+                const db = requireDb();
+                const rows = await this._rows(db, 'SELECT name FROM sys.database_files ORDER BY file_id');
+                return { options: this._optionRows(rows) };
+            }
+            case 'objects': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT DISTINCT SCHEMA_NAME(o.schema_id) + '.' + o.name AS name
+                    FROM sys.objects o
+                    WHERE o.is_ms_shipped = 0 AND o.type IN ('U', 'V', 'P', 'PC', 'FN', 'IF', 'TF')
+                    ORDER BY 1`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'databaseRoles': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT name FROM sys.database_principals
+                    WHERE type = 'R' AND name <> 'public'
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'userDefinedRoles': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT name FROM sys.database_principals
+                    WHERE type = 'R' AND is_fixed_role = 0 AND name <> 'public'
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'databaseUsers': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT name FROM sys.database_principals
+                    WHERE type IN ('S', 'U', 'G')
+                      AND name NOT IN ('dbo', 'guest', 'INFORMATION_SCHEMA', 'sys')
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'databasePrincipals': {
+                const db = requireDb();
+                const rows = await this._rows(db, `
+                    SELECT name FROM sys.database_principals
+                    WHERE type IN ('S', 'U', 'G', 'R')
+                      AND name NOT IN ('INFORMATION_SCHEMA', 'sys')
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
+            case 'indexes': {
+                const db = requireDb();
+                const table = tableParts();
+                const rows = await this._rows(db, `
+                    SELECT i.name AS name
+                    FROM sys.indexes i
+                    JOIN sys.tables t ON t.object_id = i.object_id
+                    JOIN sys.schemas s ON s.schema_id = t.schema_id
+                    WHERE s.name = @schema AND t.name = @table
+                      AND i.type > 0 AND i.name IS NOT NULL
+                    ORDER BY i.name`, { schema: table.schema, table: table.name });
+                return { options: this._optionRows(rows) };
+            }
+            case 'statistics': {
+                const db = requireDb();
+                const table = tableParts();
+                const rows = await this._rows(db, `
+                    SELECT st.name AS name
+                    FROM sys.stats st
+                    JOIN sys.tables t ON t.object_id = st.object_id
+                    JOIN sys.schemas s ON s.schema_id = t.schema_id
+                    WHERE s.name = @schema AND t.name = @table
+                    ORDER BY st.name`, { schema: table.schema, table: table.name });
+                return { options: this._optionRows(rows) };
+            }
+            case 'tableTriggers': {
+                const db = requireDb();
+                const table = tableParts();
+                const rows = await this._rows(db, `
+                    SELECT tr.name AS name
+                    FROM sys.triggers tr
+                    JOIN sys.objects o ON o.object_id = tr.parent_id
+                    JOIN sys.schemas s ON s.schema_id = o.schema_id
+                    WHERE tr.is_ms_shipped = 0 AND s.name = @schema AND o.name = @table
+                    ORDER BY tr.name`, { schema: table.schema, table: table.name });
+                return { options: this._optionRows(rows) };
+            }
+            default:
+                throw new Error(`Unknown option list '${kind}'.`);
+        }
+    }
+
+    _requireDatabase(database) {
+        return this._reports.requireDatabase(database);
+    }
+
+    _rows(database, sql, params) {
+        return this._reports.rows(database, sql, params);
+    }
+
+    async _tables(database) {
+        const rows = await this._rows(database, `
+            SELECT SCHEMA_NAME(schema_id) AS schema_name, name AS table_name
+            FROM sys.tables WHERE is_ms_shipped = 0
+            ORDER BY SCHEMA_NAME(schema_id), name`);
+        return rows.map(row => ({ schema: row.schema_name, name: row.table_name }));
+    }
+
+    async _objectType(database, objectName) {
+        const { schema, name } = splitObjectName(objectName);
+        const qualifiedName = `${schema}.${name}`;
+        const types = await this._databaseService.getObjectTypes(database, [qualifiedName]);
+        const type = types[qualifiedName.toLowerCase()];
+        if (!type) throw new Error(`Object ${qualifiedName} was not found in ${database}.`);
+        return type;
+    }
+
+    async _existingScript(database, objectName, objectType, scriptType) {
+        if (!this._scriptGeneratorService) throw new Error('The script generator is not available.');
+        return this._scriptGeneratorService.generateScript(database, objectName, objectType, scriptType);
+    }
+
+    // === Scripts ============================================================
+
+    async _script(action, database, params) {
+        const p = params || {};
+        const requiredObject = label => {
+            const raw = String(p.objectName == null ? '' : p.objectName).trim();
+            if (!raw) throw new Error(`${label} is required.`);
+            return raw;
+        };
+
+        // Existing "Script as" actions: the generator service already does them.
+        switch (action) {
+            case 'T2': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('Table name'), 'Table', 'create'), database };
+            case 'T3': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('Table name'), 'Table', 'select'), database };
+            case 'T4': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('Table name'), 'Table', 'insert'), database };
+            case 'T5': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('Table name'), 'Table', 'update'), database };
+            case 'V2': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('View name'), 'View', 'select'), database };
+            case 'V3': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('View name'), 'View', 'create'), database };
+            case 'V4': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('View name'), 'View', 'dropcreate'), database };
+            case 'P2': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('Procedure name'), 'Procedure', 'exec'), database };
+            case 'P3': return { script: await this._existingScript(this._requireDatabase(database), requiredObject('Function name'), 'Function', 'select'), database };
+            case 'P4':
+            case 'P5': {
+                const db = this._requireDatabase(database);
+                const objectName = requiredObject('Procedure or function name');
+                const type = await this._objectType(db, objectName);
+                if (!['Procedure', 'Function'].includes(type)) throw new Error('Only a procedure or a function can be scripted here.');
+                return { script: await this._existingScript(db, objectName, type, action === 'P4' ? 'create' : 'dropcreate'), database: db };
+            }
+            case 'P6':
+            case 'P8': {
+                const db = this._requireDatabase(database);
+                const objectName = requiredObject('Procedure or function name');
+                const type = await this._objectType(db, objectName);
+                if (!['Procedure', 'Function'].includes(type)) throw new Error('Only a procedure or a function can be scripted here.');
+                return { script: buildManagementScript(action, db, p, { objectType: type }), database: db };
+            }
+            case 'P10': {
+                const db = this._requireDatabase(database);
+                const objectName = requiredObject('Trigger name');
+                const mode = choiceParam(p.mode, 'Mode', ['CREATE', 'DROP'], 'CREATE');
+                let definition = null;
+                if (mode === 'CREATE') {
+                    definition = await this._databaseService.getObjectDefinition(db, objectName);
+                    if (!definition) throw new Error(`No definition is available for ${objectName} (it may be encrypted or missing).`);
+                }
+                return { script: buildManagementScript('P10', db, p, { definition }), database: db };
+            }
+            case 'B6': {
+                const db = this._requireDatabase(database);
+                const rows = await this._rows(null, 'SELECT recovery_model_desc FROM sys.databases WHERE name = @database', { database: db });
+                const recoveryModel = rows[0] ? rows[0].recovery_model_desc : null;
+                return { script: buildManagementScript('B6', db, p, { recoveryModel }), database: null };
+            }
+            case 'B20': {
+                const db = this._requireDatabase(database);
+                const files = await this._rows(db, `
+                    SELECT name, physical_name, type_desc, size, max_size, growth, is_percent_growth
+                    FROM sys.database_files ORDER BY file_id`);
+                const optionsRows = await this._rows(db, `
+                    SELECT collation_name, compatibility_level, recovery_model_desc
+                    FROM sys.databases WHERE name = DB_NAME()`);
+                return { script: buildManagementScript('B20', db, p, { files, options: optionsRows[0] || {} }), database: null };
+            }
+            case 'I5': {
+                const db = this._requireDatabase(database);
+                const tableRaw = String(p.tableName == null ? '' : p.tableName).trim();
+                const indexName = String(p.indexName == null ? '' : p.indexName).trim();
+                if (!tableRaw) throw new Error('Table name is required.');
+                if (!indexName) throw new Error('Index name is required.');
+                const table = splitObjectName(tableRaw, 'Table name');
+                const lookup = { schema: table.schema, table: table.name, index: indexName };
+                const metaRows = await this._rows(db, `
+                    SELECT i.name AS index_name, i.type_desc, i.is_unique, i.is_primary_key, i.is_unique_constraint,
+                           i.has_filter, i.filter_definition, i.fill_factor, i.is_padded, i.ignore_dup_key,
+                           i.allow_row_locks, i.allow_page_locks,
+                           ds.name AS data_space, ds.type AS data_space_type, ds.is_default AS data_space_is_default,
+                           (SELECT MIN(p.data_compression_desc) FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id) AS compression_min,
+                           (SELECT MAX(p.data_compression_desc) FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id) AS compression_max,
+                           (SELECT COUNT(*) FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id) AS partition_count
+                    FROM sys.indexes i
+                    JOIN sys.tables t ON t.object_id = i.object_id
+                    JOIN sys.schemas s ON s.schema_id = t.schema_id
+                    LEFT JOIN sys.data_spaces ds ON ds.data_space_id = i.data_space_id
+                    WHERE s.name = @schema AND t.name = @table AND i.name = @index AND i.type > 0`, lookup);
+                if (!metaRows.length) throw new Error(`Index ${indexName} was not found on ${table.schema}.${table.name}.`);
+                const columnRows = await this._rows(db, `
+                    SELECT c.name AS column_name, ic.is_included_column, ic.is_descending_key, ic.key_ordinal, ic.index_column_id
+                    FROM sys.indexes i
+                    JOIN sys.tables t ON t.object_id = i.object_id
+                    JOIN sys.schemas s ON s.schema_id = t.schema_id
+                    JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                    JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                    WHERE s.name = @schema AND t.name = @table AND i.name = @index
+                    ORDER BY ic.is_included_column, ic.key_ordinal, ic.index_column_id`, lookup);
+                const meta = metaRows[0];
+                // A partition scheme is not scripted; a plain filegroup is, unless it is the default one.
+                const partitioned = String(meta.data_space_type || '').trim() === 'PS' || Number(meta.partition_count) > 1;
+                const onFileGroup = String(meta.data_space_type || '').trim() === 'FG' && Number(meta.data_space_is_default) !== 1;
+                const compressionVaries = meta.compression_min != null && meta.compression_min !== meta.compression_max;
+                const indexMeta = {
+                    schema: table.schema,
+                    table: table.name,
+                    name: indexName,
+                    type_desc: meta.type_desc,
+                    is_unique: Number(meta.is_unique) === 1,
+                    is_primary_key: Number(meta.is_primary_key) === 1,
+                    is_unique_constraint: Number(meta.is_unique_constraint) === 1,
+                    has_filter: Number(meta.has_filter) === 1,
+                    filter_definition: meta.filter_definition,
+                    fill_factor: meta.fill_factor,
+                    is_padded: Number(meta.is_padded) === 1,
+                    ignore_dup_key: Number(meta.ignore_dup_key) === 1,
+                    allow_row_locks: meta.allow_row_locks === undefined ? true : Number(meta.allow_row_locks) === 1,
+                    allow_page_locks: meta.allow_page_locks === undefined ? true : Number(meta.allow_page_locks) === 1,
+                    compression: compressionVaries ? null : (meta.compression_min || null),
+                    fileGroup: onFileGroup ? meta.data_space : null,
+                    partitioned: partitioned || compressionVaries,
+                    keyColumns: columnRows
+                        .filter(row => Number(row.is_included_column) === 0)
+                        .map(row => ({ name: row.column_name, descending: Number(row.is_descending_key) === 1 })),
+                    includedColumns: columnRows.filter(row => Number(row.is_included_column) === 1).map(row => row.column_name)
+                };
+                return { script: buildManagementScript('I5', db, p, { indexMeta }), database: db };
+            }
+            case 'M1':
+            case 'M3': {
+                const db = this._requireDatabase(database);
+                const tableRaw = String(p.tableName == null ? '' : p.tableName).trim();
+                const context = {};
+                if (!tableRaw) context.tables = await this._tables(db);
+                return { script: buildManagementScript(action, db, p, context), database: db };
+            }
+            default:
+                break;
+        }
+
+        // Server-level scripts: no database context needed.
+        if (['S6', 'S11', 'SEC2', 'SEC3', 'SEC4', 'SEC12'].includes(action)) {
+            return { script: buildManagementScript(action, database, p), database: null };
+        }
+
+        // Restores and attach name their own target; they need no selected database nor USE.
+        if (['B7', 'B8', 'B10', 'B15'].includes(action)) {
+            return { script: buildManagementScript(action, database, p), database: null };
+        }
+
+        // Database scripts name the database explicitly and must not USE it.
+        if (['B2', 'B4', 'B5', 'B12', 'B13', 'B14', 'B17', 'B18', 'B19'].includes(action)) {
+            const db = this._requireDatabase(database);
+            return { script: buildManagementScript(action, db, p), database: null };
+        }
+
+        // DBCC CHECKDB / UPDATEUSAGE / SHRINKDATABASE name the database themselves.
+        if (['M4', 'M6', 'M8'].includes(action)) {
+            const db = this._requireDatabase(database);
+            return { script: buildManagementScript(action, db, p), database: null };
+        }
+
+        // DBCC FREEPROCCACHE is server-wide.
+        if (action === 'M7') {
+            return { script: buildManagementScript(action, database, p), database: null };
+        }
+
+        // Everything else is database-scoped: the script runs in the selected database.
+        const db = this._requireDatabase(database);
+        return { script: buildManagementScript(action, db, p), database: db };
+    }
+
+    // === Reports ============================================================
+
+    async _report(action, database, params) {
+        return this._reports.run(action, database, params);
+    }
+}
+
+module.exports = ManagementHandlers;

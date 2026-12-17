@@ -4732,3 +4732,547 @@ table.fp-cols .fp-center { text-align: center; }
 .recent-facts { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin-bottom: 10px; }
 .recent-fact-label { display: inline-block; min-width: 72px; color: var(--vscode-descriptionForeground); }
 .recent-reveal { align-self: flex-start; margin-bottom: 6px; }
+
+/* === MANAGEMENT TAB === */
+/* The tab of the top bar: icon and label. The bar is tuned for a few tabs, so
+   when it is tight the label goes (its title and aria-label say it) and the
+   icon stays. */
+.tab-button[data-tab="management"] .codicon { margin-right: 5px; }
+
+@media (min-width: 769px) and (max-width: 1340px) {
+    .tab-button[data-tab="management"] .tab-button-label { display: none; }
+    .tab-button[data-tab="management"] .codicon { margin-right: 0; }
+}
+
+/* With the schema read from another connection (two more selects) the bar is
+   fuller: the label of the tab goes up to 1500px, the labels of the query
+   options up to 1340px, and the gaps tighten a little from 1100px. */
+@media (min-width: 769px) and (max-width: 1500px) {
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .tab-button-label { display: none; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .codicon { margin-right: 0; }
+}
+
+@media (min-width: 1181px) and (max-width: 1420px) {
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .query-option-label,
+    .app-toolbar:has(.schema-source-inline:not([hidden])) #explorerActiveTabLabel { display: none; }
+}
+
+@media (min-width: 1100px) and (max-width: 1180px) {
+    .app-toolbar:has(.schema-source-inline:not([hidden])) { gap: 4px 8px; --select-min: 56px; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] { padding-left: 6px; padding-right: 6px; }
+}
+
+/* Left: the catalog of actions grouped by object. Right: the rows of the
+   report that was run there. Nothing runs on the server from this tab. */
+.management-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(320px, 440px) 1fr;
+    gap: 10px;
+}
+
+.management-catalog-pane,
+.management-report-pane {
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--vscode-input-border);
+    border-radius: 4px;
+    background: var(--vscode-editor-background);
+    overflow: hidden;
+}
+
+.management-toolbar {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+
+.management-filter {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: auto;
+    margin: 0;
+    padding: 4px 6px;
+    font-size: 12px;
+}
+
+.management-db-label {
+    flex: 0 1 auto;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.management-db-label.missing {
+    font-style: italic;
+}
+
+/* How the catalogue is read: grouped by object, category or type; reports and/or scripts. */
+.management-views {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+
+.management-segment,
+.management-kind {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+}
+
+.management-views-label {
+    margin-right: 6px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-segment-btn {
+    width: auto;
+    height: 22px;
+    margin: 0;
+    padding: 0 10px;
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--vscode-foreground);
+    background: transparent;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border));
+}
+
+.mgmt-segment-btn + .mgmt-segment-btn { border-left-width: 0; }
+.mgmt-segment-btn:first-of-type { border-radius: 3px 0 0 3px; }
+.mgmt-segment-btn:last-of-type { border-radius: 0 3px 3px 0; }
+.mgmt-segment-btn:hover { background: var(--vscode-list-hoverBackground); }
+
+.mgmt-segment-btn.active {
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+    border-color: var(--vscode-button-background);
+}
+
+.management-kind select {
+    width: auto;
+    height: 22px;
+    margin: 0;
+    padding: 0 6px;
+    font-size: 11px;
+}
+
+/* Where an action comes from, shown when it is not under its own object group. */
+.mgmt-origin {
+    display: none;
+    margin-top: 2px;
+    font-size: 10px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.management-catalog[data-mode="category"] .mgmt-origin,
+.management-catalog[data-mode="type"] .mgmt-origin { display: block; }
+
+.management-notice {
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--vscode-descriptionForeground);
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+
+.management-catalog {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 0;
+}
+
+.mgmt-group[hidden] { display: none; }
+
+.mgmt-group {
+    border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border));
+}
+
+.mgmt-group:last-child { border-bottom: none; }
+
+.mgmt-group-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+}
+
+.mgmt-group-title:hover { background: var(--vscode-list-hoverBackground); }
+
+.mgmt-group-count {
+    padding: 0 6px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: normal;
+    line-height: 16px;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+}
+
+.mgmt-group-actions {
+    display: flex;
+    flex-direction: column;
+}
+
+.mgmt-action {
+    padding: 5px 10px 7px 22px;
+    border-left: 2px solid transparent;
+}
+
+.mgmt-action:hover { background: var(--vscode-list-hoverBackground); }
+
+.mgmt-action.active {
+    border-left-color: var(--vscode-focusBorder);
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+}
+
+.mgmt-action.active .mgmt-action-desc,
+.mgmt-action.active .mgmt-code,
+.mgmt-action.active .mgmt-param-label { color: inherit; opacity: 0.85; }
+
+.mgmt-action.flash { animation: mgmt-flash 1.2s ease-out; }
+
+@keyframes mgmt-flash {
+    from { background: var(--vscode-editor-findMatchHighlightBackground); }
+    to { background: transparent; }
+}
+
+.mgmt-action-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 6px;
+}
+
+.mgmt-code {
+    flex: 0 0 auto;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mgmt-kind {
+    flex: 0 0 auto;
+    padding: 0 5px;
+    font-size: 10px;
+    line-height: 15px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+}
+
+.mgmt-kind-report { color: var(--vscode-textLink-foreground); }
+.mgmt-kind-script { color: var(--vscode-editorWarning-foreground, #cca700); }
+.mgmt-action.active .mgmt-kind { color: inherit; }
+
+.mgmt-action-desc {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--vscode-descriptionForeground);
+}
+
+/* The parameters of an action sit on a two-column grid: a closed list, a number or a date takes
+   half a row, a name, an object or a path the whole row, and the button closes the form on the
+   right. Every control has the same height, so the columns and the baselines line up. */
+.mgmt-params {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: end;
+    gap: 6px 8px;
+    margin-top: 6px;
+}
+
+.mgmt-param {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+    font-size: 11px;
+    font-weight: normal;
+}
+
+.mgmt-param.wide { grid-column: 1 / -1; }
+
+.mgmt-param-label {
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-param[hidden] { display: none; }
+
+.mgmt-control { width: 100%; min-width: 0; }
+
+.mgmt-param input,
+.mgmt-param select {
+    box-sizing: border-box;
+    width: 100%;
+    height: 24px;
+    margin: 0;
+    padding: 0 6px;
+    font-size: 12px;
+}
+
+/* Numbers and dates line up on their digits. */
+.mgmt-param input[data-mask="integer"] { text-align: right; }
+.mgmt-param input[data-mask="integer"],
+.mgmt-param input[data-mask="datetime"] { font-variant-numeric: tabular-nums; }
+
+.mgmt-param select:disabled { opacity: 0.6; }
+
+.mgmt-file-field {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.mgmt-file-field input { flex: 1 1 auto; min-width: 0; }
+
+.mgmt-browse-btn {
+    box-sizing: border-box;
+    flex: 0 0 auto;
+    width: auto;
+    height: 24px;
+    margin: 0;
+    padding: 0 8px;
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+    border: 1px solid var(--vscode-button-border, transparent);
+}
+
+.mgmt-browse-btn:hover { background: var(--vscode-button-secondaryHoverBackground); }
+
+.mgmt-param.invalid input,
+.mgmt-param.invalid select {
+    outline: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+}
+
+.mgmt-param.invalid .mgmt-param-label { color: var(--vscode-errorForeground); }
+
+.mgmt-action-error {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--vscode-errorForeground);
+}
+
+.mgmt-action-error[hidden] { display: none; }
+
+/* An action Azure SQL Database cannot run: kept in the list, greyed out and explained. */
+.mgmt-action.unavailable { opacity: 0.55; }
+
+.mgmt-action-unavailable {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--vscode-editorWarning-foreground, #cca700);
+}
+
+.mgmt-action-unavailable[hidden] { display: none; }
+
+.mgmt-run-btn {
+    box-sizing: border-box;
+    grid-column: 1 / -1;
+    justify-self: end;
+    width: auto;
+    min-width: 88px;
+    height: 24px;
+    margin: 0;
+    padding: 0 14px;
+    font-size: 12px;
+}
+
+.mgmt-action.active .mgmt-run-btn {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.mgmt-action.active .mgmt-run-btn:hover { background: var(--vscode-button-hoverBackground); }
+
+.management-report-head {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+
+.management-report-title {
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.management-report-actions {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.mgmt-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    margin: 0;
+    padding: 2px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.mgmt-btn[hidden] { display: none; }
+
+.management-report-note {
+    flex-shrink: 0;
+    padding: 4px 12px 0;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.management-report-note:empty { display: none; }
+.management-report-note.error { color: var(--vscode-errorForeground); }
+.management-report-note.success { color: var(--vscode-testing-iconPassed, #2e9e44); }
+
+.management-report-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px;
+}
+
+.management-empty {
+    max-width: 620px;
+    margin: 0;
+    padding: 8px 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--vscode-descriptionForeground);
+}
+
+.management-error {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--vscode-errorForeground);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.mgmt-section { margin-bottom: 18px; }
+.mgmt-section:last-child { margin-bottom: 0; }
+
+.mgmt-section-title {
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mgmt-section-count {
+    margin-left: 4px;
+    font-size: 11px;
+    font-weight: normal;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--vscode-input-border);
+    border-radius: 3px;
+}
+
+.mgmt-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.mgmt-table th,
+.mgmt-table td {
+    padding: 4px 8px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-widget-border));
+}
+
+.mgmt-table th {
+    color: var(--vscode-descriptionForeground);
+    font-weight: 600;
+    white-space: normal;
+}
+
+.mgmt-table td {
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.mgmt-table tbody tr:last-child td { border-bottom: none; }
+.mgmt-table tbody tr:hover { background: var(--vscode-list-hoverBackground); }
+
+.mgmt-empty-cell {
+    color: var(--vscode-descriptionForeground);
+    font-style: italic;
+    text-align: center;
+}
+
+.mgmt-link {
+    width: auto;
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--vscode-textLink-foreground);
+    background: none;
+    border: none;
+    text-decoration: underline;
+    cursor: pointer;
+    text-align: left;
+}
+
+.mgmt-link:hover {
+    color: var(--vscode-textLink-activeForeground);
+    background: none;
+}
+
+@media (max-width: 860px) {
+    .management-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(180px, 42%) 1fr;
+    }
+}
+

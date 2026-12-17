@@ -34,6 +34,7 @@ class MessageHandler {
                 if (message.success && window.compareManager) window.compareManager.reset();
                 if (message.success && window.recentChanges) window.recentChanges.reset();
                 if (message.success && window.dataCompareManager) window.dataCompareManager.reset();
+                if (message.success && window.managementManager) window.managementManager.reset();
                 if (this.connectionStatus.onConnectionStatus(message)) {
                     // Land directly on Query after every successful connection -
                     // Explorer (and its indexing) is opt-in, see TabManager.
@@ -355,6 +356,22 @@ class MessageHandler {
                 if (window.compareManager) window.compareManager.onScript(message);
                 break;
 
+            case 'managementReportResult':
+                if (window.managementManager) window.managementManager.onReportResult(message);
+                break;
+
+            case 'managementError':
+                if (window.managementManager) window.managementManager.onError(message);
+                break;
+
+            case 'managementOptionsResult':
+                if (window.managementManager) window.managementManager.onOptionsResult(message);
+                break;
+
+            case 'managementPickedFile':
+                if (window.managementManager) window.managementManager.onPickedFile(message);
+                break;
+
             case 'compareExported':
                 if (window.compareManager) window.compareManager.onExported(message);
                 break;
@@ -568,6 +585,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const compareManager = new CompareManager();
     const recentChanges = new RecentChanges();
     const dataCompareManager = new DataCompareManager();
+    const managementManager = new ManagementManager();
 
     const messageHandler = new MessageHandler(
         connectionStatus,
@@ -595,6 +613,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.compareManager = compareManager;
     window.recentChanges = recentChanges;
     window.dataCompareManager = dataCompareManager;
+    window.managementManager = managementManager;
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;

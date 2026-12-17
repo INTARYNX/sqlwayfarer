@@ -46,6 +46,7 @@ const RecentHandlers = require('./handlers/RecentHandlers');
 const QueryFileHandlers = require('./handlers/QueryFileHandlers');
 const ExportHandlers = require('./handlers/ExportHandlers');
 const ScriptHandlers = require('./handlers/ScriptHandlers');
+const ManagementHandlers = require('./handlers/ManagementHandlers');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
@@ -160,6 +161,13 @@ class SqlWayfarerPanel {
         // The instance tree is always the connection the queries run on - never a schema source -
         // since what it deletes or renames is done there.
         this._instanceScript = new ScriptHandlers(post, new ScriptGeneratorService(this._connectionManager, this._targetDatabaseService));
+        // The Management tab works on the connection the queries run on: reports are read-only,
+        // scripts are only text written to a new query tab (never run from here).
+        this._management = new ManagementHandlers(post, {
+            connectionManager: this._connectionManager,
+            databaseService: this._targetDatabaseService,
+            scriptGeneratorService: new ScriptGeneratorService(this._connectionManager, this._targetDatabaseService)
+        });
         this._recent = new RecentHandlers(post, { connectionManager: this._connectionManager });
         this._compare = new CompareHandlers(post, {
             connectionManager: this._connectionManager,
@@ -266,6 +274,35 @@ class SqlWayfarerPanel {
         panel.iconPath = vscode.Uri.joinPath(extensionUri, 'icon.png');
 
         return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName);
+    }
+
+    // Native file picker for a Management parameter (backup path, restore
+    // file, MDF/LDF...). The chosen path goes back to the field, still editable.
+    async _pickManagementFile(message) {
+        const defaultUri = message.defaultPath ? vscode.Uri.file(message.defaultPath) : undefined;
+        const filters = message.filters && typeof message.filters === 'object' ? message.filters : undefined;
+        const options = {
+            ...(message.title ? { title: message.title } : {}),
+            ...(defaultUri ? { defaultUri } : {}),
+            ...(filters ? { filters } : {})
+        };
+        let uri = null;
+        try {
+            if (message.mode === 'save') {
+                uri = await vscode.window.showSaveDialog({ ...options, saveLabel: 'Use this path' });
+            } else {
+                uri = await vscode.window.showOpenDialog({ ...options, canSelectFiles: true, canSelectFolders: false, canSelectMany: false });
+            }
+        } catch {
+            uri = null;
+        }
+        this.post({
+            command: 'managementPickedFile',
+            requestId: message.requestId,
+            action: message.action,
+            param: message.param,
+            path: uri ? uri.fsPath : null
+        });
     }
 
     post(message) {
@@ -632,6 +669,12 @@ class SqlWayfarerPanel {
             // Script generator
             case 'generateScript':              await this._script.handleGenerateScript(message.database, message.objectName, message.objectType, message.scriptType, message.preview); break;
 
+            // Management tab: read-only reports and scripts written to a new query
+            case 'managementReport':            await this._management.handleReport(message.action, message.database, message.params, message.requestId); break;
+            case 'managementScript':            await this._management.handleScript(message.action, message.database, message.params); break;
+            case 'managementOptions':           await this._management.handleOptions(message.database, message.requests, message.requestId); break;
+            case 'managementPickFile':          await this._pickManagementFile(message); break;
+
             // Write footprint (tables read/written by an object, trigger cascades included)
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;
             case 'getFootprintDoc':             await this._footprint.handleGetFootprintDoc(message.database, message.tableNames); break;
@@ -702,6 +745,8 @@ class SqlWayfarerPanel {
         html = html.replace('{{COMPARE_MANAGER_URI}}',      u('webview', 'compareManager.js'));
         html = html.replace('{{RECENT_CHANGES_URI}}',       u('webview', 'recentChanges.js'));
         html = html.replace('{{DATA_COMPARE_MANAGER_URI}}',  u('webview', 'dataCompareManager.js'));
+        html = html.replace('{{MANAGEMENT_CATALOG_URI}}',     u('webview', 'managementCatalog.js'));
+        html = html.replace('{{MANAGEMENT_MANAGER_URI}}',     u('webview', 'managementManager.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
         html = html.replace('{{INDEX_STATS_VIEW_URI}}',     u('webview', 'indexStatsView.js'));
