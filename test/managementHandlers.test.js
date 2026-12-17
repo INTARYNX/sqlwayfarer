@@ -24,6 +24,8 @@ function paramsFor(action) {
 		stopAt: '2026-12-17T10:00:00',
 		folder: 'C:\\Backups',
 		databaseFilter: 'Demo',
+		queryId: '12',
+		planId: '34',
 		standbyFile: 'C:\\Data\\Demo.standby',
 		option: 'max degree of parallelism',
 		value: '4',
@@ -84,9 +86,9 @@ function paramsFor(action) {
 }
 
 // Nothing the Management tab reads may modify the server. RESTORE is allowed
-// only in its three metadata forms; EXEC only for xp_dirtree (the listing of a folder); DECLARE and IF are the header of the
+// only in its three metadata forms; EXEC only for xp_dirtree (the listing of a folder) and sp_readerrorlog (reading the log); DECLARE and IF are the header of the
 // "Modified since" query.
-const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+master\.sys\.xp_dirtree\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
+const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+master\.(?:sys\.xp_dirtree|dbo\.sp_readerrorlog)\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
 
 function assertReadOnly(text, label) {
 	const withoutStrings = String(text).replace(/'(?:[^']|'')*'/g, "''");
@@ -669,7 +671,7 @@ suite('Management scripts', () => {
 	});
 
 	test('database-naming and server scripts carry no USE database, database-scoped ones do', async () => {
-		const noUse = new Set(['S6', 'S11', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'M4', 'M6', 'M7', 'M8']);
+		const noUse = new Set(['S6', 'S11', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'M4', 'M6', 'M7', 'M8']);
 		for (const action of ACTIONS.filter(item => item.kind === 'script')) {
 			const { handlers, last } = setup();
 			await handlers.handleScript(action.id, 'Demo', paramsFor(action));
@@ -689,7 +691,7 @@ suite('Management scripts', () => {
 			assert.strictEqual(message.command, 'scriptGenerated', id + ': ' + (message.message || ''));
 			assert.ok(message.script.length > 0, id);
 		}
-		for (const id of ['B2', 'B6', 'B20', 'T6', 'V5', 'P10', 'I5', 'SEC8', 'M4']) {
+		for (const id of ['B2', 'B6', 'B20', 'B23', 'B24', 'T6', 'V5', 'P10', 'I5', 'SEC8', 'M4']) {
 			const { handlers, last, connection } = setup();
 			await handlers.handleScript(id, null, paramsFor(BY_ID.get(id)));
 			assert.strictEqual(last().command, 'managementError', id);

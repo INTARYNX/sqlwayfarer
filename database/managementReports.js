@@ -4,6 +4,7 @@ const ScriptGeneratorService = require('./ScriptGeneratorService');
 const { splitObjectName, qualified, literal } = require('./managementScripts');
 const { readRecentChanges, buildRecentChangesQuery } = require('./recentChanges');
 const { setFromHeader, planRestores, buildRestoreScript } = require('./backupPlanner');
+const diagnostics = require('./managementDiagnostics');
 
 const {
     cleanRows,
@@ -224,6 +225,7 @@ class ManagementReports {
 
     async run(action, database, params) {
         const p = params || {};
+        if (diagnostics.DIAGNOSTIC_REPORTS.has(action)) return diagnostics.run(this, action, database, p);
         if (INSTANCE_ONLY_REPORTS.has(action)) await this.requireInstance(`Report ${action}`);
         switch (action) {
             // === Server =========================================================

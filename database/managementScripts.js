@@ -321,6 +321,35 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
         }
         case 'B20':
             return buildCreateDatabase(database, c);
+        case 'B23': {
+            const db = databaseName(database);
+            const mode = choice(p.mode, 'Action', ['ENABLE', 'DISABLE', 'CLEAR'], 'ENABLE');
+            if (mode === 'DISABLE') return `ALTER DATABASE ${db} SET QUERY_STORE = OFF;`;
+            if (mode === 'CLEAR') {
+                return warning('removes every query, plan and runtime statistic Query Store holds.', `ALTER DATABASE ${db} SET QUERY_STORE CLEAR;`);
+            }
+            const capture = choice(p.captureMode, 'Capture mode', ['AUTO', 'ALL', 'NONE'], 'AUTO');
+            const maxStorage = optionalInteger(p.maxStorageMb, 'Max storage (MB)', 10, 1048576) || 1000;
+            const staleDays = optionalInteger(p.staleDays, 'Keep (days)', 1, 365) || 30;
+            return `ALTER DATABASE ${db} SET QUERY_STORE = ON (
+    OPERATION_MODE = READ_WRITE,
+    QUERY_CAPTURE_MODE = ${capture},
+    MAX_STORAGE_SIZE_MB = ${maxStorage},
+    CLEANUP_POLICY = (STALE_QUERY_THRESHOLD_DAYS = ${staleDays}),
+    SIZE_BASED_CLEANUP_MODE = AUTO,
+    INTERVAL_LENGTH_MINUTES = 60
+);`;
+        }
+        case 'B24': {
+            const mode = choice(p.mode, 'Action', ['FORCE', 'UNFORCE'], 'FORCE');
+            const queryId = integer(p.queryId, 'Query id', 1, 2147483647);
+            const planId = integer(p.planId, 'Plan id', 1, 2147483647);
+            if (mode === 'UNFORCE') return `EXEC sys.sp_query_store_unforce_plan @query_id = ${queryId}, @plan_id = ${planId};`;
+            return warning(
+                'forcing a plan pins it for this query: it stays even when the data changes. Check the plan before forcing it, and unforce it when it no longer fits.',
+                `EXEC sys.sp_query_store_force_plan @query_id = ${queryId}, @plan_id = ${planId};`
+            );
+        }
 
         // === Table ==========================================================
         case 'T6': {

@@ -33,9 +33,24 @@ const MANAGEMENT_GROUPS = [
             { id: 'S7', label: 'Sessions and active requests', kind: 'report', priority: 'P2', description: 'Sessions, logins, host, program, database and current query.' },
             { id: 'S8', label: 'Blocking and waits', kind: 'report', priority: 'P2', description: 'Blocking chains, waiting tasks and locks.' },
             { id: 'S9', label: 'Linked servers', kind: 'report', priority: 'P3', description: 'Linked servers registered on the instance.' },
+            { id: 'S10', notOnAzureSql: true, label: 'Deadlocks (system_health)', kind: 'report', priority: 'P2', description: 'The deadlocks the system_health session recorded: who was the victim, the resource and the statement of each session.', params: [
+                { name: 'top', label: 'Rows', placeholder: '200', value: '200' }
+            ] },
             { id: 'S11', label: 'Kill a session', kind: 'script', priority: 'P3', description: 'KILL <spid>; the session and its transaction are ended when you run it.', params: [
                 { name: 'spid', label: 'SPID', placeholder: '62', required: true }
-            ] }
+            ] },
+            { id: 'S12', notOnAzureSql: true, label: 'Health check', kind: 'report', priority: 'P1', description: 'What needs a look: backups too old or missing, no log backup in FULL recovery, no recent CHECKDB, AUTO_CLOSE / AUTO_SHRINK, PAGE_VERIFY, virtual log files, default memory and parallelism settings.' },
+            { id: 'S13', label: 'SQL Server error log', kind: 'report', priority: 'P1', description: 'Reads the error log (sp_readerrorlog): the last hours, an archive number, a word to look for. Needs the right to read the log.', params: [
+                { name: 'hours', label: 'Last hours (0 = all)', placeholder: '24', value: '24' },
+                { name: 'log', label: 'Log number (0 = current)', placeholder: '0', value: '0' },
+                { name: 'search', label: 'Containing', placeholder: '(any text)' }
+            ] },
+            { id: 'S14', label: 'Wait statistics', kind: 'report', priority: 'P1', description: 'What the server waits for since it started, without the idle waits, with a short reading of the usual ones.', params: [
+                { name: 'top', label: 'Top', placeholder: '20', value: '20' }
+            ] },
+            { id: 'S15', notOnAzureSql: true, label: 'File I/O latency', kind: 'report', priority: 'P1', description: 'Reads, writes and average latency of every database file since the restart.' },
+            { id: 'S16', label: 'Memory', kind: 'report', priority: 'P2', description: 'Operating system and SQL Server memory, page life expectancy, memory grants and the largest memory clerks.' },
+            { id: 'S17', notOnAzureSql: true, label: 'tempdb usage', kind: 'report', priority: 'P2', description: 'Space by kind (user objects, internal objects, version store), tempdb files and the sessions that hold space.' }
         ]
     },
     {
@@ -119,7 +134,23 @@ const MANAGEMENT_GROUPS = [
                 { name: 'login', label: 'Login', placeholder: 'sa', required: true }
             ] },
             { id: 'B19', label: 'Drop database', kind: 'script', priority: 'P3', description: 'SINGLE_USER then DROP DATABASE; review before running.' },
-            { id: 'B20', label: 'Script CREATE DATABASE', kind: 'script', priority: 'P3', description: 'CREATE DATABASE with the current files and options, without data.' }
+            { id: 'B20', label: 'Script CREATE DATABASE', kind: 'script', priority: 'P3', description: 'CREATE DATABASE with the current files and options, without data.' },
+            { id: 'B22', label: 'Query Store', kind: 'report', priority: 'P1', description: 'State of Query Store, the costliest queries of the last hours and the plans of the queries that have several (SQL Server 2016+).', params: [
+                { name: 'hours', label: 'Last hours', placeholder: '24', value: '24' },
+                { name: 'sort', label: 'Sort by', type: 'select', value: 'DURATION', options: ['DURATION', 'CPU', 'READS', 'EXECUTIONS'] },
+                { name: 'top', label: 'Top', placeholder: '20', value: '20' }
+            ] },
+            { id: 'B23', label: 'Query Store: enable, disable, clear', kind: 'script', priority: 'P2', description: 'ALTER DATABASE … SET QUERY_STORE: turn it on with its limits, off, or clear what it holds.', params: [
+                { name: 'mode', label: 'Action', type: 'select', value: 'ENABLE', options: ['ENABLE', 'DISABLE', 'CLEAR'] },
+                { name: 'captureMode', label: 'Capture mode', type: 'select', value: 'AUTO', options: ['AUTO', 'ALL', 'NONE'] },
+                { name: 'maxStorageMb', label: 'Max storage (MB)', placeholder: '1000', value: '1000' },
+                { name: 'staleDays', label: 'Keep (days)', placeholder: '30', value: '30' }
+            ] },
+            { id: 'B24', label: 'Query Store: force or unforce a plan', kind: 'script', priority: 'P2', description: 'sp_query_store_force_plan / sp_query_store_unforce_plan for a query and a plan of the Query Store report.', params: [
+                { name: 'mode', label: 'Action', type: 'select', value: 'FORCE', options: ['FORCE', 'UNFORCE'] },
+                { name: 'queryId', label: 'Query id', placeholder: '12', required: true },
+                { name: 'planId', label: 'Plan id', placeholder: '34', required: true }
+            ] }
         ]
     },
     {
@@ -208,7 +239,10 @@ const MANAGEMENT_GROUPS = [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true },
                 { name: 'indexName', label: 'Index', placeholder: 'IX_Orders_Date', required: true },
                 { name: 'mode', label: 'Mode', type: 'select', value: 'DISABLE', options: ['DISABLE', 'ENABLE'] }
-            ] }
+            ] },
+            { id: 'I8', label: 'Unused indexes', kind: 'report', priority: 'P1', description: 'Nonclustered indexes no query has read since the instance started, with their size and the writes they cost.' },
+            { id: 'I9', label: 'Duplicate and overlapping indexes', kind: 'report', priority: 'P1', description: 'Indexes whose keys are the same as, or the start of, the keys of another index on the same table.' },
+            { id: 'I10', label: 'Foreign keys without an index', kind: 'report', priority: 'P1', description: 'Foreign keys no index starts with, and the CREATE INDEX that would serve them (Open in query).' }
         ]
     },
     {
@@ -290,6 +324,13 @@ const MANAGEMENT_GROUPS = [
             { id: 'M10', label: 'Show statistics histogram', kind: 'report', priority: 'P3', description: 'DBCC SHOW_STATISTICS: header, density and histogram.', params: [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true },
                 { name: 'statisticName', label: 'Statistic', placeholder: 'IX_Orders_Date', required: true }
+            ] },
+            { id: 'M11', label: 'Index maintenance by fragmentation', kind: 'report', priority: 'P1', description: 'The indexes above a fragmentation threshold, and the ALTER INDEX that fits each one: reorganize or rebuild (Open in query).', params: [
+                { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders (empty: all tables)' },
+                { name: 'reorganizeAbove', label: 'Reorganize above (%)', placeholder: '5', value: '5' },
+                { name: 'rebuildAbove', label: 'Rebuild above (%)', placeholder: '30', value: '30' },
+                { name: 'minPages', label: 'Minimum pages', placeholder: '1000', value: '1000' },
+                { name: 'online', label: 'Rebuild online', type: 'select', value: 'NO', options: ['NO', 'YES'] }
             ] }
         ]
     }
@@ -429,6 +470,21 @@ const PARAM_CONTROLS = {
     'M3.statisticName': { type: 'select', source: 'statistics', dependsOn: 'tableName', emptyLabel: '(all statistics)' },
     'M3.samplePercent': { type: 'number', min: 1, max: 100, step: 1, value: '50', when: { param: 'mode', equals: ['SAMPLE'] } },
     'M5.tableName': { type: 'select', source: 'tables' },
+    'S10.top': { type: 'number', min: 1, max: 1000, step: 1 },
+    'S13.hours': { type: 'number', min: 0, max: 8760, step: 1 },
+    'S13.log': { type: 'number', min: 0, max: 99, step: 1 },
+    'S14.top': { type: 'number', min: 1, max: 100, step: 1 },
+    'B22.hours': { type: 'number', min: 1, max: 8760, step: 1 },
+    'B22.top': { type: 'number', min: 1, max: 100, step: 1 },
+    'B23.maxStorageMb': { type: 'number', min: 10, max: 1048576, step: 1, when: { param: 'mode', equals: ['ENABLE'] } },
+    'B23.staleDays': { type: 'number', min: 1, max: 365, step: 1, when: { param: 'mode', equals: ['ENABLE'] } },
+    'B23.captureMode': { when: { param: 'mode', equals: ['ENABLE'] } },
+    'B24.queryId': { type: 'number', min: 1, max: 2147483647, step: 1 },
+    'B24.planId': { type: 'number', min: 1, max: 2147483647, step: 1 },
+    'M11.tableName': { type: 'select', source: 'tables', emptyLabel: '(all tables)' },
+    'M11.reorganizeAbove': { type: 'number', min: 1, max: 100, step: 1 },
+    'M11.rebuildAbove': { type: 'number', min: 1, max: 100, step: 1 },
+    'M11.minPages': { type: 'number', min: 1, max: 2147483647, step: 1 },
     'M8.targetPercent': { type: 'number', min: 0, max: 100, step: 1 },
     'M9.logicalName': { type: 'select', source: 'databaseFiles' },
     'M9.targetSizeMb': { type: 'number', min: 0, max: 2147483647, step: 1 },
@@ -482,10 +538,10 @@ const MANAGEMENT_CATEGORIES = [
 ];
 
 const CATEGORY_MEMBERS = {
-    config: ['S1', 'S5', 'S6', 'S9', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'P11', 'I7'],
-    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'B3', 'B16', 'T9', 'T10', 'I2', 'I3', 'I4', 'M10'],
+    config: ['S1', 'S5', 'S6', 'S9', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
+    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
     backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21'],
-    maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'V6', 'P7']
+    maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'V6', 'P7']
 };
 
 // What is not listed above: the SEC actions are security, the rest is the schema.
