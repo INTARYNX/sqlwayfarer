@@ -676,6 +676,7 @@ class SqlWayfarerPanel {
             case 'managementScript':            await this._management.handleScript(message.action, message.database, message.params); break;
             case 'managementOptions':           await this._management.handleOptions(message.database, message.requests, message.requestId); break;
             case 'managementPickFile':          await this._pickManagementFile(message); break;
+            case 'managementActivitySample':    await this._management.handleActivitySample(message.reset, message.requestId); break;
 
             // Write footprint (tables read/written by an object, trigger cascades included)
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;
@@ -748,6 +749,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{RECENT_CHANGES_URI}}',       u('webview', 'recentChanges.js'));
         html = html.replace('{{DATA_COMPARE_MANAGER_URI}}',  u('webview', 'dataCompareManager.js'));
         html = html.replace('{{MANAGEMENT_CATALOG_URI}}',     u('webview', 'managementCatalog.js'));
+        html = html.replace('{{MANAGEMENT_MONITOR_URI}}',     u('webview', 'managementMonitor.js'));
         html = html.replace('{{MANAGEMENT_MANAGER_URI}}',     u('webview', 'managementManager.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));

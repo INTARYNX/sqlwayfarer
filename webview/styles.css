@@ -4991,6 +4991,7 @@ table.fp-cols .fp-center { text-align: center; }
 
 .mgmt-kind-report { color: var(--vscode-textLink-foreground); }
 .mgmt-kind-script { color: var(--vscode-editorWarning-foreground, #cca700); }
+.mgmt-kind-live { color: var(--vscode-testing-iconPassed, #2e9e44); }
 .mgmt-action.active .mgmt-kind { color: inherit; }
 
 .mgmt-action-desc {
@@ -5155,6 +5156,8 @@ table.fp-cols .fp-center { text-align: center; }
     font-size: 11px;
     color: var(--vscode-descriptionForeground);
 }
+
+.mgmt-auto-refresh[hidden] { display: none; }
 
 .mgmt-auto-refresh select {
     width: auto;
@@ -5339,3 +5342,70 @@ table.fp-cols .fp-center { text-align: center; }
     }
 }
 
+/* === Activity monitor (live) ============================================== */
+
+.mgmt-monitor {
+    flex-shrink: 0;
+    padding: 8px 12px 0;
+}
+
+.mgmt-monitor[hidden] { display: none; }
+
+.mgmt-monitor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 11px;
+}
+
+.mgmt-monitor-live {
+    font-weight: 600;
+    color: var(--vscode-testing-iconPassed, #2e9e44);
+}
+
+.mgmt-monitor-meta {
+    flex: 1;
+    min-width: 0;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.mgmt-tile {
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--vscode-input-border);
+    border-radius: 3px;
+    color: var(--vscode-textLink-foreground);
+}
+
+.mgmt-tile-label {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-tile-value {
+    font-size: 16px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--vscode-foreground);
+}
+
+.mgmt-tile-curve {
+    display: block;
+    width: 100%;
+    height: 32px;
+    margin-top: 2px;
+}
+
+.mgmt-table td.mgmt-session-cell { white-space: nowrap; }
+
+@media (max-width: 900px) {
+    .mgmt-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

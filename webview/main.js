@@ -368,6 +368,10 @@ class MessageHandler {
                 if (window.managementManager) window.managementManager.onOptionsResult(message);
                 break;
 
+            case 'managementActivityResult':
+                if (window.managementManager) window.managementManager.onActivityResult(message);
+                break;
+
             case 'managementPickedFile':
                 if (window.managementManager) window.managementManager.onPickedFile(message);
                 break;

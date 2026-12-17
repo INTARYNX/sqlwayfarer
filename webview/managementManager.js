@@ -105,6 +105,7 @@ function groupActions(mode, catalog, categories) {
     if (mode === 'type') {
         return [
             { id: 'report', label: 'Reports', actions: actions.filter(action => action.kind === 'report').map(action => action.id) },
+            { id: 'live', label: 'Live', actions: actions.filter(action => action.kind === 'live').map(action => action.id) },
             { id: 'script', label: 'Scripts', actions: actions.filter(action => action.kind === 'script').map(action => action.id) }
         ];
     }
@@ -274,6 +275,7 @@ class ManagementManager {
             openQuery: document.getElementById('managementOpenQueryBtn'),
             openCompare: document.getElementById('managementOpenCompareBtn'),
             useLogical: document.getElementById('managementUseLogicalBtn'),
+            monitor: document.getElementById('managementMonitor'),
             refresh: document.getElementById('managementRefreshBtn'),
             autoRefresh: document.getElementById('managementAutoRefresh'),
             groupButtons: Array.from(document.querySelectorAll('.mgmt-segment-btn')),
@@ -307,6 +309,7 @@ class ManagementManager {
         // The actions on screen: only their option lists are read from the server.
         this.visibleActions = new Set();
 
+        this.monitor = new ActivityMonitor(this);
         this.buildCatalog();
         this.observeRows();
         this.el.filter.addEventListener('input', () => {
@@ -343,6 +346,14 @@ class ManagementManager {
         this.el.body.addEventListener('click', event => {
             const link = event.target.closest('.mgmt-link');
             if (!link) return;
+            if (link.dataset.kill !== undefined) {
+                this.killScript(link.dataset.kill);
+                return;
+            }
+            if (link.dataset.sql !== undefined) {
+                this.openSessionQuery(link.dataset.sql);
+                return;
+            }
             if (link.dataset.script !== undefined) {
                 this.openScriptLink(link.dataset.script);
                 return;
@@ -385,7 +396,7 @@ class ManagementManager {
         row.dataset.action = action.id;
         row.dataset.kind = action.kind;
         row.dataset.search = `${group.label} ${category ? category.label : ''} ${action.kind} ${action.id} ${action.label} ${action.description || ''}`.toLowerCase();
-        const kindLabel = action.kind === 'report' ? 'Report' : 'Script';
+        const kindLabel = { report: 'Report', live: 'Live', script: 'Script' }[action.kind] || 'Script';
         row.innerHTML = `
             <div class="mgmt-action-head">
                 <span class="mgmt-code">${escapeHtml(action.id)}</span>
@@ -407,10 +418,12 @@ class ManagementManager {
         button.type = 'button';
         button.className = 'mgmt-run-btn';
         button.dataset.action = action.id;
-        button.textContent = action.kind === 'report' ? 'Run report' : 'Script';
-        button.title = action.kind === 'report'
-            ? 'Run this read-only query and show its rows here'
-            : 'Write the T-SQL script in a new query tab - it is not run from here';
+        button.textContent = { report: 'Run report', live: 'Start', script: 'Script' }[action.kind] || 'Script';
+        button.title = {
+            report: 'Run this read-only query and show its rows here',
+            live: 'Sample the server every few seconds and show the activity here, in real time (read-only)',
+            script: 'Write the T-SQL script in a new query tab - it is not run from here'
+        }[action.kind] || '';
         form.appendChild(button);
         const error = document.createElement('div');
         error.className = 'mgmt-action-error';
@@ -1032,7 +1045,12 @@ class ManagementManager {
             return;
         }
         this.clearActionError(actionId);
+        if (action.kind === 'live') {
+            this.monitor.start(action);
+            return;
+        }
         if (action.kind === 'report') {
+            this.monitor.stop();
             this.requestId += 1;
             this.reportInFlight = true;
             if (!silent) {
@@ -1100,6 +1118,7 @@ class ManagementManager {
         this.el.openCompare.hidden = true;
         this.el.useLogical.hidden = true;
         this.el.refresh.hidden = true;
+        this.el.autoRefresh.closest('label').hidden = false;
         this.logicalFiles = null;
     }
 
@@ -1128,7 +1147,7 @@ class ManagementManager {
 
         this.el.openQuery.hidden = !report.sql;
         this.el.openCompare.hidden = !report.compareLink;
-        this.el.refresh.hidden = false;
+        this.el.refresh.hidden = !!report.live;
         if (this.activeAction === 'B9') {
             const files = sections.find(part => part.title === 'Files');
             const logical = files ? (files.rows || []).filter(row => row.logical_name) : [];
@@ -1175,6 +1194,10 @@ class ManagementManager {
         const textValue = cellText(value);
         const links = this.report && this.report.rowLink;
         const link = links && links.kind === 'selectDatabase' && links.column === column;
+        if (links && links.kind === 'session' && links.column === column && textValue !== '') {
+            const hasQuery = Object.prototype.hasOwnProperty.call(links.queries || {}, textValue);
+            return `<td class="mgmt-session-cell">${escapeHtml(textValue)} <button type="button" class="mgmt-link" data-kill="${escapeHtml(textValue)}" title="Write the KILL script of this session in a new query tab">Kill…</button>${hasQuery ? ` <button type="button" class="mgmt-link" data-sql="${escapeHtml(textValue)}" title="Open the text of its query in a new query tab">SQL</button>` : ''}</td>`;
+        }
         const scriptLink = links && links.kind === 'openScript' && links.column === column
             && Object.prototype.hasOwnProperty.call(links.scripts || {}, textValue);
         if (link) {
@@ -1292,6 +1315,45 @@ class ManagementManager {
             : appState.currentDatabase;
         const useLine = database && database !== runsOn ? `USE [${database.replace(/]/g, ']]')}]\nGO\n\n` : '';
         this.openText(useLine + this.report.sql);
+    }
+
+    // === Live reports ======================================================
+
+    // The pane is handed to the live action: its title, an empty grid, no auto refresh.
+    beginLive(action) {
+        this.activeAction = action.id;
+        this.report = null;
+        this.reportDatabase = null;
+        this.view = new Map();
+        this.viewAction = action.id;
+        this.el.autoRefresh.value = '0';
+        this.setAutoRefresh(0);
+        this.resetReportActions();
+        // The monitor samples by itself: the Auto refresh of the reports has no place here.
+        this.el.autoRefresh.closest('label').hidden = true;
+        this.el.title.textContent = `${action.id} — ${action.label}`;
+        this.setNote('');
+        this.el.body.innerHTML = '<p class="management-empty">Waiting for the first sample…</p>';
+    }
+
+    showLiveReport(report) {
+        this.report = report;
+        this.renderReport();
+    }
+
+    onActivityResult(message) {
+        this.monitor.onResult(message);
+    }
+
+    killScript(spid) {
+        this.setNote(`Writing the KILL script of session ${spid} in a new query tab…`, '');
+        vscode.postMessage({ command: 'managementScript', action: 'S11', database: appState.currentDatabase || null, params: { spid: String(spid) } });
+    }
+
+    openSessionQuery(spid) {
+        const links = this.report && this.report.rowLink;
+        const text = links && links.kind === 'session' && links.queries ? links.queries[spid] : null;
+        if (typeof text === 'string' && text) this.openText(text);
     }
 
     // A row of a report that carries its own script (B21: one restore path per row).

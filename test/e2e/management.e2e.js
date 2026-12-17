@@ -98,7 +98,7 @@ suite('e2e: the Management tab', function () {
 			await p.click('[data-tab=management]');
 			check(await p.isVisible('#managementTab') && !(await p.isVisible('#queryTab')), theme + ': the Management tab opens');
 			check((await p.locator('#managementCatalog .mgmt-group').count()) === 8, theme + ': eight groups of the inventory');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 116, theme + ': 116 actions');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 117, theme + ': 117 actions');
 			check((await p.locator('#managementDatabase').textContent()).includes('Demo'), theme + ': the selected database is shown');
 			const notice = await p.locator('.management-notice').textContent();
 			check(notice.includes('read-only') && notice.includes('nothing is executed'), theme + ': the notice says nothing runs from here');
@@ -111,12 +111,12 @@ suite('e2e: the Management tab', function () {
 			await p.fill('#managementFilter', 'backup');
 			await p.waitForTimeout(80);
 			const filtered = await p.locator('.mgmt-action:visible').count();
-			check(filtered > 0 && filtered < 116, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check(filtered > 0 && filtered < 117, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 1, theme + ': B4 matches "backup"');
 			check((await p.locator('.mgmt-action[data-action=S1]:visible').count()) === 0, theme + ': S1 is filtered out');
 			await p.fill('#managementFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('.mgmt-action:visible').count()) === 116, theme + ': clearing the filter shows every action again');
+			check((await p.locator('.mgmt-action:visible').count()) === 117, theme + ': clearing the filter shows every action again');
 
 			// S4 report
 			await clear();
@@ -432,6 +432,109 @@ suite('e2e: the Management tab', function () {
 			check.done();
 		});
 
+		test(theme + ': activity monitor (live): curves, processes, kill, pause, stop', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			const sent = () => p.evaluate(() => window.__sent.slice());
+			const samples = () => p.evaluate(() => window.__sent.filter(m => m.command === 'managementActivitySample'));
+			const sample = (at, cpu, extra) => Object.assign({
+				at, seconds: 5, cpu, batchesPerSecond: 120.5, diskMbPerSecond: 3.25, waitingTasks: 2, connections: 9,
+				waitTypes: [{ wait_type: 'LCK_M_X', tasks: 2, longest_ms: 1200 }],
+				files: [{ database_name: 'Sales', logical_name: 'Sales', type_desc: 'ROWS', read_mb_s: 2, write_mb_s: 1.25, reads: 40, writes: 20, avg_read_ms: 4.5, avg_write_ms: 1 }],
+				processes: [
+					{ session_id: 55, login_name: 'app', host_name: 'web1', program_name: 'api', database_name: 'Sales', status: 'suspended', command: 'UPDATE', wait_type: 'LCK_M_X', wait_ms: 1200, blocked_by: 60, blocking_count: 0, open_tran: 1, cpu_ms: 30, reads: 120, elapsed_ms: 1500, query_text: 'UPDATE dbo.Orders SET x = 1' },
+					{ session_id: 60, login_name: 'sa', host_name: 'ops', program_name: 'ssms', database_name: 'Sales', status: 'sleeping', command: null, wait_type: null, wait_ms: 0, blocked_by: null, blocking_count: 1, open_tran: 1, cpu_ms: 5, reads: 10, elapsed_ms: null, query_text: null }
+				]
+			}, extra || {});
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Sales' });
+			await p.click('[data-tab=management]');
+
+			check((await p.locator('.mgmt-action[data-action=S21] .mgmt-kind').textContent()) === 'Live', theme + ': the action is of the new kind, Live');
+			check((await p.locator('.mgmt-action[data-action=S21] .mgmt-run-btn').textContent()) === 'Start', theme + ': its button starts it');
+			check(await p.isHidden('#managementMonitor'), theme + ': no monitor before it is started');
+
+			await p.click('.mgmt-action[data-action=S21] .mgmt-run-btn');
+			await p.waitForTimeout(150);
+			let asked = await samples();
+			check(asked.length === 1 && asked[0].reset === true && typeof asked[0].requestId === 'number', theme + ': starting asks for a first sample, from nothing');
+			check(await p.isVisible('#managementMonitor') && (await p.locator('.mgmt-tile').count()) === 4, theme + ': four tiles are there');
+			await p.waitForTimeout(300);
+			check((await samples()).length === 1, theme + ': no new sample is asked while the first one is read');
+
+			await post({ command: 'managementActivityResult', requestId: asked[0].requestId, sample: sample('2026-12-17T10:00:05.000Z', null, { cpu: null, batchesPerSecond: null, diskMbPerSecond: null }) });
+			check((await p.locator('.mgmt-tile[data-metric=cpu] .mgmt-tile-value').textContent()) === '…', theme + ': the first sample has no rate yet');
+			check((await p.locator('.mgmt-tile[data-metric=waiting] .mgmt-tile-value').textContent()) === '2', theme + ': what is known is shown (waiting tasks)');
+			check((await p.locator('.mgmt-monitor-meta').textContent()).includes('9 connections') && (await p.locator('.mgmt-monitor-meta').textContent()).includes('10:00:05'), theme + ': the bar says connections and time');
+			check((await p.locator('#managementReportBody .mgmt-section').count()) === 3, theme + ': the processes, the waits and the disk are three grids');
+			check((await p.locator('#managementReportBody .mgmt-section-title').first().textContent()).includes('Processes'), theme + ': the processes come first');
+
+			// The next sample arrives when the timer asks for it.
+			await p.evaluate(() => window.managementManager.monitor.tick());
+			await p.waitForTimeout(100);
+			asked = await samples();
+			check(asked.length === 2 && asked[1].reset === false, theme + ': the next sample is asked without a reset');
+			await post({ command: 'managementActivityResult', requestId: asked[1].requestId, sample: sample('2026-12-17T10:00:10.000Z', 47.66) });
+			check((await p.locator('.mgmt-tile[data-metric=cpu] .mgmt-tile-value').textContent()) === '47.7 %', theme + ': CPU is a percentage');
+			check((await p.locator('.mgmt-tile[data-metric=batches] .mgmt-tile-value').textContent()) === '120.5 /s', theme + ': batches per second');
+			check((await p.locator('.mgmt-tile[data-metric=disk] .mgmt-tile-value').textContent()) === '3.25 MB/s', theme + ': disk in MB per second');
+			const points = await p.getAttribute('.mgmt-tile[data-metric=cpu] polyline', 'points');
+			check(typeof points === 'string' && points.split(' ').length === 1 && points.startsWith('120,'), theme + ': the curve has its point on the right edge (' + points + ')');
+
+			// A stale answer is ignored.
+			await post({ command: 'managementActivityResult', requestId: 999, sample: sample('2026-12-17T10:00:15.000Z', 99) });
+			check((await p.locator('.mgmt-tile[data-metric=cpu] .mgmt-tile-value').textContent()) === '47.7 %', theme + ': an answer to an old request changes nothing');
+
+			// The processes: Kill writes a script, SQL opens the text.
+			check((await p.locator('#managementReportBody tbody tr').first().locator('.mgmt-session-cell').textContent()).includes('55'), theme + ': a process row starts with its session id');
+			check((await p.locator('[data-kill]').count()) === 2 && (await p.locator('[data-sql]').count()) === 1, theme + ': Kill on every process, SQL where there is a query');
+			await p.evaluate(() => { window.__sent.length = 0; });
+			await p.click('[data-kill="60"]');
+			await p.waitForTimeout(100);
+			const kill = (await sent()).find(m => m.command === 'managementScript');
+			check(kill && kill.action === 'S11' && kill.params.spid === '60' && kill.database === 'Sales', theme + ': Kill writes the KILL script of that session (' + JSON.stringify(kill) + ')');
+			await p.click('[data-sql="55"]');
+			await p.waitForTimeout(150);
+			check(await p.isVisible('#queryTab') && (await p.evaluate(() => window.queryManager.input.value)).includes('UPDATE dbo.Orders SET x = 1'), theme + ': SQL opens the text of the query');
+			await p.click('[data-tab=management]');
+
+			// Pause stops the sampling, Resume takes it up again.
+			await p.evaluate(() => { window.__sent.length = 0; });
+			await p.click('.mgmt-monitor-pause');
+			await p.evaluate(() => window.managementManager.monitor.tick());
+			await p.waitForTimeout(100);
+			check((await samples()).length === 0 && (await p.locator('.mgmt-monitor-pause').textContent()) === 'Resume', theme + ': paused, no sample is asked');
+			await p.click('.mgmt-monitor-pause');
+			await p.waitForTimeout(100);
+			asked = await samples();
+			check(asked.length === 1, theme + ': Resume asks for a sample at once');
+			await post({ command: 'managementActivityResult', requestId: asked[0].requestId, sample: sample('2026-12-17T10:00:20.000Z', 10) });
+
+			// An error stops it and says so.
+			await p.evaluate(() => window.managementManager.monitor.tick());
+			await p.waitForTimeout(100);
+			asked = await samples();
+			await post({ command: 'managementActivityResult', requestId: asked[asked.length - 1].requestId, error: 'VIEW SERVER STATE permission was denied' });
+			check((await p.locator('#managementReportNote').textContent()).includes('Activity monitor stopped: VIEW SERVER STATE'), theme + ': a failing sample stops the monitor and says why');
+			check(await p.isHidden('#managementMonitor'), theme + ': the curves are gone');
+
+			// Running a report takes the pane back.
+			await p.click('.mgmt-action[data-action=S21] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check(await p.isVisible('#managementMonitor'), theme + ': it can be started again');
+			await p.click('.mgmt-action[data-action=S1] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check(await p.isHidden('#managementMonitor'), theme + ': running a report stops the monitor');
+			const before = (await samples()).length;
+			await p.evaluate(() => window.managementManager.monitor.tick());
+			check((await samples()).length === before, theme + ': and nothing is sampled any more');
+
+			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
 		test(theme + ': report grid: sort, filter, copy, CSV, refresh', async () => {
 			const check = checker();
 			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
@@ -522,14 +625,16 @@ suite('e2e: the Management tab', function () {
 			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
 			check((await p.locator('.mgmt-group[data-group=backup] .mgmt-action[data-action=B4]').count()) === 1, theme + ': by category: B4 is under Backup & restore');
 			check((await p.locator('.mgmt-group[data-group=config] .mgmt-action[data-action=S6]').count()) === 1, theme + ': by category: S6 is under Configuration');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 116, theme + ': by category: every action is there once (116)');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 117, theme + ': by category: every action is there once (117)');
 			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-origin').textContent()).includes('Database'), theme + ': by category: an action says which object it belongs to');
 			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Keep\\Demo.bak', theme + ': what was typed in a field survives the change of view');
 
 			// By type, then the kind filter.
 			await p.click('.mgmt-segment-btn[data-group=type]');
-			check(await titles() === JSON.stringify(['Reports', 'Scripts']), theme + ': by type: Reports and Scripts');
+			check(await titles() === JSON.stringify(['Reports', 'Live', 'Scripts']), theme + ': by type: Reports, Live and Scripts');
 			check((await p.locator('.mgmt-group[data-group=report] .mgmt-action[data-kind=script]').count()) === 0, theme + ': by type: no script under Reports');
+			await p.selectOption('#managementKindFilter', 'live');
+			check(await titles() === JSON.stringify(['Live']) && (await p.locator('.mgmt-action:visible').count()) === 1, theme + ': Show: Live leaves the real-time monitor alone');
 			await p.selectOption('#managementKindFilter', 'script');
 			check(await titles() === JSON.stringify(['Scripts']), theme + ': Show: Scripts hides the Reports group');
 			check((await p.locator('.mgmt-action[data-kind=report]:visible').count()) === 0, theme + ': Show: Scripts hides every report');

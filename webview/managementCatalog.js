@@ -33,6 +33,7 @@ const MANAGEMENT_GROUPS = [
             { id: 'S7', label: 'Sessions and active requests', kind: 'report', priority: 'P2', description: 'Sessions, logins, host, program, database and current query.' },
             { id: 'S8', label: 'Blocking and waits', kind: 'report', priority: 'P2', description: 'Blocking chains, waiting tasks and locks.' },
             { id: 'S9', label: 'Linked servers', kind: 'report', priority: 'P3', description: 'Linked servers registered on the instance.' },
+            { id: 'S21', notOnAzureSql: true, label: 'Activity monitor (real time)', kind: 'live', priority: 'P1', description: 'Samples the server every few seconds: CPU, batches per second, disk and waiting tasks as curves, then the processes (with Kill and the text of their query), what they wait for and the disk by file. Read-only; Kill only writes a script.' },
             { id: 'S18', notOnAzureSql: true, label: 'Script CREATE linked server', kind: 'script', priority: 'P2', description: 'sp_addlinkedserver and the login mapping: each login with its own credentials, or one remote SQL login with a password placeholder.', params: [
                 { name: 'name', label: 'Linked server', placeholder: 'REMOTE01', required: true },
                 { name: 'dataSource', label: 'Data source', placeholder: 'remote-host\\instance', required: true },
@@ -612,7 +613,7 @@ const MANAGEMENT_CATEGORIES = [
 
 const CATEGORY_MEMBERS = {
     config: ['S1', 'S5', 'S6', 'S9', 'S18', 'S19', 'S20', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
-    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
+    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S21', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
     backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21', 'B25'],
     maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'B26', 'B27', 'B28', 'V6', 'P7']
 };

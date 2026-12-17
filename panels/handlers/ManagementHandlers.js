@@ -2,6 +2,7 @@
 
 const { buildManagementScript, splitObjectName } = require('../../database/managementScripts');
 const ManagementReports = require('../../database/managementReports');
+const { ActivitySampler } = require('../../database/managementActivity');
 const { choiceParam } = ManagementReports;
 
 // === Management handler ====================================================
@@ -17,6 +18,19 @@ class ManagementHandlers {
         this._databaseService = databaseService;
         this._scriptGeneratorService = scriptGeneratorService;
         this._reports = new ManagementReports({ connectionManager, databaseService });
+        this._activity = new ActivitySampler(this._reports);
+    }
+
+    // One sample of the live Activity monitor: the sampler keeps the previous counters, so the rates
+    // are the difference with the last sample. `reset` starts again from nothing.
+    async handleActivitySample(reset, requestId) {
+        try {
+            if (reset) this._activity.reset();
+            const sample = await this._activity.sample();
+            this._post({ command: 'managementActivityResult', requestId, sample });
+        } catch (error) {
+            this._post({ command: 'managementActivityResult', requestId, error: error.message });
+        }
     }
 
     async handleReport(action, database, params, requestId) {

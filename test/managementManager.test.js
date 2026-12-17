@@ -13,8 +13,8 @@ suite('Management catalogue', () => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 35, P2: 53, P3: 28 });
-		assert.strictEqual(actions.length, 116);
+		assert.deepStrictEqual(byPriority, { P1: 36, P2: 53, P3: 28 });
+		assert.strictEqual(actions.length, 117);
 		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
@@ -30,7 +30,7 @@ suite('Management catalogue', () => {
 		for (const action of actions) {
 			assert.ok(!ids.has(action.id), 'duplicate ' + action.id);
 			ids.add(action.id);
-			assert.ok(['report', 'script'].includes(action.kind), action.id);
+			assert.ok(['report', 'live', 'script'].includes(action.kind), action.id);
 			assert.ok(typeof action.label === 'string' && action.label.length > 0, action.id);
 			assert.ok(typeof action.description === 'string' && action.description.length > 0, action.id);
 		}
@@ -126,7 +126,7 @@ suite('Management catalogue', () => {
 
 	test('the actions Azure SQL Database cannot run are flagged, and the risky options are opt-in', () => {
 		const flagged = [...actionById.values()].filter(action => action.notOnAzureSql).map(action => action.id);
-		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S18', 'S19', 'S20', 'S10', 'S12', 'S15', 'S17', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25', 'SEC18']);
+		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S21', 'S18', 'S19', 'S20', 'S10', 'S12', 'S15', 'S17', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25', 'SEC18']);
 		for (const id of ['B7', 'B8']) {
 			const replace = actionById.get(id).params.find(param => param.name === 'replace');
 			assert.deepStrictEqual(replace.options, ['NO', 'YES'], id);
@@ -261,7 +261,8 @@ suite('Management views', () => {
 
 	test('by type the reports and the scripts are apart; by category what an action is for decides', () => {
 		const byType = new Map(groupActions('type', MANAGEMENT_GROUPS, MANAGEMENT_CATEGORIES).map(group => [group.label, group.actions]));
-		assert.deepStrictEqual([...byType.keys()], ['Reports', 'Scripts']);
+		assert.deepStrictEqual([...byType.keys()], ['Reports', 'Live', 'Scripts']);
+		assert.deepStrictEqual(byType.get('Live'), ['S21']);
 		assert.ok(byType.get('Reports').every(id => actionById.get(id).kind === 'report'));
 		assert.ok(byType.get('Scripts').every(id => actionById.get(id).kind === 'script'));
 		const category = id => actionById.get(id).category;

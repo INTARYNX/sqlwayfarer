@@ -66,6 +66,7 @@ export default [{
             InstanceTree: "readonly",
             CompareManager: "readonly",
             ManagementManager: "readonly",
+            ActivityMonitor: "readonly",
             MANAGEMENT_GROUPS: "readonly",
             MANAGEMENT_CATEGORIES: "readonly",
             RecentChanges: "readonly",
