@@ -22,6 +22,8 @@ function paramsFor(action) {
 		logicalLog: 'Demo_log',
 		logPath: 'C:\\Data\\Demo_log.ldf',
 		stopAt: '2026-12-17T10:00:00',
+		folder: 'C:\\Backups',
+		databaseFilter: 'Demo',
 		standbyFile: 'C:\\Data\\Demo.standby',
 		option: 'max degree of parallelism',
 		value: '4',
@@ -82,9 +84,9 @@ function paramsFor(action) {
 }
 
 // Nothing the Management tab reads may modify the server. RESTORE is allowed
-// only in its three metadata forms; DECLARE and IF are the header of the
+// only in its three metadata forms; EXEC only for xp_dirtree (the listing of a folder); DECLARE and IF are the header of the
 // "Modified since" query.
-const FORBIDDEN = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|EXEC|EXECUTE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
+const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+master\.sys\.xp_dirtree\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
 
 function assertReadOnly(text, label) {
 	const withoutStrings = String(text).replace(/'(?:[^']|'')*'/g, "''");
@@ -105,6 +107,9 @@ function fakeConnection() {
 		const text = String(sql);
 		if (text.includes("SERVERPROPERTY('ServerName')")) {
 			return { recordset: [{ server_name: 'srv', product_version: '16.0.1000.6', edition: 'Developer Edition', version_text: 'Microsoft SQL Server 2022' }] };
+		}
+		if (text.includes('xp_dirtree')) {
+			return { recordset: [{ subdirectory: 'Demo_full.bak', depth: 1, file: 1 }, { subdirectory: 'notes.txt', depth: 1, file: 1 }] };
 		}
 		if (text.includes('RESTORE HEADERONLY')) {
 			return { recordset: [{
@@ -283,6 +288,32 @@ suite('Management reports', () => {
 			for (const batch of connection.batches) assertReadOnly(batch, action.id);
 			assert.strictEqual(connection.writes, 0, action.id + ' attempted a write');
 		}
+	});
+
+	test('B21 lists the backup files of a folder, reads their headers and opens a script per restore path', async () => {
+		const { handlers, last, connection } = setup();
+		await handlers.handleReport('B21', null, { folder: 'C:\\Backups', recursive: 'YES' }, 3);
+		const report = last().report;
+		assert.deepStrictEqual(report.sections.map(part => part.title), ['Restore paths', 'Backups found', 'Files skipped']);
+		const plans = report.sections[0].rows;
+		assert.strictEqual(plans.length, 1);
+		assert.strictEqual(plans[0].plan, 'Plan 1');
+		assert.strictEqual(plans[0].database, 'Demo');
+		assert.strictEqual(report.rowLink.kind, 'openScript');
+		assert.strictEqual(report.rowLink.column, 'plan');
+		assert.ok(report.rowLink.scripts['Plan 1'].includes("FROM DISK = N'C:\\Backups\\Demo_full.bak'"));
+		// notes.txt is not a backup file: its header is never read.
+		const headerReads = connection.executed.filter(query => String(query.sql).includes('RESTORE HEADERONLY'));
+		assert.deepStrictEqual(headerReads.map(query => query.params.path), ['C:\\Backups\\Demo_full.bak']);
+		assert.strictEqual(report.sections[2].rows.length, 0);
+	});
+
+	test('B21 needs a folder, and only accepts a stop-at instant in the date and time form', async () => {
+		const { handlers, last } = setup();
+		await handlers.handleReport('B21', null, { folder: '' }, 1);
+		assert.ok(/Backup folder is required/.test(last().error));
+		await handlers.handleReport('B21', null, { folder: 'C:\\Backups', stopAt: 'yesterday' }, 2);
+		assert.ok(/Stop at must be/.test(last().error));
 	});
 
 	test('S1 maps the server properties and the DMV row', async () => {

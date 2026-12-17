@@ -42,6 +42,26 @@ const S2_REPORT = {
 	sql: 'SELECT d.name, d.state_desc\nFROM sys.databases d;'
 };
 
+const B21_REPORT = {
+	sections: [{
+		title: 'Restore paths',
+		columns: ['plan', 'database', 'chain', 'restore_from', 'restore_to'],
+		rows: [
+			{ plan: 'Plan 1', database: 'Demo', chain: 'Full', restore_from: '2026-12-11 01:00:00', restore_to: '2026-12-11 01:00:00' },
+			{ plan: 'Plan 2', database: 'Demo', chain: 'Full + 1 log', restore_from: '2026-12-11 01:00:00', restore_to: '2026-12-11 02:00:00' }
+		]
+	}],
+	rowLink: {
+		kind: 'openScript',
+		column: 'plan',
+		scripts: {
+			'Plan 1': "USE [master];\nGO\nRESTORE DATABASE [Demo]\nFROM DISK = N'D:\\Backups\\full2.bak'\nWITH FILE = 1, RECOVERY, STATS = 10;\nGO",
+			'Plan 2': "USE [master];\nGO\nRESTORE DATABASE [Demo]\nFROM DISK = N'D:\\Backups\\full2.bak'\nWITH FILE = 1, NORECOVERY, STATS = 10;\nGO\nRESTORE LOG [Demo]\nFROM DISK = N'D:\\Backups\\log4.trn'\nWITH FILE = 1, RECOVERY, STATS = 10;\nGO"
+		}
+	},
+	sql: "EXEC master.sys.xp_dirtree N'D:\\Backups', 0, 1;"
+};
+
 const B16_REPORT = {
 	sections: [{
 		title: 'Changes',
@@ -78,7 +98,7 @@ suite('e2e: the Management tab', function () {
 			await p.click('[data-tab=management]');
 			check(await p.isVisible('#managementTab') && !(await p.isVisible('#queryTab')), theme + ': the Management tab opens');
 			check((await p.locator('#managementCatalog .mgmt-group').count()) === 8, theme + ': eight groups of the inventory');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 89, theme + ': 89 actions');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 90, theme + ': 90 actions');
 			check((await p.locator('#managementDatabase').textContent()).includes('Demo'), theme + ': the selected database is shown');
 			const notice = await p.locator('.management-notice').textContent();
 			check(notice.includes('read-only') && notice.includes('nothing is executed'), theme + ': the notice says nothing runs from here');
@@ -91,12 +111,12 @@ suite('e2e: the Management tab', function () {
 			await p.fill('#managementFilter', 'backup');
 			await p.waitForTimeout(80);
 			const filtered = await p.locator('.mgmt-action:visible').count();
-			check(filtered > 0 && filtered < 89, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check(filtered > 0 && filtered < 90, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 1, theme + ': B4 matches "backup"');
 			check((await p.locator('.mgmt-action[data-action=S1]:visible').count()) === 0, theme + ': S1 is filtered out');
 			await p.fill('#managementFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('.mgmt-action:visible').count()) === 89, theme + ': clearing the filter shows every action again');
+			check((await p.locator('.mgmt-action:visible').count()) === 90, theme + ': clearing the filter shows every action again');
 
 			// S4 report
 			await clear();
@@ -174,6 +194,21 @@ suite('e2e: the Management tab', function () {
 			await p.waitForTimeout(150);
 			check(await p.isVisible('#compareTab'), theme + ': "Open in Compare" switches to the Compare tab');
 			check((await p.locator('#managementReportTitle').textContent()).includes('Recent schema changes'), theme + ': the report title stays on B16');
+
+			// B21 report: a row is a restore path, and clicking it opens its script
+			await p.click('[data-tab=management]');
+			await p.fill('.mgmt-action[data-action=B21] [data-param=folder]', 'D:\\Backups');
+			await clear();
+			await p.click('.mgmt-action[data-action=B21] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const b21Request = (await sent()).filter(m => m.command === 'managementReport').pop();
+			check(b21Request.command === 'managementReport' && b21Request.action === 'B21' && b21Request.params.folder === 'D:\\Backups' && b21Request.params.recursive === 'YES', theme + ': B21 sends the folder, subfolders included by default');
+			await post({ command: 'managementReportResult', action: 'B21', database: 'Sales', requestId: b21Request.requestId, report: B21_REPORT });
+			check((await p.locator('#managementReportBody .mgmt-link[data-script]').count()) === 2, theme + ': every restore path is a link');
+			await p.click('#managementReportBody .mgmt-link[data-script="Plan 2"]');
+			await p.waitForTimeout(150);
+			check(await p.isVisible('#queryTab'), theme + ': a restore path opens the Query tab');
+			check((await editorText()).includes('RESTORE LOG [Demo]') && !(await editorText()).includes('USE [Sales]'), theme + ': the script of the path is in the editor, as it is (' + JSON.stringify(await editorText()) + ')');
 
 			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
 			await p.close();
@@ -420,7 +455,7 @@ suite('e2e: the Management tab', function () {
 			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
 			check((await p.locator('.mgmt-group[data-group=backup] .mgmt-action[data-action=B4]').count()) === 1, theme + ': by category: B4 is under Backup & restore');
 			check((await p.locator('.mgmt-group[data-group=config] .mgmt-action[data-action=S6]').count()) === 1, theme + ': by category: S6 is under Configuration');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 89, theme + ': by category: every action is there once (89)');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 90, theme + ': by category: every action is there once (90)');
 			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-origin').textContent()).includes('Database'), theme + ': by category: an action says which object it belongs to');
 			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Keep\\Demo.bak', theme + ': what was typed in a field survives the change of view');
 

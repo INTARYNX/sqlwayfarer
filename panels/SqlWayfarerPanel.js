@@ -290,6 +290,8 @@ class SqlWayfarerPanel {
         try {
             if (message.mode === 'save') {
                 uri = await vscode.window.showSaveDialog({ ...options, saveLabel: 'Use this path' });
+            } else if (message.mode === 'folder') {
+                uri = await vscode.window.showOpenDialog({ ...options, canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Use this folder' });
             } else {
                 uri = await vscode.window.showOpenDialog({ ...options, canSelectFiles: true, canSelectFolders: false, canSelectMany: false });
             }

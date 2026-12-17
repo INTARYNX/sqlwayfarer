@@ -288,7 +288,12 @@ class ManagementManager {
         });
         this.el.body.addEventListener('click', event => {
             const link = event.target.closest('.mgmt-link');
-            if (!link || !link.dataset.database) return;
+            if (!link) return;
+            if (link.dataset.script !== undefined) {
+                this.openScriptLink(link.dataset.script);
+                return;
+            }
+            if (!link.dataset.database) return;
             if (window.explorerManager && typeof window.explorerManager.selectDatabase === 'function') {
                 window.explorerManager.selectDatabase(link.dataset.database);
                 this.setNote(`Selected database ${link.dataset.database}.`, 'success');
@@ -506,7 +511,7 @@ class ManagementManager {
             browse.dataset.action = action.id;
             browse.dataset.param = param.name;
             browse.textContent = 'Browse...';
-            browse.title = def.file.mode === 'save' ? 'Choose where to save' : 'Choose a file';
+            browse.title = def.file.mode === 'save' ? 'Choose where to save' : (def.file.mode === 'folder' ? 'Choose a folder' : 'Choose a file');
             group.appendChild(field);
             group.appendChild(browse);
             host.appendChild(group);
@@ -854,7 +859,7 @@ class ManagementManager {
         const cached = this.optionCache.get(this.optionKey('paths', database, ''));
         const paths = this.paths || (cached && cached.paths) || null;
         const defaultPath = buildDefaultPath(def.file, values, paths, database);
-        const mode = def.file.mode === 'save' ? 'save' : 'open';
+        const mode = def.file.mode === 'save' || def.file.mode === 'folder' ? def.file.mode : 'open';
         this.fileRequestId += 1;
         vscode.postMessage({
             command: 'managementPickFile',
@@ -1030,8 +1035,12 @@ class ManagementManager {
                         const value = row[column];
                         const textValue = value === null || value === undefined ? '' : String(value);
                         const link = report.rowLink && report.rowLink.kind === 'selectDatabase' && report.rowLink.column === column;
+                        const scriptLink = report.rowLink && report.rowLink.kind === 'openScript' && report.rowLink.column === column
+                            && Object.prototype.hasOwnProperty.call(report.rowLink.scripts || {}, textValue);
                         if (link) {
                             html.push(`<td><button type="button" class="mgmt-link" data-database="${escapeHtml(textValue)}" title="Select this database in the toolbar">${escapeHtml(textValue)}</button></td>`);
+                        } else if (scriptLink) {
+                            html.push(`<td><button type="button" class="mgmt-link" data-script="${escapeHtml(textValue)}" title="Open the T-SQL script of this path in a new query tab">${escapeHtml(textValue)}</button></td>`);
                         } else {
                             html.push(`<td>${escapeHtml(textValue)}</td>`);
                         }
@@ -1070,7 +1079,20 @@ class ManagementManager {
             ? window.queryManager.targetDatabase()
             : appState.currentDatabase;
         const useLine = database && database !== runsOn ? `USE [${database.replace(/]/g, ']]')}]\nGO\n\n` : '';
-        const text = useLine + this.report.sql;
+        this.openText(useLine + this.report.sql);
+    }
+
+    // A row of a report that carries its own script (B21: one restore path per row).
+    openScriptLink(key) {
+        const links = this.report && this.report.rowLink;
+        const script = links && links.kind === 'openScript' && links.scripts ? links.scripts[key] : null;
+        if (typeof script !== 'string' || !script) return;
+        this.openText(script);
+        this.setNote(`The script of ${key} is open in a new query tab: read it before running it.`, 'success');
+    }
+
+    openText(text) {
+        if (window.tabManager) window.tabManager.switchTab('query');
         if (window.queryManager && window.queryManager.openScriptInNewTab) window.queryManager.openScriptInNewTab(text);
         else if (window.queryManager) window.queryManager.setQueryText(text);
     }

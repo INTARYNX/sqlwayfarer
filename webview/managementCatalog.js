@@ -85,6 +85,15 @@ const MANAGEMENT_GROUPS = [
                 { name: 'standbyFile', label: 'Standby file', placeholder: 'D:\\Backups\\MyDb_standby.tuf' }
             ] },
             { id: 'B11', notOnAzureSql: true, label: 'Backup history', kind: 'report', priority: 'P2', description: 'msdb backup sets of this database: type, dates, size, media.' },
+            { id: 'B21', notOnAzureSql: true, label: 'Restore paths from a backup folder', kind: 'report', priority: 'P1', description: 'Reads the headers of the backup files of a folder (subfolders too) and lists the restore chains they allow: full, differential, then the log backups without a gap. Click a plan to open its script.', params: [
+                { name: 'folder', label: 'Backup folder', placeholder: 'D:\\Backups', required: true },
+                { name: 'recursive', label: 'Subfolders', type: 'select', value: 'YES', options: ['YES', 'NO'] },
+                { name: 'databaseFilter', label: 'Only this database', placeholder: '(every database found)' },
+                { name: 'target', label: 'Restore as', placeholder: '(same name)' },
+                { name: 'stopAt', label: 'Stop at', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'recovery', label: 'Recovery', type: 'select', value: 'RECOVERY', options: ['RECOVERY', 'NORECOVERY'] },
+                { name: 'replace', label: 'Replace existing', type: 'select', value: 'NO', options: ['NO', 'YES'] }
+            ] },
             { id: 'B12', label: 'Restrict access', kind: 'script', priority: 'P2', description: 'SINGLE_USER or RESTRICTED_USER with ROLLBACK IMMEDIATE.', params: [
                 { name: 'mode', label: 'Mode', type: 'select', value: 'SINGLE_USER', options: ['SINGLE_USER', 'RESTRICTED_USER'] }
             ] },
@@ -334,6 +343,8 @@ const PARAM_CONTROLS = {
     'B9.path': { file: { mode: 'open', filters: { 'Backup files': ['bak', 'trn'] }, defaultDir: 'backup' } },
     'B10.path': { file: { mode: 'open', filters: { 'Backup files': ['trn', 'bak'] }, defaultDir: 'backup' } },
     'B10.stopAt': { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+    'B21.folder': { file: { mode: 'folder', defaultDir: 'backup' } },
+    'B21.stopAt': { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
     'B10.standbyFile': {
         required: true,
         when: { param: 'recovery', equals: ['STANDBY'] },
@@ -443,7 +454,7 @@ for (const group of MANAGEMENT_GROUPS) {
 // 'integer' and a `file` parameter a 'path'; the names below are 'identifier'.
 
 const IDENTIFIER_PARAMS = [
-    'B7.target', 'B8.target', 'B10.target', 'B8.logicalData', 'B8.logicalLog', 'B15.databaseName',
+    'B7.target', 'B8.target', 'B10.target', 'B21.target', 'B21.databaseFilter', 'B8.logicalData', 'B8.logicalLog', 'B15.databaseName',
     'B17.newName', 'T8.newName', 'V7.newName', 'P8.newName', 'SEC2.loginName', 'SEC8.userName', 'SEC9.roleName'
 ];
 
@@ -473,7 +484,7 @@ const MANAGEMENT_CATEGORIES = [
 const CATEGORY_MEMBERS = {
     config: ['S1', 'S5', 'S6', 'S9', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'P11', 'I7'],
     monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'B3', 'B16', 'T9', 'T10', 'I2', 'I3', 'I4', 'M10'],
-    backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15'],
+    backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21'],
     maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'V6', 'P7']
 };
 

@@ -13,8 +13,8 @@ suite('Management catalogue', () => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 22, P2: 41, P3: 26 });
-		assert.strictEqual(actions.length, 89);
+		assert.deepStrictEqual(byPriority, { P1: 23, P2: 41, P3: 26 });
+		assert.strictEqual(actions.length, 90);
 		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
@@ -64,8 +64,8 @@ suite('Management catalogue', () => {
 					}
 				}
 				if (def.file) {
-					assert.ok(['open', 'save'].includes(def.file.mode), label);
-					assert.ok(def.file.filters && typeof def.file.filters === 'object', label);
+					assert.ok(['open', 'save', 'folder'].includes(def.file.mode), label);
+					if (def.file.mode !== 'folder') assert.ok(def.file.filters && typeof def.file.filters === 'object', label);
 				}
 				if (def.type === 'number') {
 					assert.ok(typeof def.min === 'number' && typeof def.max === 'number' && def.min <= def.max, label);
@@ -127,7 +127,7 @@ suite('Management catalogue', () => {
 
 	test('the actions Azure SQL Database cannot run are flagged, and the risky options are opt-in', () => {
 		const flagged = [...actionById.values()].filter(action => action.notOnAzureSql).map(action => action.id);
-		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15']);
+		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15']);
 		for (const id of ['B7', 'B8']) {
 			const replace = actionById.get(id).params.find(param => param.name === 'replace');
 			assert.deepStrictEqual(replace.options, ['NO', 'YES'], id);
