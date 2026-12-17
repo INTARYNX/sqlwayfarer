@@ -371,6 +371,31 @@ suite('Management scripts: maintenance', () => {
 	});
 });
 
+suite('Management scripts: linked servers', () => {
+	test('S18 adds the linked server and maps the logins, quoted, with the password left as a placeholder', () => {
+		const current = buildManagementScript('S18', null, { name: "RE'MOTE", dataSource: 'host\\inst', provider: 'MSOLEDBSQL' });
+		assert.ok(current.includes("sp_addlinkedserver @server = N'RE''MOTE', @srvproduct = N'', @provider = N'MSOLEDBSQL', @datasrc = N'host\\inst';"));
+		assert.ok(current.includes("sp_addlinkedsrvlogin @rmtsrvname = N'RE''MOTE', @useself = N'True';"));
+		assert.ok(!current.includes("rpc out"));
+		const sql = buildManagementScript('S18', null, { name: 'R', dataSource: 'h', auth: 'SQL', remoteUser: 'u', rpcOut: 'YES' });
+		assert.ok(sql.includes("@useself = N'False', @locallogin = NULL, @rmtuser = N'u', @rmtpassword = N'<replace with the password>'"));
+		assert.ok(sql.includes("@optname = N'rpc out', @optvalue = N'true'"));
+		assert.ok(sql.endsWith("-- Then test it: EXEC sp_testlinkedserver N'R';"));
+		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: 'h', auth: 'SQL' }), 'Remote login is required');
+		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: '' }), 'Data source is required');
+		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: 'h', provider: 'EVIL' }), 'Provider must be one of');
+	});
+
+	test('S19 tests the linked server and answers one row, S20 drops it with a warning', () => {
+		const test = buildManagementScript('S19', null, { name: 'R' });
+		assert.ok(test.includes("EXEC sp_testlinkedserver N'R';") && test.includes('BEGIN CATCH') && test.includes('ERROR_MESSAGE()'));
+		const drop = buildManagementScript('S20', null, { name: 'R' });
+		assert.ok(drop.startsWith('-- Warning:'));
+		assert.ok(drop.endsWith("EXEC master.dbo.sp_dropserver @server = N'R', @droplogins = N'droplogins';"));
+		rejects(() => buildManagementScript('S20', null, {}), 'Linked server is required');
+	});
+});
+
 suite('Management scripts: database files', () => {
 	test('B26 adds a data file to a filegroup or a log file, with defaults for the sizes', () => {
 		const data = buildManagementScript('B26', 'Demo', { kind: 'DATA', logicalName: 'Demo_2', path: 'D:\\Data\\Demo_2.ndf', sizeMb: '512', maxSizeMb: '10240', growthMb: '128', fileGroup: 'SECONDARY' });

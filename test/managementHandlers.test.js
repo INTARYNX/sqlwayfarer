@@ -24,6 +24,8 @@ function paramsFor(action) {
 		stopAt: '2026-12-17T10:00:00',
 		folder: 'C:\\Backups',
 		databaseFilter: 'Demo',
+		name: 'REMOTE01',
+		dataSource: 'remote-host',
 		queryId: '12',
 		planId: '34',
 		standbyFile: 'C:\\Data\\Demo.standby',
@@ -618,6 +620,7 @@ suite('Management option lists', () => {
 	const respondOptions = sql => {
 		const text = String(sql);
 		if (text.includes('FROM sys.databases')) return { recordset: [{ name: 'master' }, { name: 'Demo' }] };
+		if (text.includes('FROM sys.servers WHERE is_linked = 1')) return { recordset: [{ name: 'REMOTE01' }] };
 		if (text.includes('FROM sys.configurations')) return { recordset: [{ name: 'max degree of parallelism', current_value: 0 }] };
 		if (text.includes("SERVERPROPERTY('InstanceDefaultBackupPath')")) return { recordset: [{ backup_path: 'C:\\Backups', data_path: 'C:\\Data', log_path: 'C:\\Logs' }] };
 		if (text.includes('sys.fn_builtin_permissions')) return { recordset: [{ name: 'SELECT' }, { name: 'EXECUTE' }] };
@@ -653,7 +656,7 @@ suite('Management option lists', () => {
 	test('every server-fed list returns options or a clear error without writing', async () => {
 		const { handlers, posts, connection } = optionSetup();
 		const requests = [
-			['databases', null], ['serverOptions', null], ['paths', null], ['logins', null], ['serverRoles', null],
+			['databases', null], ['serverOptions', null], ['paths', null], ['logins', null], ['linkedServers', null], ['serverRoles', null],
 			['objectPermissions', null], ['tables', null], ['views', null], ['procedures', null], ['functions', null],
 			['modules', null], ['triggers', null], ['schemas', null], ['databaseFiles', null], ['objects', null],
 			['databaseRoles', null], ['userDefinedRoles', null], ['databaseUsers', null], ['databasePrincipals', null],
@@ -722,7 +725,7 @@ suite('Management scripts', () => {
 	});
 
 	test('database-naming and server scripts carry no USE database, database-scoped ones do', async () => {
-		const noUse = new Set(['S6', 'S11', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'B28', 'M4', 'M6', 'M7', 'M8']);
+		const noUse = new Set(['S6', 'S11', 'S18', 'S19', 'S20', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'B28', 'M4', 'M6', 'M7', 'M8']);
 		for (const action of ACTIONS.filter(item => item.kind === 'script')) {
 			const { handlers, last } = setup();
 			await handlers.handleScript(action.id, 'Demo', paramsFor(action));

@@ -209,7 +209,7 @@ function headerLabel(column) {
 }
 
 // Option lists that do not depend on the selected database: one cache entry serves every database.
-const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'serverRoles', 'objectPermissions', 'engine']);
+const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'engine']);
 // A list read from the server stays valid this long; after that it is read again when its action is on screen.
 const OPTION_TTL_MS = 5 * 60 * 1000;
 // SERVERPROPERTY('EngineEdition') of Azure SQL Database.

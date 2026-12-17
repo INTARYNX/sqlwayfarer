@@ -116,6 +116,10 @@ class ManagementHandlers {
                 const edition = rows[0] ? Number(rows[0].engine_edition) : NaN;
                 return { engineEdition: Number.isFinite(edition) ? edition : null };
             }
+            case 'linkedServers': {
+                const rows = await this._rows(null, 'SELECT name FROM sys.servers WHERE is_linked = 1 ORDER BY name');
+                return { options: this._optionRows(rows) };
+            }
             case 'logins': {
                 const rows = await this._rows(null, `
                     SELECT name FROM sys.server_principals
@@ -467,7 +471,7 @@ class ManagementHandlers {
         }
 
         // Server-level scripts: no database context needed.
-        if (['S6', 'S11', 'SEC2', 'SEC3', 'SEC4', 'SEC12'].includes(action)) {
+        if (['S6', 'S11', 'S18', 'S19', 'S20', 'SEC2', 'SEC3', 'SEC4', 'SEC12'].includes(action)) {
             return { script: buildManagementScript(action, database, p), database: null };
         }
 

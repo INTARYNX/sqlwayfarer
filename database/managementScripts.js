@@ -340,6 +340,34 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
     INTERVAL_LENGTH_MINUTES = 60
 );`;
         }
+        case 'S18': {
+            const name = required(p.name, 'Linked server name');
+            const dataSource = required(p.dataSource, 'Data source');
+            const provider = choice(p.provider, 'Provider', ['MSOLEDBSQL', 'MSOLEDBSQL19', 'SQLNCLI11', 'MSDASQL'], 'MSOLEDBSQL');
+            const auth = choice(p.auth, 'Login', ['CURRENT', 'SQL'], 'CURRENT');
+            const rpcOut = choice(p.rpcOut, 'RPC out', ['NO', 'YES'], 'NO') === 'YES';
+            const server = literal(name);
+            const lines = [
+                `EXEC master.dbo.sp_addlinkedserver @server = ${server}, @srvproduct = N'', @provider = ${literal(provider)}, @datasrc = ${literal(dataSource)};`
+            ];
+            if (auth === 'SQL') {
+                const remoteUser = required(p.remoteUser, 'Remote login');
+                lines.push(`-- Replace the password placeholder before running.\nEXEC master.dbo.sp_addlinkedsrvlogin @rmtsrvname = ${server}, @useself = N'False', @locallogin = NULL, @rmtuser = ${literal(remoteUser)}, @rmtpassword = N'<replace with the password>';`);
+            } else {
+                lines.push(`-- Each login connects with its own credentials (Windows authentication needs delegation between the servers).\nEXEC master.dbo.sp_addlinkedsrvlogin @rmtsrvname = ${server}, @useself = N'True';`);
+            }
+            if (rpcOut) lines.push(`EXEC master.dbo.sp_serveroption @server = ${server}, @optname = N'rpc out', @optvalue = N'true';`);
+            lines.push(`-- Then test it: EXEC sp_testlinkedserver ${server};`);
+            return lines.join('\n');
+        }
+        case 'S19': {
+            const server = literal(required(p.name, 'Linked server'));
+            return `BEGIN TRY\n    EXEC sp_testlinkedserver ${server};\n    SELECT ${server} AS linked_server, N'Connection succeeded' AS result;\nEND TRY\nBEGIN CATCH\n    SELECT ${server} AS linked_server, ERROR_MESSAGE() AS result;\nEND CATCH;`;
+        }
+        case 'S20': {
+            const server = literal(required(p.name, 'Linked server'));
+            return warning('drops the linked server and its login mappings.', `EXEC master.dbo.sp_dropserver @server = ${server}, @droplogins = N'droplogins';`);
+        }
         case 'B26': {
             const db = databaseName(database);
             const kind = choice(p.kind, 'File kind', ['DATA', 'LOG'], 'DATA');
