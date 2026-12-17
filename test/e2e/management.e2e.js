@@ -1,0 +1,459 @@
+const { loadPlaywright, openPage, checker } = require('./harness');
+
+const playwright = loadPlaywright();
+
+const S4_REPORT = {
+	sections: [{
+		title: 'Queries',
+		columns: ['execution_count', 'total_cpu_ms', 'avg_cpu_ms', 'query_text'],
+		rows: [{ execution_count: 12, total_cpu_ms: 34.5, avg_cpu_ms: 2.88, query_text: 'SELECT * FROM dbo.Orders' }]
+	}],
+	note: 'Cached plans of the instance.',
+	sql: 'SELECT TOP (20) qs.execution_count\nFROM sys.dm_exec_query_stats qs;'
+};
+
+const B9_REPORT = {
+	sections: [
+		{ title: 'Headers', columns: ['database_name', 'backup_type'], rows: [{ database_name: 'Demo', backup_type: 1 }] },
+		{
+			title: 'Files',
+			columns: ['logical_name', 'physical_name', 'type'],
+			rows: [
+				{ logical_name: 'Demo', physical_name: 'C:\Data\Demo.mdf', type: 'D' },
+				{ logical_name: 'Demo_log', physical_name: 'C:\Data\Demo_log.ldf', type: 'L' }
+			]
+		},
+		{ title: 'Verification', columns: ['verification'], rows: [{ verification: 'Backup set is valid.' }] }
+	],
+	note: 'These statements only read the backup file; no database is restored.',
+	sql: "RESTORE HEADERONLY FROM DISK = N'C:\\Backups\\Demo.bak';"
+};
+
+const S2_REPORT = {
+	sections: [{
+		title: 'Databases',
+		columns: ['name', 'state_desc', 'recovery_model_desc', 'compatibility_level', 'data_mb', 'log_mb'],
+		rows: [
+			{ name: 'Demo', state_desc: 'ONLINE', recovery_model_desc: 'FULL', compatibility_level: 160, data_mb: 16.5, log_mb: 8 },
+			{ name: 'Sales', state_desc: 'ONLINE', recovery_model_desc: 'SIMPLE', compatibility_level: 150, data_mb: 120.25, log_mb: 32 }
+		]
+	}],
+	rowLink: { kind: 'selectDatabase', column: 'name' },
+	sql: 'SELECT d.name, d.state_desc\nFROM sys.databases d;'
+};
+
+const B16_REPORT = {
+	sections: [{
+		title: 'Changes',
+		columns: ['kind', 'schema', 'name', 'status', 'modified'],
+		rows: [{ kind: 'table', schema: 'dbo', name: 'Orders', status: 'altered', modified: '2026-12-17 09:31:00' }]
+	}],
+	compareLink: true,
+	note: 'Since 2026-12-17 09:00:00 (server time 2026-12-17 10:00:00).',
+	sql: "DECLARE @since datetime = DATEADD(MINUTE, -60, GETDATE());\nSELECT 1;"
+};
+
+suite('e2e: the Management tab', function () {
+	this.timeout(120000);
+	let browser;
+	suiteSetup(async function () {
+		if (!playwright) this.skip();
+		browser = await playwright.chromium.launch();
+	});
+	suiteTeardown(async () => { if (browser) await browser.close(); });
+
+	for (const theme of ['dark', 'light']) {
+		test(theme + ': catalogue, filter, reports, links, MOVE restore and script', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 });
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			const sent = () => p.evaluate(() => window.__sent.slice());
+			const clear = () => p.evaluate(() => { window.__sent.length = 0; });
+			const last = async () => { const s = await sent(); return s[s.length - 1]; };
+			const editorText = () => p.evaluate(() => window.queryManager.input.value);
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Demo' });
+			await clear();
+
+			await p.click('[data-tab=management]');
+			check(await p.isVisible('#managementTab') && !(await p.isVisible('#queryTab')), theme + ': the Management tab opens');
+			check((await p.locator('#managementCatalog .mgmt-group').count()) === 8, theme + ': eight groups of the inventory');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 89, theme + ': 89 actions');
+			check((await p.locator('#managementDatabase').textContent()).includes('Demo'), theme + ': the selected database is shown');
+			const notice = await p.locator('.management-notice').textContent();
+			check(notice.includes('read-only') && notice.includes('nothing is executed'), theme + ': the notice says nothing runs from here');
+			check((await p.locator('.mgmt-action[data-action=S4] .mgmt-kind').textContent()) === 'Report', theme + ': S4 is a report');
+			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-kind').textContent()) === 'Script', theme + ': B4 is a script');
+			check((await p.locator('.mgmt-action[data-action=S4] .mgmt-kind').getAttribute('class')).includes('mgmt-kind-report'), theme + ': the report badge is coloured');
+			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-kind').getAttribute('class')).includes('mgmt-kind-script'), theme + ': the script badge is coloured');
+
+			// Filter
+			await p.fill('#managementFilter', 'backup');
+			await p.waitForTimeout(80);
+			const filtered = await p.locator('.mgmt-action:visible').count();
+			check(filtered > 0 && filtered < 89, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check((await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 1, theme + ': B4 matches "backup"');
+			check((await p.locator('.mgmt-action[data-action=S1]:visible').count()) === 0, theme + ': S1 is filtered out');
+			await p.fill('#managementFilter', '');
+			await p.waitForTimeout(80);
+			check((await p.locator('.mgmt-action:visible').count()) === 89, theme + ': clearing the filter shows every action again');
+
+			// S4 report
+			await clear();
+			await p.click('.mgmt-action[data-action=S4] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const s4Request = await last();
+			check(s4Request.command === 'managementReport' && s4Request.action === 'S4' && s4Request.database === 'Demo', theme + ': the report request names S4 and the database');
+			check(s4Request.params.top === '20' && s4Request.params.sort === 'CPU', theme + ': the default parameters are sent');
+			check(typeof s4Request.requestId === 'number' && s4Request.requestId > 0, theme + ': the request carries an id');
+			await post({ command: 'managementReportResult', action: 'S4', database: 'Demo', requestId: s4Request.requestId, report: S4_REPORT });
+			check((await p.locator('#managementReportTitle').textContent()).includes('Top expensive queries'), theme + ': the report title names the action');
+			check((await p.locator('#managementReportBody .mgmt-table tbody tr').count()) === 1, theme + ': the report renders its row');
+			check((await p.locator('#managementReportBody').textContent()).includes('SELECT * FROM dbo.Orders'), theme + ': the row shows the query text');
+			const headers = await p.locator('#managementReportBody .mgmt-table th').allTextContents();
+			check(headers.includes('Execution count') && headers.includes('Total cpu ms'), theme + ': the column labels are readable (' + headers.join(', ') + ')');
+			check((await p.locator('#managementReportNote').textContent()).includes('Cached plans'), theme + ': the note is shown');
+			check(await p.isVisible('#managementOpenQueryBtn'), theme + ': "Open in query" is offered');
+			check(await p.isHidden('#managementOpenCompareBtn') && await p.isHidden('#managementUseLogicalBtn'), theme + ': the other actions are hidden');
+
+			await p.click('#managementOpenQueryBtn');
+			await p.waitForTimeout(200);
+			check(await p.isVisible('#queryTab'), theme + ': "Open in query" switches to the Query tab');
+			check((await editorText()).includes('SELECT TOP (20)'), theme + ': the read-only SQL is in the editor (' + JSON.stringify(await editorText()) + ')');
+
+			// Back to Management: B9 metadata, then "Use in MOVE restore"
+			await p.click('[data-tab=management]');
+			await p.fill('.mgmt-action[data-action=B9] [data-param=path]', 'C:\\Backups\\Demo.bak');
+			await p.click('.mgmt-action[data-action=B9] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const b9Request = await last();
+			check(b9Request.command === 'managementReport' && b9Request.action === 'B9' && b9Request.params.path === 'C:\\Backups\\Demo.bak', theme + ': B9 sends the backup path');
+			await post({ command: 'managementReportResult', action: 'B9', database: 'Demo', requestId: b9Request.requestId, report: B9_REPORT });
+			check(await p.isVisible('#managementUseLogicalBtn'), theme + ': "Use in MOVE restore" is offered for a backup file');
+			await p.click('#managementUseLogicalBtn');
+			await p.waitForTimeout(80);
+			check((await p.inputValue('.mgmt-action[data-action=B8] [data-param=logicalData]')) === 'Demo', theme + ': the data logical name is copied to B8');
+			check((await p.inputValue('.mgmt-action[data-action=B8] [data-param=logicalLog]')) === 'Demo_log', theme + ': the log logical name is copied to B8');
+			check((await p.locator('#managementReportNote').textContent()).includes('Logical names copied to B8'), theme + ': the copy is confirmed');
+
+			// Script B4: only the request is posted, the script lands in a new query tab
+			await clear();
+			await p.fill('.mgmt-action[data-action=B4] [data-param=path]', 'C:\\Backups\\Demo.bak');
+			await p.click('.mgmt-action[data-action=B4] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const scriptRequest = await last();
+			check(scriptRequest.command === 'managementScript' && scriptRequest.action === 'B4' && scriptRequest.database === 'Demo', theme + ': the script request names B4 and the database');
+			check(scriptRequest.params.path === 'C:\\Backups\\Demo.bak', theme + ': the script request carries its parameters');
+			const script = 'BACKUP DATABASE [Demo] TO DISK = N\'C:\\Backups\\Demo.bak\'\nWITH INIT, COMPRESSION, CHECKSUM, STATS = 10;';
+			await post({ command: 'scriptGenerated', objectName: 'B4', scriptType: 'management', script, preview: false });
+			await p.waitForTimeout(200);
+			check(await p.isVisible('#queryTab'), theme + ': the script switches to the Query tab');
+			check((await editorText()).includes('BACKUP DATABASE [Demo]'), theme + ': the script is in the editor (' + JSON.stringify(await editorText()) + ')');
+
+			// S2 report: a database name selects it in the toolbar
+			await p.click('[data-tab=management]');
+			await p.click('.mgmt-action[data-action=S2] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const s2Request = await last();
+			await post({ command: 'managementReportResult', action: 'S2', database: 'Demo', requestId: s2Request.requestId, report: S2_REPORT });
+			check((await p.locator('#managementReportBody .mgmt-link').count()) === 2, theme + ': the database names are links');
+			await clear();
+			await p.click('#managementReportBody .mgmt-link[data-database=Sales]');
+			await p.waitForTimeout(150);
+			const afterLink = await sent();
+			check(afterLink.some(m => m.command === 'setCurrentDatabase' && m.database === 'Sales'), theme + ': clicking a database link selects it in the toolbar');
+			check((await p.locator('#managementDatabase').textContent()).includes('Sales'), theme + ': the database label follows the toolbar');
+
+			// B16 report: "Open in Compare" opens the Modified since view
+			await p.click('.mgmt-action[data-action=B16] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const b16Request = await last();
+			await post({ command: 'managementReportResult', action: 'B16', database: 'Sales', requestId: b16Request.requestId, report: B16_REPORT });
+			check(await p.isVisible('#managementOpenCompareBtn'), theme + ': "Open in Compare" is offered on recent changes');
+			await p.click('#managementOpenCompareBtn');
+			await p.waitForTimeout(150);
+			check(await p.isVisible('#compareTab'), theme + ': "Open in Compare" switches to the Compare tab');
+			check((await p.locator('#managementReportTitle').textContent()).includes('Recent schema changes'), theme + ': the report title stays on B16');
+
+			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
+		test(theme + ': parameter controls, server lists, file picker and validation', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			const sent = () => p.evaluate(() => window.__sent.slice());
+			const clear = () => p.evaluate(() => { window.__sent.length = 0; });
+			const last = async () => { const s = await sent(); return s[s.length - 1]; };
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo', 'master'], currentDatabase: 'Demo' });
+			const beforeTab = (await sent()).filter(m => m.command === 'managementOptions');
+			check(beforeTab.length > 0 && beforeTab.every(m => m.requests.every(r => r.kind === 'engine')), theme + ': before the tab is opened only the engine edition is read');
+			const fixtures = {
+				databases: { options: [{ value: 'master', label: 'master' }, { value: 'Demo', label: 'Demo' }] },
+				serverOptions: { options: [{ value: 'max degree of parallelism', label: 'max degree of parallelism (current: 0)' }] },
+				paths: { paths: { backup: 'C:\\Backups', data: 'C:\\Data', log: 'C:\\Logs' } },
+				logins: { options: [{ value: 'sa', label: 'sa' }, { value: 'app', label: 'app' }] },
+				serverRoles: { options: [{ value: 'sysadmin', label: 'sysadmin' }] },
+				objectPermissions: { options: [{ value: 'SELECT', label: 'SELECT' }, { value: 'EXECUTE', label: 'EXECUTE' }] },
+				tables: { options: [{ value: 'dbo.Orders', label: 'dbo.Orders' }, { value: 'dbo.Customers', label: 'dbo.Customers' }] },
+				views: { options: [{ value: 'dbo.vOrders', label: 'dbo.vOrders' }] },
+				procedures: { options: [{ value: 'dbo.usp_Load', label: 'dbo.usp_Load' }] },
+				functions: { options: [{ value: 'dbo.fnTotal', label: 'dbo.fnTotal' }] },
+				modules: { options: [{ value: 'dbo.usp_Load', label: 'dbo.usp_Load (procedure)' }] },
+				triggers: { options: [{ value: 'dbo.trgOrders', label: 'dbo.trgOrders' }] },
+				schemas: { options: [{ value: 'dbo', label: 'dbo' }] },
+				databaseFiles: { options: [{ value: 'Demo', label: 'Demo' }, { value: 'Demo_log', label: 'Demo_log' }] },
+				objects: { options: [{ value: 'dbo.Orders', label: 'dbo.Orders' }] },
+				databaseRoles: { options: [{ value: 'db_datareader', label: 'db_datareader' }] },
+				userDefinedRoles: { options: [{ value: 'app_role', label: 'app_role' }] },
+				databaseUsers: { options: [{ value: 'app_user', label: 'app_user' }] },
+				databasePrincipals: { options: [{ value: 'app_user', label: 'app_user' }] },
+				engine: { engineEdition: 3 }
+			};
+			const answerOptions = async request => {
+				const results = {};
+				for (const item of request.requests) {
+					if (fixtures[item.kind]) results[item.key] = fixtures[item.kind];
+				}
+				await post({ command: 'managementOptionsResult', requestId: request.requestId, database: request.database, results });
+			};
+			// The lists of an action are read when the action comes on screen: scroll to it, answer what was asked.
+			const answerAll = async () => {
+				for (const request of (await sent()).filter(m => m.command === 'managementOptions')) await answerOptions(request);
+			};
+			const reveal = async (...ids) => {
+				for (const id of ids) {
+					await p.locator('.mgmt-action[data-action=' + id + ']').scrollIntoViewIfNeeded();
+					await p.waitForTimeout(150);
+				}
+				await answerAll();
+			};
+			await answerAll();
+			await clear();
+
+			await p.click('[data-tab=management]');
+			await p.waitForTimeout(200);
+			const opened = (await sent()).filter(m => m.command === 'managementOptions');
+			check(opened.length > 0 && opened.every(m => m.database === 'Demo'), theme + ': opening the tab reads the lists of the actions on screen, for the selected database');
+			check(!opened.some(m => m.requests.some(r => r.kind === 'views' || r.kind === 'procedures')), theme + ': the lists of the actions that are not on screen are not read');
+			await reveal('S6', 'T1', 'B4', 'B7', 'B9', 'B15', 'B18', 'B2', 'SEC9', 'SEC13', 'B10', 'I5');
+			check(await p.locator('.mgmt-action[data-action=S4] [data-param=top]').getAttribute('data-mask') === 'integer', theme + ': S4 top is a masked integer field');
+			check(await p.locator('.mgmt-action[data-action=S4] [data-param=top]').getAttribute('inputmode') === 'numeric', theme + ': S4 top asks for the numeric keyboard');
+			check(await p.locator('.mgmt-action[data-action=S4] [data-param=top]').getAttribute('data-min') === '1', theme + ': S4 top has its minimum');
+			check((await p.inputValue('.mgmt-action[data-action=S4] [data-param=sort]')) === 'CPU', theme + ': S4 sort defaults to CPU');
+			check(await p.locator('.mgmt-action[data-action=S6] select[data-param=option] option').count() === 2, theme + ': S6 option is a server-fed select');
+			check((await p.locator('.mgmt-action[data-action=S6] select[data-param=option] option').allTextContents()).some(text => text.includes('current: 0')), theme + ': S6 option shows the current value');
+			check(await p.locator('.mgmt-action[data-action=T1] select[data-param=objectName] option').count() === 3, theme + ': T1 table list is filled from the server');
+			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-browse-btn').count()) === 1, theme + ': B4 has a file picker button');
+			check((await p.locator('.mgmt-action[data-action=B9] .mgmt-browse-btn').count()) === 1, theme + ': B9 has a file picker button');
+			check((await p.locator('.mgmt-action[data-action=B15] [data-param=mdfPath] + .mgmt-browse-btn').count()) === 1, theme + ': B15 MDF has a file picker button');
+			check((await p.locator('.mgmt-action[data-action=B18] select[data-param=login] option').allTextContents()).includes('sa'), theme + ': B18 login is a server-fed select');
+			check((await p.inputValue('.mgmt-action[data-action=B2] select[data-param=value]')) === 'FULL', theme + ': B2 value defaults to FULL for RECOVERY');
+			await p.selectOption('.mgmt-action[data-action=B2] select[data-param=option]', 'COMPATIBILITY_LEVEL');
+			await p.waitForTimeout(80);
+			check((await p.inputValue('.mgmt-action[data-action=B2] select[data-param=value]')) === '160', theme + ': B2 value options follow the chosen option');
+
+			// Conditional fields follow the mode or the recovery choice.
+			check(await p.isHidden('.mgmt-action[data-action=SEC9] [data-param-wrapper=memberName]'), theme + ': SEC9 member is hidden for CREATE_ROLE');
+			check((await p.locator('.mgmt-action[data-action=SEC9] [data-param=roleName]').evaluate(el => el.tagName)) === 'INPUT', theme + ': SEC9 role is free text for CREATE_ROLE');
+			await p.selectOption('.mgmt-action[data-action=SEC9] [data-param=mode]', 'ADD_MEMBER');
+			await p.waitForTimeout(120);
+			await answerAll();
+			check((await p.locator('.mgmt-action[data-action=SEC9] [data-param=roleName]').evaluate(el => el.tagName)) === 'SELECT', theme + ': SEC9 role becomes a server list for ADD_MEMBER');
+			check((await p.locator('.mgmt-action[data-action=SEC9] select[data-param=roleName] option').allTextContents()).includes('db_datareader'), theme + ': SEC9 role list is filled');
+			check(await p.isVisible('.mgmt-action[data-action=SEC9] [data-param-wrapper=memberName]'), theme + ': SEC9 member appears for ADD_MEMBER');
+			check((await p.locator('.mgmt-action[data-action=SEC9] select[data-param=memberName] option').allTextContents()).includes('app_user'), theme + ': SEC9 member list is filled');
+			await p.selectOption('.mgmt-action[data-action=SEC13] [data-param=kind]', 'ROLE');
+			await p.waitForTimeout(120);
+			await answerAll();
+			check((await p.locator('.mgmt-action[data-action=SEC13] select[data-param=principalName] option').allTextContents()).includes('app_role'), theme + ': SEC13 list follows USER / ROLE');
+			check(await p.isHidden('.mgmt-action[data-action=B10] [data-param-wrapper=standbyFile]'), theme + ': B10 standby file is hidden for RECOVERY');
+			await p.selectOption('.mgmt-action[data-action=B10] [data-param=recovery]', 'STANDBY');
+			await p.waitForTimeout(80);
+			check(await p.isVisible('.mgmt-action[data-action=B10] [data-param-wrapper=standbyFile]'), theme + ': B10 standby file appears for STANDBY');
+
+			// Dependent list: table -> indexes.
+			await p.selectOption('.mgmt-action[data-action=I5] [data-param=tableName]', 'dbo.Orders');
+			await p.waitForTimeout(100);
+			const indexRequest = (await sent()).find(m => m.command === 'managementOptions' && m.requests.some(r => r.kind === 'indexes' && r.tableName === 'dbo.Orders'));
+			check(!!indexRequest, theme + ': choosing a table asks for its indexes');
+			if (indexRequest) {
+				await post({
+					command: 'managementOptionsResult', requestId: indexRequest.requestId, database: 'Demo',
+					results: { ['indexes|Demo|dbo.Orders']: { options: [{ value: 'IX_Orders_Date', label: 'IX_Orders_Date' }] } }
+				});
+			}
+			check((await p.locator('.mgmt-action[data-action=I5] select[data-param=indexName] option').allTextContents()).includes('IX_Orders_Date'), theme + ': the index list is filled for the table');
+
+			// Azure SQL Database cannot run backups, attach / detach or sp_configure: the actions are greyed out, the others stay.
+			await post({ command: 'managementOptionsResult', requestId: opened[0].requestId, database: 'Demo', results: { 'engine||': { engineEdition: 5 } } });
+			check(await p.isDisabled('.mgmt-action[data-action=B4] .mgmt-run-btn'), theme + ': Azure SQL Database: the backup action is disabled');
+			check(await p.isVisible('.mgmt-action[data-action=B4] .mgmt-action-unavailable'), theme + ': Azure SQL Database: the reason is written under it');
+			check(await p.isEnabled('.mgmt-action[data-action=S4] .mgmt-run-btn'), theme + ': Azure SQL Database: a report it can run stays available');
+			await post({ command: 'managementOptionsResult', requestId: opened[0].requestId, database: 'Demo', results: { 'engine||': { engineEdition: 3 } } });
+			check(await p.isEnabled('.mgmt-action[data-action=B4] .mgmt-run-btn'), theme + ': another engine: the backup action is available again');
+			check(await p.isHidden('.mgmt-action[data-action=B4] .mgmt-action-unavailable'), theme + ': another engine: the reason is gone');
+
+			// Alignment: every control is 24px high, two short ones share a row, a wide one takes the row,
+			// and the button closes the form on the right edge of the fields.
+			const box = selector => p.locator(selector).evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, height: r.height }; });
+			const b2Option = await box('.mgmt-action[data-action=B2] [data-param=option]');
+			const b2Value = await box('.mgmt-action[data-action=B2] [data-param=value]');
+			check(Math.abs(b2Option.top - b2Value.top) < 1 && b2Option.left < b2Value.left, theme + ': B2: the two short selects share a row');
+			check(Math.abs(b2Option.height - 24) < 1 && Math.abs(b2Value.height - 24) < 1, theme + ': B2: the selects are 24px high');
+			const b7Target = await box('.mgmt-action[data-action=B7] [data-param=target]');
+			const b7Path = await box('.mgmt-action[data-action=B7] input[data-param=path]');
+			const b7Browse = await box('.mgmt-action[data-action=B7] .mgmt-browse-btn');
+			const b7Run = await box('.mgmt-action[data-action=B7] .mgmt-run-btn');
+			const b7Recovery = await box('.mgmt-action[data-action=B7] [data-param=recovery]');
+			const b7Replace = await box('.mgmt-action[data-action=B7] [data-param=replace]');
+			check(Math.abs(b7Target.left - b7Path.left) < 1 && b7Path.top > b7Target.top, theme + ': B7: the name and the path have their own rows, on the same left edge');
+			check(Math.abs(b7Target.right - b7Browse.right) < 1, theme + ': B7: the path and its Browse button fill the row of the name');
+			check(Math.abs(b7Path.height - 24) < 1 && Math.abs(b7Browse.height - 24) < 1 && Math.abs(b7Target.height - 24) < 1, theme + ': B7: the fields and the button are as high as each other');
+			check(Math.abs(b7Recovery.top - b7Replace.top) < 1 && b7Recovery.left < b7Replace.left, theme + ': B7: the two short selects share a row');
+			check(Math.abs(b7Run.right - b7Target.right) < 1 && b7Run.top > b7Replace.top, theme + ': B7: the button closes the form on the right edge of the fields');
+
+			// Masks: the field keeps to what the parameter can hold, as it is typed.
+			await p.fill('.mgmt-action[data-action=S4] [data-param=top]', 'ab12x');
+			check((await p.inputValue('.mgmt-action[data-action=S4] [data-param=top]')) === '12', theme + ': S4 top keeps its digits only');
+			await p.fill('.mgmt-action[data-action=S6] [data-param=value]', '-5a');
+			check((await p.inputValue('.mgmt-action[data-action=S6] [data-param=value]')) === '-5', theme + ': S6 value accepts a minus (its range goes below zero)');
+			await p.fill('.mgmt-action[data-action=S4] [data-param=top]', '-5');
+			check((await p.inputValue('.mgmt-action[data-action=S4] [data-param=top]')) === '5', theme + ': S4 top refuses a minus');
+			check((await p.locator('.mgmt-action[data-action=B10] [data-param=stopAt]').getAttribute('placeholder')) === 'yyyy-mm-dd hh:mm:ss', theme + ': B10 stop at shows its format');
+			await p.fill('.mgmt-action[data-action=B10] [data-param=stopAt]', '20261217093045');
+			check((await p.inputValue('.mgmt-action[data-action=B10] [data-param=stopAt]')) === '2026-12-17 09:30:45', theme + ': B10 stop at puts its separators in');
+			await p.selectOption('.mgmt-action[data-action=B10] [data-param=recovery]', 'RECOVERY');
+			await p.fill('.mgmt-action[data-action=B10] [data-param=target]', 'Demo_copy');
+			await p.fill('.mgmt-action[data-action=B10] [data-param=path]', 'b.trn');
+			await clear();
+			await p.click('.mgmt-action[data-action=B10] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check((await sent()).length === 0 && (await p.locator('.mgmt-action[data-action=B10] .mgmt-action-error').textContent()).includes('must be a full path'), theme + ': B10: a relative path is refused');
+			await p.fill('.mgmt-action[data-action=B10] [data-param=path]', 'D:\\Backups\\Demo.trn');
+			await p.fill('.mgmt-action[data-action=B10] [data-param=stopAt]', '20261301000000');
+			await p.click('.mgmt-action[data-action=B10] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check((await sent()).length === 0 && (await p.locator('.mgmt-action[data-action=B10] .mgmt-action-error').textContent()).includes('not a valid date and time'), theme + ': B10: month 13 is refused');
+			await p.fill('.mgmt-action[data-action=B10] [data-param=stopAt]', '20261217093045');
+			await p.click('.mgmt-action[data-action=B10] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const b10Request = await last();
+			check(b10Request && b10Request.command === 'managementScript' && b10Request.action === 'B10' && b10Request.params.stopAt === '2026-12-17T09:30:45', theme + ': B10: the date goes as ISO 8601 (' + (b10Request && b10Request.params && b10Request.params.stopAt) + ')');
+			check(b10Request && b10Request.params.target === 'Demo_copy', theme + ': B10: the name goes as typed');
+
+			// Validation blocks the request with a clear message.
+			await clear();
+			await p.click('.mgmt-action[data-action=B4] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check((await sent()).length === 0, theme + ': an empty backup path does not post a script');
+			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-action-error').textContent()) === 'Backup file is required.', theme + ': the missing path error is clear');
+			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-action-error').isVisible()), theme + ': the error is shown inline');
+			await p.fill('.mgmt-action[data-action=S4] [data-param=top]', '999');
+			await p.click('.mgmt-action[data-action=S4] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check((await p.locator('.mgmt-action[data-action=S4] .mgmt-action-error').textContent()).includes('between 1 and 100'), theme + ': an out-of-range number is rejected');
+
+			// Native file picker request, then the chosen path lands in the editable field.
+			await clear();
+			await p.click('.mgmt-action[data-action=B4] .mgmt-browse-btn');
+			await p.waitForTimeout(100);
+			const pick = await last();
+			check(pick.command === 'managementPickFile' && pick.action === 'B4' && pick.param === 'path', theme + ': the browse button asks the extension for a file');
+			check(pick.mode === 'save' && pick.defaultPath === 'C:\\Backups\\Demo_full.bak', theme + ': the save dialog starts in the backup folder with a name (' + pick.defaultPath + ')');
+			check(pick.filters && Array.isArray(pick.filters['Backup files']), theme + ': the picker carries its backup filter');
+			await post({ command: 'managementPickedFile', requestId: pick.requestId, action: 'B4', param: 'path', path: 'D:\\Out\\Demo_full.bak' });
+			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Out\\Demo_full.bak', theme + ': the chosen path fills the field');
+			await p.fill('.mgmt-action[data-action=B4] [data-param=path]', 'E:\\Edited\\Demo_full.bak');
+			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'E:\\Edited\\Demo_full.bak', theme + ': the chosen path stays editable');
+			await clear();
+			await p.click('.mgmt-action[data-action=B4] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const scriptRequest = await last();
+			check(scriptRequest.command === 'managementScript' && scriptRequest.action === 'B4' && scriptRequest.params.path === 'E:\\Edited\\Demo_full.bak', theme + ': the script request carries the chosen path');
+			await p.click('.mgmt-action[data-action=B9] .mgmt-browse-btn');
+			await p.waitForTimeout(100);
+			const openPick = await last();
+			check(openPick.command === 'managementPickFile' && openPick.mode === 'open' && openPick.defaultPath === 'C:\\Backups', theme + ': an existing backup is picked in the backup folder (' + openPick.defaultPath + ')');
+
+			// Required server list validation, then a valid selection posts the report.
+			await clear();
+			await p.click('.mgmt-action[data-action=T1] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			check((await p.locator('.mgmt-action[data-action=T1] .mgmt-action-error').textContent()) === 'Table is required.', theme + ': a missing table is reported before the query');
+			check((await sent()).length === 0, theme + ': no report is posted without its table');
+			await p.selectOption('.mgmt-action[data-action=T1] [data-param=objectName]', 'dbo.Orders');
+			await clear();
+			await p.click('.mgmt-action[data-action=T1] .mgmt-run-btn');
+			await p.waitForTimeout(100);
+			const t1Request = await last();
+			check(t1Request.command === 'managementReport' && t1Request.action === 'T1' && t1Request.params.objectName === 'dbo.Orders', theme + ': the selected table is posted');
+
+			check(p.errors.length === 0, theme + ': no page error in the parameter controls (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
+		test(theme + ': views: by object, by category, by type, and the kind filter', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo'], currentDatabase: 'Demo' });
+			await p.click('[data-tab=management]');
+			const titles = async () => JSON.stringify(await p.locator('#managementCatalog .mgmt-group:visible .mgmt-group-title > span:first-child').allTextContents());
+			const mode = () => p.getAttribute('#managementCatalog', 'data-mode');
+			const pressed = group => p.getAttribute('.mgmt-segment-btn[data-group=' + group + ']', 'aria-pressed');
+
+			// By object (the default).
+			check(await titles() === JSON.stringify(['Server', 'Database', 'Table', 'View', 'Procedure / Function / Trigger', 'Index', 'Security', 'Maintenance']), theme + ': by object: the groups of the inventory');
+			check(await mode() === 'object' && await pressed('object') === 'true', theme + ': by object is the default view');
+			check(await p.isHidden('.mgmt-action[data-action=B4] .mgmt-origin'), theme + ': by object: the origin of an action is not repeated');
+			await p.fill('.mgmt-action[data-action=B4] [data-param=path]', 'D:\\Keep\\Demo.bak');
+
+			// By category.
+			await p.click('.mgmt-segment-btn[data-group=category]');
+			check(await titles() === JSON.stringify(['Configuration', 'Monitoring & performance', 'Backup & restore', 'Maintenance', 'Security', 'Schema & objects']), theme + ': by category: Configuration, Monitoring, Backup, Maintenance, Security, Schema');
+			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
+			check((await p.locator('.mgmt-group[data-group=backup] .mgmt-action[data-action=B4]').count()) === 1, theme + ': by category: B4 is under Backup & restore');
+			check((await p.locator('.mgmt-group[data-group=config] .mgmt-action[data-action=S6]').count()) === 1, theme + ': by category: S6 is under Configuration');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 89, theme + ': by category: every action is there once (89)');
+			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-origin').textContent()).includes('Database'), theme + ': by category: an action says which object it belongs to');
+			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Keep\\Demo.bak', theme + ': what was typed in a field survives the change of view');
+
+			// By type, then the kind filter.
+			await p.click('.mgmt-segment-btn[data-group=type]');
+			check(await titles() === JSON.stringify(['Reports', 'Scripts']), theme + ': by type: Reports and Scripts');
+			check((await p.locator('.mgmt-group[data-group=report] .mgmt-action[data-kind=script]').count()) === 0, theme + ': by type: no script under Reports');
+			await p.selectOption('#managementKindFilter', 'script');
+			check(await titles() === JSON.stringify(['Scripts']), theme + ': Show: Scripts hides the Reports group');
+			check((await p.locator('.mgmt-action[data-kind=report]:visible').count()) === 0, theme + ': Show: Scripts hides every report');
+			const badge = await p.locator('.mgmt-group[data-group=script] .mgmt-group-count').textContent();
+			check(Number(badge) === (await p.locator('.mgmt-group[data-group=script] .mgmt-action:visible').count()), theme + ': the count of a group follows what is shown (' + badge + ')');
+			await p.click('.mgmt-segment-btn[data-group=category]');
+			const scriptCategories = await titles();
+			check(!scriptCategories.includes('Monitoring & performance') && scriptCategories.includes('Backup & restore'), theme + ': the kind filter holds in another view: no script under Monitoring');
+			await p.selectOption('#managementKindFilter', 'report');
+			const reportCategories = await titles();
+			check(reportCategories.includes('Monitoring & performance') && !reportCategories.includes('Maintenance'), theme + ': Show: Reports leaves out Maintenance, which has no report');
+			await p.selectOption('#managementKindFilter', 'all');
+
+			// The filter reads the category and the kind as well as the name.
+			await p.fill('#managementFilter', 'configuration');
+			await p.waitForTimeout(80);
+			check((await p.locator('.mgmt-action[data-action=B12]:visible').count()) === 1 && (await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 0, theme + ': the filter "configuration" finds the actions of that category');
+			await p.fill('#managementFilter', '');
+			await p.waitForTimeout(80);
+
+			// Back to the objects.
+			await p.click('.mgmt-segment-btn[data-group=object]');
+			check(await mode() === 'object' && (await p.locator('#managementCatalog .mgmt-group').count()) === 8, theme + ': back by object: the eight groups');
+			check(p.errors.length === 0, theme + ': no page error in the views (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+	}
+});
