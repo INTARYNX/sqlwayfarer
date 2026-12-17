@@ -135,6 +135,13 @@ const MANAGEMENT_GROUPS = [
             ] },
             { id: 'B19', label: 'Drop database', kind: 'script', priority: 'P3', description: 'SINGLE_USER then DROP DATABASE; review before running.' },
             { id: 'B20', label: 'Script CREATE DATABASE', kind: 'script', priority: 'P3', description: 'CREATE DATABASE with the current files and options, without data.' },
+            { id: 'B25', notOnAzureSql: true, label: 'Restore paths from the backup history', kind: 'report', priority: 'P1', description: 'The restore chains of this database, from the msdb backup history: full, differential, then the log backups without a gap. Click a plan to open its script.', params: [
+                { name: 'days', label: 'Last days', placeholder: '30', value: '30' },
+                { name: 'target', label: 'Restore as', placeholder: '(same name)' },
+                { name: 'stopAt', label: 'Stop at', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'recovery', label: 'Recovery', type: 'select', value: 'RECOVERY', options: ['RECOVERY', 'NORECOVERY'] },
+                { name: 'replace', label: 'Replace existing', type: 'select', value: 'NO', options: ['NO', 'YES'] }
+            ] },
             { id: 'B22', label: 'Query Store', kind: 'report', priority: 'P1', description: 'State of Query Store, the costliest queries of the last hours and the plans of the queries that have several (SQL Server 2016+).', params: [
                 { name: 'hours', label: 'Last hours', placeholder: '24', value: '24' },
                 { name: 'sort', label: 'Sort by', type: 'select', value: 'DURATION', options: ['DURATION', 'CPU', 'READS', 'EXECUTIONS'] },
@@ -386,6 +393,8 @@ const PARAM_CONTROLS = {
     'B10.stopAt': { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
     'B21.folder': { file: { mode: 'folder', defaultDir: 'backup' } },
     'B21.stopAt': { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+    'B25.days': { type: 'number', min: 1, max: 3650, step: 1 },
+    'B25.stopAt': { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
     'B10.standbyFile': {
         required: true,
         when: { param: 'recovery', equals: ['STANDBY'] },
@@ -510,7 +519,7 @@ for (const group of MANAGEMENT_GROUPS) {
 // 'integer' and a `file` parameter a 'path'; the names below are 'identifier'.
 
 const IDENTIFIER_PARAMS = [
-    'B7.target', 'B8.target', 'B10.target', 'B21.target', 'B21.databaseFilter', 'B8.logicalData', 'B8.logicalLog', 'B15.databaseName',
+    'B7.target', 'B8.target', 'B10.target', 'B21.target', 'B21.databaseFilter', 'B25.target', 'B8.logicalData', 'B8.logicalLog', 'B15.databaseName',
     'B17.newName', 'T8.newName', 'V7.newName', 'P8.newName', 'SEC2.loginName', 'SEC8.userName', 'SEC9.roleName'
 ];
 
@@ -540,7 +549,7 @@ const MANAGEMENT_CATEGORIES = [
 const CATEGORY_MEMBERS = {
     config: ['S1', 'S5', 'S6', 'S9', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
     monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
-    backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21'],
+    backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21', 'B25'],
     maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'V6', 'P7']
 };
 

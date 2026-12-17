@@ -25,7 +25,7 @@ const {
 // SERVERPROPERTY('EngineEdition') of Azure SQL Database.
 const AZURE_SQL_DATABASE = 5;
 // The reports that read sys.master_files or msdb.
-const INSTANCE_ONLY_REPORTS = new Set(['S2', 'S3', 'B9', 'B11', 'B21']);
+const INSTANCE_ONLY_REPORTS = new Set(['S2', 'S3', 'B9', 'B11', 'B21', 'B25']);
 
 // === Backup folder (B21) ====================================================
 // The files of a folder, the way xp_dirtree lists them: a row per entry, depth first,
@@ -110,37 +110,10 @@ class ManagementReports {
         }
     }
 
-    // B21: lists the backup files of a folder (the server reads its own disks), reads the header
-    // of each and answers the restore chains they allow, with the T-SQL of each chain.
-    async backupPaths(p) {
-        const folder = String(p.folder == null ? '' : p.folder).trim();
-        if (!folder) throw new Error('Backup folder is required.');
-        const recursive = choiceParam(p.recursive, 'Subfolders', ['YES', 'NO'], 'YES') === 'YES';
-        const replace = choiceParam(p.replace, 'Replace existing', ['NO', 'YES'], 'NO') === 'YES';
-        const recovery = choiceParam(p.recovery, 'Recovery', ['RECOVERY', 'NORECOVERY'], 'RECOVERY');
-        const stopAt = stopAtParam(p.stopAt);
-        const target = String(p.target == null ? '' : p.target).trim();
-        const databaseFilter = String(p.databaseFilter == null ? '' : p.databaseFilter).trim();
-
-        let entries;
-        try {
-            entries = await this.rows(null, 'EXEC master.sys.xp_dirtree @folder, @depth, 1', { folder, depth: recursive ? 0 : 1 });
-        } catch (error) {
-            throw new Error(`The folder cannot be listed: ${firstLine(error.message)}`);
-        }
-        const allFiles = folderFiles(folder, entries);
-        const files = allFiles.slice(0, MAX_BACKUP_FILES);
-        const sets = [];
-        const skipped = [];
-        for (const file of files) {
-            try {
-                const headers = await this.rows(null, 'RESTORE HEADERONLY FROM DISK = @path', { path: file });
-                for (const header of headers) sets.push(setFromHeader(file, header));
-            } catch (error) {
-                skipped.push({ file, reason: firstLine(error.message) });
-            }
-        }
-
+    // The restore chains of a list of backup sets, with the script of each: shared by the folder
+    // (B21) and the msdb history (B25). Options: target, replace, recovery, stopAt, databaseFilter.
+    async restorePlans(sets, options) {
+        const { target, replace, recovery, stopAt, databaseFilter } = options;
         const databases = planRestores(sets, { database: databaseFilter });
         let paths = null;
         const fileLists = new Map();
@@ -200,6 +173,80 @@ class ManagementReports {
                 });
             }
         }
+        return { databases, planRows, scripts, found };
+    }
+
+    // B25: the same restore chains, from the msdb history of the selected database instead of
+    // the headers of files: the files the history names may have been moved or deleted since.
+    async restoreHistory(database, p) {
+        const db = this.requireDatabase(database);
+        const days = intParam(p.days, 'Days', 1, 3650, 30);
+        const replace = choiceParam(p.replace, 'Replace existing', ['NO', 'YES'], 'NO') === 'YES';
+        const recovery = choiceParam(p.recovery, 'Recovery', ['RECOVERY', 'NORECOVERY'], 'RECOVERY');
+        const stopAt = stopAtParam(p.stopAt);
+        const target = String(p.target == null ? '' : p.target).trim();
+        const sql = `SELECT bs.database_name AS DatabaseName,
+       CASE bs.type WHEN 'D' THEN 1 WHEN 'L' THEN 2 WHEN 'I' THEN 5 ELSE 0 END AS BackupType,
+       bs.position AS Position, bs.first_lsn AS FirstLSN, bs.last_lsn AS LastLSN, bs.checkpoint_lsn AS CheckpointLSN,
+       bs.differential_base_lsn AS DifferentialBaseLSN, bs.backup_start_date AS BackupStartDate,
+       bs.backup_finish_date AS BackupFinishDate, ISNULL(bs.compressed_backup_size, bs.backup_size) AS BackupSize,
+       bs.is_copy_only AS IsCopyOnly, bmf.physical_device_name AS PhysicalDeviceName
+FROM msdb.dbo.backupset bs
+JOIN msdb.dbo.backupmediafamily bmf ON bmf.media_set_id = bs.media_set_id AND bmf.family_sequence_number = 1
+WHERE bs.database_name = @database AND bs.type IN ('D', 'I', 'L') AND bmf.device_type = 2
+  AND bs.backup_finish_date >= DATEADD(DAY, -${days}, GETDATE())
+ORDER BY bs.backup_finish_date`;
+        const history = await this.rows(null, sql, { database: db });
+        const sets = history.map(row => setFromHeader(String(row.PhysicalDeviceName), row));
+        const { databases, planRows, scripts, found } = await this.restorePlans(sets, { target, replace, recovery, stopAt, databaseFilter: db });
+        const notes = [`Disk backups of ${db} of the last ${days} day${days === 1 ? '' : 's'} in the msdb history; the files may have been moved or deleted since, nothing is checked on disk (the folder report reads the files themselves).`];
+        for (const entry of databases) notes.push(...entry.warnings.map(text => `${entry.name}: ${text}`));
+        if (sets.length === 0) notes.push('The history holds no disk backup of this database in that period.');
+        if (planRows.length >= MAX_RESTORE_PLANS) notes.push(`Only the first ${MAX_RESTORE_PLANS} restore paths are listed.`);
+        notes.push('Nothing is restored: click a plan to open its script in a new query tab, and read it before running it.');
+        return {
+            sections: [
+                section('Restore paths', ['plan', 'database', 'chain', 'restore_from', 'restore_to', 'size_mb', 'warnings'], planRows),
+                section('Backups in the history', ['database', 'type', 'backup_start', 'backup_finish', 'size_mb', 'copy_only', 'file', 'position'], found)
+            ],
+            sql: sqlWithParams(sql, { database: db }),
+            note: notes.join(' '),
+            rowLink: { kind: 'openScript', column: 'plan', scripts }
+        };
+    }
+
+    // B21: lists the backup files of a folder (the server reads its own disks), reads the header
+    // of each and answers the restore chains they allow, with the T-SQL of each chain.
+    async backupPaths(p) {
+        const folder = String(p.folder == null ? '' : p.folder).trim();
+        if (!folder) throw new Error('Backup folder is required.');
+        const recursive = choiceParam(p.recursive, 'Subfolders', ['YES', 'NO'], 'YES') === 'YES';
+        const replace = choiceParam(p.replace, 'Replace existing', ['NO', 'YES'], 'NO') === 'YES';
+        const recovery = choiceParam(p.recovery, 'Recovery', ['RECOVERY', 'NORECOVERY'], 'RECOVERY');
+        const stopAt = stopAtParam(p.stopAt);
+        const target = String(p.target == null ? '' : p.target).trim();
+        const databaseFilter = String(p.databaseFilter == null ? '' : p.databaseFilter).trim();
+
+        let entries;
+        try {
+            entries = await this.rows(null, 'EXEC master.sys.xp_dirtree @folder, @depth, 1', { folder, depth: recursive ? 0 : 1 });
+        } catch (error) {
+            throw new Error(`The folder cannot be listed: ${firstLine(error.message)}`);
+        }
+        const allFiles = folderFiles(folder, entries);
+        const files = allFiles.slice(0, MAX_BACKUP_FILES);
+        const sets = [];
+        const skipped = [];
+        for (const file of files) {
+            try {
+                const headers = await this.rows(null, 'RESTORE HEADERONLY FROM DISK = @path', { path: file });
+                for (const header of headers) sets.push(setFromHeader(file, header));
+            } catch (error) {
+                skipped.push({ file, reason: firstLine(error.message) });
+            }
+        }
+
+        const { databases, planRows, scripts, found } = await this.restorePlans(sets, { target, replace, recovery, stopAt, databaseFilter });
 
         const notes = [];
         if (allFiles.length === 0) notes.push('No backup file (.bak, .trn, .dif, .diff, .bkp, .bck) was found: the folder may not exist, or the SQL Server service account cannot read it. The folder is read by the server, not by this machine.');
@@ -537,6 +584,8 @@ FROM sys.database_files f ORDER BY f.file_id`;
             }
             case 'B21':
                 return this.backupPaths(p);
+            case 'B25':
+                return this.restoreHistory(database, p);
             case 'B11': {
                 const db = this.requireDatabase(database);
                 const sql = `SELECT TOP (200) bs.database_name, bs.type AS backup_type_code,

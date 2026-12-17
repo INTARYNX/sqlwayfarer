@@ -127,6 +127,18 @@ function fakeConnection() {
 			] };
 		}
 		if (text.includes('RESTORE VERIFYONLY')) return { recordset: [] };
+		if (text.includes('AS PhysicalDeviceName')) {
+			const row = (type, first, last, finish, file, extra) => Object.assign({
+				DatabaseName: 'Demo', BackupType: type, Position: 1, FirstLSN: first, LastLSN: last, CheckpointLSN: first,
+				DifferentialBaseLSN: null, BackupStartDate: new Date(finish), BackupFinishDate: new Date(finish),
+				BackupSize: 1048576, IsCopyOnly: false, PhysicalDeviceName: file
+			}, extra || {});
+			return { recordset: [
+				row(1, 100, 200, '2026-12-17T01:00:00Z', 'D:\\Backups\\Demo.bak'),
+				row(2, 150, 300, '2026-12-17T02:00:00Z', 'D:\\Backups\\Demo_1.trn'),
+				row(2, 300, 400, '2026-12-17T03:00:00Z', 'D:\\Backups\\Demo_2.trn')
+			] };
+		}
 		if (text.includes('FROM msdb.dbo.backupset')) {
 			return { recordset: [{
 				database_name: 'Demo', backup_type_code: 'D', backup_type: 'Full',
@@ -308,6 +320,27 @@ suite('Management reports', () => {
 		const headerReads = connection.executed.filter(query => String(query.sql).includes('RESTORE HEADERONLY'));
 		assert.deepStrictEqual(headerReads.map(query => query.params.path), ['C:\\Backups\\Demo_full.bak']);
 		assert.strictEqual(report.sections[2].rows.length, 0);
+	});
+
+	test('B25 reads the backup history of the selected database and offers the chain up to the last log', async () => {
+		const { handlers, last, connection } = setup();
+		await handlers.handleReport('B25', 'Demo', { days: '14', target: 'DemoCopy', stopAt: '2026-12-17T02:30:00' }, 4);
+		const report = last().report;
+		assert.deepStrictEqual(report.sections.map(part => part.title), ['Restore paths', 'Backups in the history']);
+		assert.deepStrictEqual(report.sections[0].rows.map(row => row.chain), ['Full', 'Full + 2 logs']);
+		const script = report.rowLink.scripts['Plan 2'];
+		assert.ok(script.includes('RESTORE LOG [DemoCopy]'));
+		assert.ok(script.includes("STOPAT = N'2026-12-17T02:30:00'"));
+		assert.ok(script.includes('Demo_2.trn'), 'the second log holds the instant');
+		const query = connection.executed.find(item => String(item.sql).includes('AS PhysicalDeviceName'));
+		assert.deepStrictEqual(query.params, { database: 'Demo' });
+		assert.ok(query.sql.includes('DATEADD(DAY, -14, GETDATE())'));
+	});
+
+	test('B25 needs a selected database', async () => {
+		const { handlers, last } = setup();
+		await handlers.handleReport('B25', null, {}, 1);
+		assert.ok(/Select a database/.test(last().error));
 	});
 
 	test('B21 needs a folder, and only accepts a stop-at instant in the date and time form', async () => {
