@@ -477,7 +477,7 @@ class ManagementHandlers {
         }
 
         // Database scripts name the database explicitly and must not USE it.
-        if (['B2', 'B4', 'B5', 'B12', 'B13', 'B14', 'B17', 'B18', 'B19', 'B23'].includes(action)) {
+        if (['B2', 'B4', 'B5', 'B12', 'B13', 'B14', 'B17', 'B18', 'B19', 'B23', 'B26', 'B27', 'B28'].includes(action)) {
             const db = this._requireDatabase(database);
             return { script: buildManagementScript(action, db, p), database: null };
         }

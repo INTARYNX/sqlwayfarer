@@ -340,6 +340,50 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
     INTERVAL_LENGTH_MINUTES = 60
 );`;
         }
+        case 'B26': {
+            const db = databaseName(database);
+            const kind = choice(p.kind, 'File kind', ['DATA', 'LOG'], 'DATA');
+            const name = required(p.logicalName, 'Logical name');
+            const path = required(p.path, 'File path');
+            const size = optionalInteger(p.sizeMb, 'Size (MB)', 1, 16777216) || 256;
+            const maxSize = optionalInteger(p.maxSizeMb, 'Max size (MB)', 1, 16777216);
+            const growth = optionalInteger(p.growthMb, 'Growth (MB)', 0, 1048576);
+            const file = `(NAME = ${literal(name)}, FILENAME = ${literal(path)}, SIZE = ${size}MB, MAXSIZE = ${maxSize === null ? 'UNLIMITED' : `${maxSize}MB`}, FILEGROWTH = ${growth === null ? 256 : growth}MB)`;
+            if (kind === 'LOG') return `ALTER DATABASE ${db} ADD LOG FILE ${file};`;
+            const group = text(p.fileGroup) || 'PRIMARY';
+            return `ALTER DATABASE ${db} ADD FILE ${file}\nTO FILEGROUP ${bracketIdentifier(group)};`;
+        }
+        case 'B27': {
+            const db = databaseName(database);
+            const property = choice(p.property, 'Property', ['SIZE', 'MAXSIZE', 'FILEGROWTH', 'NEWNAME'], 'SIZE');
+            const file = literal(required(p.logicalName, 'Logical file'));
+            const value = required(p.value, 'Value');
+            let clause;
+            let note = '';
+            if (property === 'SIZE') {
+                clause = `SIZE = ${integer(value, 'Size (MB)', 1, 16777216)}MB`;
+                note = '-- SIZE can only grow the file; to make it smaller use DBCC SHRINKFILE.\n';
+            } else if (property === 'MAXSIZE') {
+                clause = `MAXSIZE = ${/^UNLIMITED$/i.test(value) ? 'UNLIMITED' : `${integer(value, 'Max size (MB)', 1, 16777216)}MB`}`;
+            } else if (property === 'FILEGROWTH') {
+                clause = /^\d+%$/.test(value)
+                    ? `FILEGROWTH = ${integer(value.slice(0, -1), 'Growth (%)', 1, 100)}%`
+                    : `FILEGROWTH = ${integer(value, 'Growth (MB)', 0, 1048576)}MB`;
+                if (clause === 'FILEGROWTH = 0MB') note = '-- FILEGROWTH = 0 stops the file from growing: the database fails when it is full.\n';
+            } else {
+                if (value.length > 128) throw new Error('A logical name is 128 characters at most.');
+                clause = `NEWNAME = ${literal(value)}`;
+            }
+            return `${note}ALTER DATABASE ${db} MODIFY FILE (NAME = ${file}, ${clause});`;
+        }
+        case 'B28': {
+            const db = databaseName(database);
+            const name = required(p.logicalName, 'Logical file');
+            return warning(
+                'a file can only be removed when it is empty: move its data first with DBCC SHRINKFILE (..., EMPTYFILE) (a data file), and the primary data file and the last log file cannot be removed.',
+                `-- DBCC SHRINKFILE (${literal(name)}, EMPTYFILE);\nALTER DATABASE ${db} REMOVE FILE ${bracketIdentifier(name)};`
+            );
+        }
         case 'B24': {
             const mode = choice(p.mode, 'Action', ['FORCE', 'UNFORCE'], 'FORCE');
             const queryId = integer(p.queryId, 'Query id', 1, 2147483647);

@@ -153,6 +153,23 @@ const MANAGEMENT_GROUPS = [
                 { name: 'maxStorageMb', label: 'Max storage (MB)', placeholder: '1000', value: '1000' },
                 { name: 'staleDays', label: 'Keep (days)', placeholder: '30', value: '30' }
             ] },
+            { id: 'B26', label: 'Add a database file', kind: 'script', priority: 'P2', description: 'ALTER DATABASE … ADD FILE (a data file in a filegroup) or ADD LOG FILE, with size, maximum and growth.', params: [
+                { name: 'kind', label: 'Kind', type: 'select', value: 'DATA', options: ['DATA', 'LOG'] },
+                { name: 'logicalName', label: 'Logical name', placeholder: 'MyDb_2', required: true },
+                { name: 'path', label: 'File path', placeholder: 'D:\\Data\\MyDb_2.ndf', required: true },
+                { name: 'sizeMb', label: 'Size (MB)', placeholder: '256', value: '256' },
+                { name: 'maxSizeMb', label: 'Max size (MB)', placeholder: '(unlimited)' },
+                { name: 'growthMb', label: 'Growth (MB)', placeholder: '256', value: '256' },
+                { name: 'fileGroup', label: 'Filegroup', placeholder: 'PRIMARY' }
+            ] },
+            { id: 'B27', label: 'Modify a database file', kind: 'script', priority: 'P2', description: 'ALTER DATABASE … MODIFY FILE: size, maximum size, autogrowth (MB or %), or logical name.', params: [
+                { name: 'logicalName', label: 'Logical file', required: true },
+                { name: 'property', label: 'Property', type: 'select', value: 'FILEGROWTH', options: ['SIZE', 'MAXSIZE', 'FILEGROWTH', 'NEWNAME'] },
+                { name: 'value', label: 'Value', placeholder: '256 (MB), 10% or UNLIMITED', required: true }
+            ] },
+            { id: 'B28', label: 'Remove a database file', kind: 'script', priority: 'P3', description: 'ALTER DATABASE … REMOVE FILE, with the EMPTYFILE step in comments.', params: [
+                { name: 'logicalName', label: 'Logical file', required: true }
+            ] },
             { id: 'B24', label: 'Query Store: force or unforce a plan', kind: 'script', priority: 'P2', description: 'sp_query_store_force_plan / sp_query_store_unforce_plan for a query and a plan of the Query Store report.', params: [
                 { name: 'mode', label: 'Action', type: 'select', value: 'FORCE', options: ['FORCE', 'UNFORCE'] },
                 { name: 'queryId', label: 'Query id', placeholder: '12', required: true },
@@ -514,6 +531,16 @@ const PARAM_CONTROLS = {
     'M11.rebuildAbove': { type: 'number', min: 1, max: 100, step: 1 },
     'M11.minPages': { type: 'number', min: 1, max: 2147483647, step: 1 },
     'M8.targetPercent': { type: 'number', min: 0, max: 100, step: 1 },
+    'B26.path': {
+        file: { mode: 'save', filters: { 'Database files': ['ndf'] }, defaultDir: 'data', defaultName: '{database}_2.ndf' },
+        variants: { by: 'kind', cases: { LOG: { file: { mode: 'save', filters: { 'Log files': ['ldf'] }, defaultDir: 'log', defaultName: '{database}_2_log.ldf' } } } }
+    },
+    'B26.sizeMb': { type: 'number', min: 1, max: 16777216, step: 1 },
+    'B26.maxSizeMb': { type: 'number', min: 1, max: 16777216, step: 1 },
+    'B26.growthMb': { type: 'number', min: 0, max: 1048576, step: 1 },
+    'B26.fileGroup': { when: { param: 'kind', equals: ['DATA'] } },
+    'B27.logicalName': { type: 'select', source: 'databaseFiles' },
+    'B28.logicalName': { type: 'select', source: 'databaseFiles' },
     'M9.logicalName': { type: 'select', source: 'databaseFiles' },
     'M9.targetSizeMb': { type: 'number', min: 0, max: 2147483647, step: 1 },
     'M10.tableName': { type: 'select', source: 'tables' },
@@ -538,7 +565,7 @@ for (const group of MANAGEMENT_GROUPS) {
 // 'integer' and a `file` parameter a 'path'; the names below are 'identifier'.
 
 const IDENTIFIER_PARAMS = [
-    'B7.target', 'B8.target', 'B10.target', 'B21.target', 'B21.databaseFilter', 'B25.target', 'B8.logicalData', 'B8.logicalLog', 'B15.databaseName',
+    'B7.target', 'B8.target', 'B10.target', 'B21.target', 'B21.databaseFilter', 'B25.target', 'B26.logicalName', 'B26.fileGroup', 'B8.logicalData', 'B8.logicalLog', 'B15.databaseName',
     'B17.newName', 'T8.newName', 'V7.newName', 'P8.newName', 'SEC2.loginName', 'SEC8.userName', 'SEC9.roleName'
 ];
 
@@ -569,7 +596,7 @@ const CATEGORY_MEMBERS = {
     config: ['S1', 'S5', 'S6', 'S9', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
     monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
     backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21', 'B25'],
-    maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'V6', 'P7']
+    maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'B26', 'B27', 'B28', 'V6', 'P7']
 };
 
 // What is not listed above: the SEC actions are security, the rest is the schema.

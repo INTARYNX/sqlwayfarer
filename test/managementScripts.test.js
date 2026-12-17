@@ -370,3 +370,38 @@ suite('Management scripts: maintenance', () => {
 		rejects(() => buildManagementScript('NOPE', 'Demo', {}), 'No script generator');
 	});
 });
+
+suite('Management scripts: database files', () => {
+	test('B26 adds a data file to a filegroup or a log file, with defaults for the sizes', () => {
+		const data = buildManagementScript('B26', 'Demo', { kind: 'DATA', logicalName: 'Demo_2', path: 'D:\\Data\\Demo_2.ndf', sizeMb: '512', maxSizeMb: '10240', growthMb: '128', fileGroup: 'SECONDARY' });
+		assert.strictEqual(data, "ALTER DATABASE [Demo] ADD FILE (NAME = N'Demo_2', FILENAME = N'D:\\Data\\Demo_2.ndf', SIZE = 512MB, MAXSIZE = 10240MB, FILEGROWTH = 128MB)\nTO FILEGROUP [SECONDARY];");
+		const log = buildManagementScript('B26', 'Demo', { kind: 'LOG', logicalName: 'Demo_log2', path: 'E:\\Logs\\Demo_log2.ldf' });
+		assert.strictEqual(log, "ALTER DATABASE [Demo] ADD LOG FILE (NAME = N'Demo_log2', FILENAME = N'E:\\Logs\\Demo_log2.ldf', SIZE = 256MB, MAXSIZE = UNLIMITED, FILEGROWTH = 256MB);");
+		assert.ok(buildManagementScript('B26', 'Demo', { logicalName: 'x', path: 'D:\\x.ndf' }).includes('TO FILEGROUP [PRIMARY]'));
+		rejects(() => buildManagementScript('B26', 'Demo', { logicalName: '', path: 'D:\\x.ndf' }), 'Logical name is required');
+		rejects(() => buildManagementScript('B26', 'Demo', { logicalName: 'x', path: '' }), 'File path is required');
+		rejects(() => buildManagementScript('B26', 'Demo', { logicalName: 'x', path: 'D:\\x.ndf', sizeMb: 'big' }), 'whole number');
+	});
+
+	test('B27 modifies one property of a file, in MB or percent, and warns about the risky ones', () => {
+		const modify = (property, value) => buildManagementScript('B27', 'Demo', { logicalName: 'Demo_log', property, value });
+		assert.ok(modify('SIZE', '2048').startsWith('-- SIZE can only grow'));
+		assert.ok(modify('SIZE', '2048').endsWith("MODIFY FILE (NAME = N'Demo_log', SIZE = 2048MB);"));
+		assert.ok(modify('MAXSIZE', 'unlimited').includes('MAXSIZE = UNLIMITED);'));
+		assert.ok(modify('MAXSIZE', '4096').includes('MAXSIZE = 4096MB);'));
+		assert.ok(modify('FILEGROWTH', '256').includes('FILEGROWTH = 256MB);'));
+		assert.ok(modify('FILEGROWTH', '10%').includes('FILEGROWTH = 10%);'));
+		assert.ok(modify('FILEGROWTH', '0').startsWith('-- FILEGROWTH = 0 stops the file'));
+		assert.ok(modify('NEWNAME', "it's").includes("NEWNAME = N'it''s');"));
+		rejects(() => modify('FILEGROWTH', '150%'), 'between 1 and 100');
+		rejects(() => modify('SIZE', '1; DROP DATABASE x'), 'whole number');
+		rejects(() => modify('SIZE', ''), 'Value is required');
+	});
+
+	test('B28 removes a file with the EMPTYFILE step in comments', () => {
+		const sql = buildManagementScript('B28', 'Demo', { logicalName: 'Demo_2' });
+		assert.ok(sql.startsWith('-- Warning: a file can only be removed when it is empty'));
+		assert.ok(sql.includes("-- DBCC SHRINKFILE (N'Demo_2', EMPTYFILE);"));
+		assert.ok(sql.endsWith('ALTER DATABASE [Demo] REMOVE FILE [Demo_2];'));
+	});
+});

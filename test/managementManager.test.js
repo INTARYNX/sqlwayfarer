@@ -8,13 +8,13 @@ const actions = MANAGEMENT_GROUPS.flatMap(group => group.actions.map(action => (
 const actionById = new Map(actions.map(action => [action.id, action]));
 
 suite('Management catalogue', () => {
-	test('holds every P1 and P2 function of the inventory, and 26 of the 27 P3', () => {
+	test('holds every P1 and P2 function of the inventory, and the P3 ones', () => {
 		const byPriority = actions.reduce((counts, action) => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 35, P2: 49, P3: 26 });
-		assert.strictEqual(actions.length, 110);
+		assert.deepStrictEqual(byPriority, { P1: 35, P2: 51, P3: 27 });
+		assert.strictEqual(actions.length, 113);
 		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
