@@ -207,6 +207,15 @@ function fakeConnection() {
 			createRequest: () => ({
 				batch: async text => {
 					batches.push(text);
+					if (String(text).includes("CAST(SERVERPROPERTY('ProductVersion') AS varchar(32)) AS version")) {
+						return { recordsets: [
+							[{ version: '16.0.1000.6', collation: 'Latin1_General_CI_AS' }],
+							[], [], [], [], [], [], [], [], [], []
+						] };
+					}
+					if (String(text).includes('FROM sys.sequences sq')) {
+						return { recordsets: [[], []] };
+					}
 					if (String(text).includes('DECLARE @since')) {
 						return { recordsets: [
 							[{ schema_name: 'dbo', object_name: 'Orders', type_code: 'U', created: '2026-12-17 09:30:00', modified: '2026-12-17 09:31:00', created_age: 1800, modified_age: 1740, is_altered: 1, created_in_period: 1, parent_schema: null, parent_name: null }],
@@ -819,6 +828,17 @@ suite('Management scripts', () => {
 		assert.ok(createMessage.script.includes("(NAME = N'Demo_log', FILENAME = N'C:\\Data\\Demo_log.ldf'"));
 		assert.ok(createMessage.script.includes('ALTER DATABASE [Demo] SET RECOVERY FULL;'));
 		assert.ok(!('database' in createMessage));
+	});
+
+	test('B29 scripts the whole database from its schema model, with the objects it read', async () => {
+		const { handlers, last, connection } = setup();
+		await handlers.handleScript('B29', 'Demo', {});
+		const message = last();
+		assert.ok(!message.error, message.message);
+		assert.strictEqual(message.database, 'Demo');
+		assert.ok(message.script.includes('-- SQL Wayfarer: full script of the database Demo'));
+		assert.ok(connection.batches.some(batch => String(batch).startsWith('USE [Demo];')));
+		assert.strictEqual(connection.releases, 1);
 	});
 
 	test('I5 builds the index from the sys.indexes metadata', async () => {

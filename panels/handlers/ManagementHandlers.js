@@ -1,6 +1,8 @@
 'use strict';
 
 const { buildManagementScript, splitObjectName } = require('../../database/managementScripts');
+const { readSchemaModel } = require('../../database/schemaCatalog');
+const { buildDatabaseScript } = require('../../database/databaseScript');
 const ManagementReports = require('../../database/managementReports');
 const { ActivitySampler } = require('../../database/managementActivity');
 const { choiceParam } = ManagementReports;
@@ -397,6 +399,11 @@ class ManagementHandlers {
                     SELECT collation_name, compatibility_level, recovery_model_desc
                     FROM sys.databases WHERE name = DB_NAME()`);
                 return { script: buildManagementScript('B20', db, p, { files, options: optionsRows[0] || {} }), database: null };
+            }
+            case 'B29': {
+                const db = this._requireDatabase(database);
+                const model = await readSchemaModel(this._connectionManager, db);
+                return { script: buildDatabaseScript(model, { now: new Date() }), database: db };
             }
             case 'I5': {
                 const db = this._requireDatabase(database);

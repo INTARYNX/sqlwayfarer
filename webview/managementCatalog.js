@@ -150,6 +150,7 @@ const MANAGEMENT_GROUPS = [
             ] },
             { id: 'B19', label: 'Drop database', kind: 'script', priority: 'P3', description: 'SINGLE_USER then DROP DATABASE; review before running.' },
             { id: 'B20', label: 'Script CREATE DATABASE', kind: 'script', priority: 'P3', description: 'CREATE DATABASE with the current files and options, without data.' },
+            { id: 'B29', label: 'Script the whole database', kind: 'script', priority: 'P2', description: 'Every schema, type, table, key, index, constraint, module, synonym and sequence, as re-entrant T-SQL.' },
             { id: 'B25', notOnAzureSql: true, label: 'Restore paths from the backup history', kind: 'report', priority: 'P1', description: 'The restore chains of this database, from the msdb backup history: full, differential, then the log backups without a gap. Click a plan to open its script.', params: [
                 { name: 'days', label: 'Last days', placeholder: '30', value: '30' },
                 { name: 'target', label: 'Restore as', placeholder: '(same name)' },
