@@ -8,14 +8,16 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 // a plain model that can be compared, written as JSON and read back. The same
 // reader serves the database being worked on and a snapshot of it.
 //
-// What the model holds: schemas; tables with their columns (type, nullability,
-// identity, computed, default, collation), primary key, unique constraints,
-// indexes (rowstore, INCLUDE, filter), foreign keys and check constraints;
-// views, procedures, functions and DML triggers with their definition.
+// What the model holds: schemas; user-defined types (alias and table types);
+// tables with their columns (type, nullability, identity, computed, default,
+// collation), primary key, unique constraints, indexes (rowstore, INCLUDE,
+// filter), foreign keys and check constraints; views, procedures, functions
+// and DML triggers with their definition; synonyms; sequences (on servers
+// that have them).
 // What it does not hold is counted in notCompared, so a comparison never says
 // "identical" about things it did not look at.
 
-const FORMAT_VERSION = 1;
+const FORMAT_VERSION = 2;
 
 const INFO_QUERY = `
 SELECT CAST(SERVERPROPERTY('ProductVersion') AS varchar(32)) AS version,
@@ -96,19 +98,57 @@ LEFT JOIN sys.triggers tr ON tr.object_id = o.object_id
 WHERE o.is_ms_shipped = 0 AND o.type IN ('V', 'P', 'FN', 'IF', 'TF', 'TR')
 ORDER BY s.name, o.name`;
 
+const SYNONYMS_QUERY = `
+SELECT s.name AS schema_name, sn.name AS synonym_name, sn.base_object_name
+FROM sys.synonyms sn
+JOIN sys.schemas s ON s.schema_id = sn.schema_id
+ORDER BY s.name, sn.name`;
+
+const SEQUENCES_QUERY = `
+SELECT s.name AS schema_name, sq.name AS sequence_name, ty.name AS type_name,
+       sq.precision, sq.scale,
+       CAST(sq.start_value AS varchar(40)) AS start_value,
+       CAST(sq.increment AS varchar(40)) AS increment_value,
+       CAST(sq.minimum_value AS varchar(40)) AS min_value,
+       CAST(sq.maximum_value AS varchar(40)) AS max_value,
+       CAST(sq.cache_size AS varchar(40)) AS cache_size,
+       sq.is_cycling, sq.is_cached
+FROM sys.sequences sq
+JOIN sys.schemas s ON s.schema_id = sq.schema_id
+JOIN sys.types ty ON ty.user_type_id = sq.type_id
+ORDER BY s.name, sq.name`;
+
+const USER_TYPES_QUERY = `
+SELECT s.name AS schema_name, t.name AS type_name, t.is_table_type, t.is_nullable,
+       bt.name AS base_type, t.max_length, t.precision, t.scale
+FROM sys.types t
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+LEFT JOIN sys.types bt ON bt.user_type_id = t.system_type_id
+WHERE t.is_user_defined = 1 AND t.is_assembly_type = 0
+ORDER BY s.name, t.name`;
+
+const TABLE_TYPE_COLUMNS_QUERY = `
+SELECT s.name AS schema_name, tt.name AS table_type_name, c.column_id, c.name AS column_name,
+       ty.name AS column_type, ty.is_user_defined, ts.name AS type_schema,
+       c.max_length, c.precision, c.scale, c.is_nullable
+FROM sys.table_types tt
+JOIN sys.schemas s ON s.schema_id = tt.schema_id
+JOIN sys.columns c ON c.object_id = tt.type_table_object_id
+JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+JOIN sys.schemas ts ON ts.schema_id = ty.schema_id
+ORDER BY s.name, tt.name, c.column_id`;
+
 // What the model does not hold, counted.
 const NOT_COMPARED_QUERY = `
-SELECT 'synonyms' AS kind, COUNT(*) AS n FROM sys.synonyms
-UNION ALL SELECT 'clrObjects', COUNT(*) FROM sys.objects WHERE type IN ('PC', 'FS', 'FT', 'AF', 'TA') AND is_ms_shipped = 0
+SELECT 'clrObjects' AS kind, COUNT(*) AS n FROM sys.objects WHERE type IN ('PC', 'FS', 'FT', 'AF', 'TA') AND is_ms_shipped = 0
 UNION ALL SELECT 'ddlTriggers', COUNT(*) FROM sys.triggers WHERE parent_class = 0
-UNION ALL SELECT 'userTypes', COUNT(*) FROM sys.types WHERE is_user_defined = 1
 UNION ALL SELECT 'otherIndexes', COUNT(*) FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE t.is_ms_shipped = 0 AND i.type NOT IN (0, 1, 2)
 UNION ALL SELECT 'partitionedTables', COUNT(DISTINCT p.object_id) FROM sys.partitions p JOIN sys.tables t ON t.object_id = p.object_id WHERE t.is_ms_shipped = 0 AND p.index_id IN (0, 1) AND p.partition_number > 1`;
 
 // What only exists from a given version is asked only where it exists, so the
 // reader works on the old servers as well.
-function versionedNotCompared(major) {
-    return major >= 11 ? "SELECT 'sequences' AS kind, COUNT(*) AS n FROM sys.sequences" : '';
+function versionedSequences(major) {
+    return major >= 11 ? SEQUENCES_QUERY : '';
 }
 
 // The tables a CREATE TABLE written from the catalog would not rebuild (the
@@ -267,15 +307,95 @@ function buildModules(rows) {
     return Object.fromEntries(Object.entries(modules).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+function formatSequenceType(row) {
+    const name = String(row.type_name || '');
+    if (name === 'decimal' || name === 'numeric') return `${name}(${Number(row.precision) || 0},${Number(row.scale) || 0})`;
+    return name;
+}
+
+function buildSynonyms(rows) {
+    const synonyms = {};
+    for (const row of rows || []) {
+        synonyms[tableKey(row.schema_name, row.synonym_name)] = {
+            schema: row.schema_name,
+            name: row.synonym_name,
+            baseObject: String(row.base_object_name || '')
+        };
+    }
+    return Object.fromEntries(Object.entries(synonyms).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function buildSequences(rows) {
+    const sequences = {};
+    for (const row of rows || []) {
+        sequences[tableKey(row.schema_name, row.sequence_name)] = {
+            schema: row.schema_name,
+            name: row.sequence_name,
+            type: formatSequenceType(row),
+            start: row.start_value == null ? null : String(row.start_value),
+            increment: row.increment_value == null ? null : String(row.increment_value),
+            min: row.min_value == null ? null : String(row.min_value),
+            max: row.max_value == null ? null : String(row.max_value),
+            cycling: flag(row.is_cycling),
+            cached: flag(row.is_cached),
+            cacheSize: row.cache_size == null ? null : String(row.cache_size)
+        };
+    }
+    return Object.fromEntries(Object.entries(sequences).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+function buildUserTypes(rows, tableColumns) {
+    const types = {};
+    for (const row of rows || []) {
+        const key = tableKey(row.schema_name, row.type_name);
+        if (flag(row.is_table_type)) {
+            types[key] = { schema: row.schema_name, name: row.type_name, kind: 'table', columns: [] };
+        } else {
+            types[key] = {
+                schema: row.schema_name,
+                name: row.type_name,
+                kind: 'alias',
+                type: formatColumnType({
+                    type_name: row.base_type,
+                    is_user_defined: 0,
+                    max_length: row.max_length,
+                    precision: row.precision,
+                    scale: row.scale
+                }),
+                nullable: flag(row.is_nullable)
+            };
+        }
+    }
+    for (const row of tableColumns || []) {
+        const key = tableKey(row.schema_name, row.table_type_name);
+        if (!types[key]) {
+            types[key] = { schema: row.schema_name, name: row.table_type_name, kind: 'table', columns: [] };
+        }
+        types[key].columns.push({
+            name: row.column_name,
+            type: formatColumnType({
+                type_name: row.column_type,
+                is_user_defined: row.is_user_defined,
+                type_schema: row.type_schema,
+                max_length: row.max_length,
+                precision: row.precision,
+                scale: row.scale
+            }),
+            nullable: flag(row.is_nullable)
+        });
+    }
+    return Object.fromEntries(Object.entries(types).sort(([a], [b]) => a.localeCompare(b)));
+}
+
 function buildNotCompared(rows) {
     const counts = {};
-    for (const row of rows) if (Number(row.n) > 0) counts[row.kind] = Number(row.n);
+    for (const row of rows || []) if (Number(row.n) > 0) counts[row.kind] = Number(row.n);
     return counts;
 }
 
 // The model, from the answers of the queries above (in that order); special
 // are the tables left out (see versionedSpecialTables), as { kind, schema_name, table_name }.
-function buildModel(database, info, schemas, columns, indexes, foreignKeys, checks, modules, notCompared, special = []) {
+function buildModel(database, info, schemas, columns, indexes, foreignKeys, checks, modules, notCompared, special = [], synonyms = [], sequences = [], userTypes = [], tableTypeColumns = []) {
     if (special.length > 0) {
         const left = new Set(special.map(r => tableKey(r.schema_name, r.table_name)));
         const own = row => left.has(tableKey(row.schema_name, row.table_name));
@@ -296,6 +416,9 @@ function buildModel(database, info, schemas, columns, indexes, foreignKeys, chec
         schemas: schemas.map(r => r.name).sort((a, b) => a.localeCompare(b)),
         tables: buildTables(columns, indexes, foreignKeys, checks, info.collation),
         modules: buildModules(modules),
+        synonyms: buildSynonyms(synonyms),
+        sequences: buildSequences(sequences),
+        userTypes: buildUserTypes(userTypes, tableTypeColumns),
         notCompared: buildNotCompared(notCompared)
     };
 }
@@ -313,20 +436,21 @@ async function readSchemaModel(connectionManager, database) {
     try {
         const run = async text => (await conn.createRequest().batch(text)).recordsets;
         const sets = await run(`USE ${bracketIdentifier(database)};\n${[
-            INFO_QUERY, SCHEMAS_QUERY, COLUMNS_QUERY, INDEXES_QUERY, FOREIGN_KEYS_QUERY, CHECKS_QUERY, MODULES_QUERY, NOT_COMPARED_QUERY
+            INFO_QUERY, SCHEMAS_QUERY, COLUMNS_QUERY, INDEXES_QUERY, FOREIGN_KEYS_QUERY, CHECKS_QUERY, MODULES_QUERY,
+            SYNONYMS_QUERY, USER_TYPES_QUERY, TABLE_TYPE_COLUMNS_QUERY, NOT_COMPARED_QUERY
         ].join(';\n')}`);
-        const [info, schemas, columns, indexes, foreignKeys, checks, modules, notCompared] = sets;
+        const [info, schemas, columns, indexes, foreignKeys, checks, modules, synonyms, userTypes, tableTypeColumns, notCompared] = sets;
 
         const major = majorVersion(info[0].version);
-        const wanted = [versionedNotCompared(major), versionedSpecialTables(major)];
+        const wanted = [versionedSequences(major), versionedSpecialTables(major)];
         const answers = wanted.some(Boolean) ? await run(wanted.filter(Boolean).join(';\n')) : [];
-        const counts = wanted[0] ? answers.shift() : [];
+        const sequences = wanted[0] ? answers.shift() : [];
         const special = wanted[1] ? answers.shift() : [];
-        return buildModel(database, info[0], schemas, columns, indexes, foreignKeys, checks, modules, notCompared.concat(counts), special);
+        return buildModel(database, info[0], schemas, columns, indexes, foreignKeys, checks, modules, notCompared, special, synonyms, sequences, userTypes, tableTypeColumns);
     } finally {
         try { await conn.createRequest().batch('USE [master]'); } catch { /* the connection is gone, or USE is not allowed there */ }
         conn.release();
     }
 }
 
-module.exports = { FORMAT_VERSION, readSchemaModel, buildModel, formatColumnType, majorVersion, versionedNotCompared, versionedSpecialTables };
+module.exports = { FORMAT_VERSION, readSchemaModel, buildModel, formatColumnType, majorVersion, versionedSequences, versionedSpecialTables };

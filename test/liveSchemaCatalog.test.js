@@ -84,8 +84,13 @@ suite('live SQL Server: schema catalog', function () {
 		assert.strictEqual(model.modules['dbo.fnDouble'].quotedIdentifier, true);
 	});
 
-	test('what is not read is counted: the user-defined type, and the temporal table with its history, which are not in the model', () => {
-		assert.deepStrictEqual(model.notCompared, { userTypes: 1, temporalTables: 2 });
+	test('user-defined types are part of the model; the temporal table with its history is counted, not read', () => {
+		assert.deepStrictEqual(model.userTypes, {
+			'dbo.Code': { schema: 'dbo', name: 'Code', kind: 'alias', type: 'varchar(10)', nullable: false }
+		});
+		assert.deepStrictEqual(model.synonyms, {});
+		assert.deepStrictEqual(model.sequences, {});
+		assert.deepStrictEqual(model.notCompared, { temporalTables: 2 });
 		assert.ok(!model.tables['dbo.Audit'] && !model.tables['dbo.AuditHistory']);
 	});
 

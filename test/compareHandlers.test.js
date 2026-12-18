@@ -32,7 +32,7 @@ function fakeManager(tables, { snapshots = [], version = '16.0.4305.5', failRead
 						if (!use) return { recordsets: [[]] };
 						if (failRead === db) throw new Error(`cannot read ${db}`);
 						const columns = (tables[db] || []).map((name, i) => column(name, { column_id: i + 1, is_nullable: name === 'extra' ? 1 : 0 }));
-						return { recordsets: [[{ version, collation: 'C' }], [], columns, [], [], [], [], []] };
+						return { recordsets: [[{ version, collation: 'C' }], [], columns, [], [], [], [], [], [], [], []] };
 					}
 				}),
 				release: () => {}

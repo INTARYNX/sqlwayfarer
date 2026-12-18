@@ -90,6 +90,23 @@ suite('CompareManager (what it shows)', () => {
 		assert.deepStrictEqual(lines, ['column id int NOT NULL', 'column a int NULL', 'primary key (id) clustered', 'unique UQ (a)', 'index IX (a)', 'check CK ([id]>(0))']);
 	});
 
+	test('synonyms, sequences and user-defined types are groups of their own and are described', () => {
+		const changes = [
+			{ kind: 'synonym', name: 'dbo.S', status: 'added' }, { kind: 'sequence', name: 'dbo.Seq', status: 'added' }, { kind: 'userType', name: 'dbo.Code', status: 'removed' }
+		];
+		assert.deepStrictEqual(CompareManager.group(changes, '').map(g => `${g.label}:${g.changes.length}`), ['Sequences:1', 'Synonyms:1', 'User-defined types:1']);
+		const d = CompareManager.describeOp;
+		assert.strictEqual(d({ op: 'createSynonym', synonym: { schema: 'dbo', name: 'S', baseObject: 'dbo.T' } }).text, 'synonym for dbo.T');
+		assert.strictEqual(d({ op: 'alterSynonym', from: { baseObject: 'dbo.T' }, to: { baseObject: 'dbo.U' } }).text, 'synonym: dbo.T → dbo.U');
+		const seq = { type: 'bigint', start: '1', increment: '2', min: '-10', max: '10', cycling: true, cached: true, cacheSize: '5' };
+		assert.strictEqual(d({ op: 'createSequence', sequence: seq }).text, 'sequence bigint, start 1, increment 2, min -10, max 10, cycle, cache 5');
+		assert.strictEqual(d({ op: 'alterSequence', from: seq, to: { ...seq, increment: '3' } }).sign, '~');
+		assert.strictEqual(d({ op: 'createUserType', userType: { kind: 'alias', type: 'varchar(10)', nullable: false } }).text, 'type varchar(10) NOT NULL');
+		assert.strictEqual(d({ op: 'alterUserType', from: { kind: 'alias', type: 'varchar(10)', nullable: false }, to: { kind: 'table', columns: [{ name: 'id', type: 'int', nullable: false }] } }).text, 'type varchar(10) NOT NULL → table (id int NOT NULL)');
+		assert.strictEqual(d({ op: 'dropUserType', userType: { kind: 'table', columns: [{ name: 'id', type: 'int', nullable: true }] } }).text, 'type table (id int NULL)');
+		assert.strictEqual(CompareManager.describeSequence({ type: 'int', start: '1', increment: '1', min: null, max: null, cycling: false, cached: false }), 'int, start 1, increment 1');
+	});
+
 	test('what is not compared is said in words', () => {
 		assert.strictEqual(CompareManager.notComparedText({ synonyms: 1, userTypes: 3 }), '1 synonym, 3 user types');
 		assert.strictEqual(CompareManager.notComparedText({}), '');

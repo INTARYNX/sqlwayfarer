@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { readSchemaModel, buildModel, formatColumnType, majorVersion, versionedNotCompared, versionedSpecialTables, FORMAT_VERSION } = require('../database/schemaCatalog');
+const { readSchemaModel, buildModel, formatColumnType, majorVersion, versionedSequences, versionedSpecialTables, FORMAT_VERSION } = require('../database/schemaCatalog');
 
 const col = (extra) => Object.assign({
 	schema_name: 'dbo', table_name: 'T', column_name: 'id', type_name: 'int', is_user_defined: 0, type_schema: 'sys',
@@ -8,7 +8,7 @@ const col = (extra) => Object.assign({
 	default_name: null, default_definition: null, default_system_named: null
 }, extra);
 const INFO = { version: '16.0.4305.5', collation: 'SQL_Latin1_General_CP1_CI_AS' };
-const model = (parts = {}) => buildModel('Db', INFO, parts.schemas || [], parts.columns || [], parts.indexes || [], parts.foreignKeys || [], parts.checks || [], parts.modules || [], parts.notCompared || [], parts.special || []);
+const model = (parts = {}) => buildModel('Db', INFO, parts.schemas || [], parts.columns || [], parts.indexes || [], parts.foreignKeys || [], parts.checks || [], parts.modules || [], parts.notCompared || [], parts.special || [], parts.synonyms || [], parts.sequences || [], parts.userTypes || [], parts.tableTypeColumns || []);
 
 suite('schemaCatalog.formatColumnType', () => {
 	const t = (type_name, extra = {}) => formatColumnType(Object.assign({ type_name, is_user_defined: 0, max_length: 4, precision: 0, scale: 0 }, extra));
@@ -126,6 +126,30 @@ suite('schemaCatalog.buildModel', () => {
 		assert.deepStrictEqual(Object.keys(one.tables), ['dbo.B', 'dbo.T']);
 	});
 
+	test('synonyms, sequences and user-defined types are part of the model', () => {
+		const m = model({
+			synonyms: [{ schema_name: 'dbo', synonym_name: 'Old', base_object_name: '[dbo].[T]' }, { schema_name: 'dbo', synonym_name: 'Acc', base_object_name: 'dbo.T' }],
+			sequences: [
+				{ schema_name: 'dbo', sequence_name: 'Seq', type_name: 'bigint', precision: 19, scale: 0, start_value: '1', increment_value: '2', min_value: '-9223372036854775808', max_value: '9223372036854775807', cache_size: null, is_cycling: 1, is_cached: 0 },
+				{ schema_name: 'dbo', sequence_name: 'Money', type_name: 'decimal', precision: 10, scale: 2, start_value: '0.00', increment_value: '1.00', min_value: '0.00', max_value: '100.00', cache_size: '10', is_cycling: 0, is_cached: 1 }
+			],
+			userTypes: [
+				{ schema_name: 'dbo', type_name: 'Code', is_table_type: false, is_nullable: false, base_type: 'varchar', max_length: 10, precision: 0, scale: 0 },
+				{ schema_name: 'dbo', type_name: 'Ids', is_table_type: true, is_nullable: true, base_type: null, max_length: 0, precision: 0, scale: 0 }
+			],
+			tableTypeColumns: [
+				{ schema_name: 'dbo', table_type_name: 'Ids', column_name: 'id', column_type: 'int', is_user_defined: 0, type_schema: 'sys', max_length: 4, precision: 10, scale: 0, is_nullable: 0 }
+			]
+		});
+		assert.deepStrictEqual(Object.keys(m.synonyms), ['dbo.Acc', 'dbo.Old']);
+		assert.deepStrictEqual(m.synonyms['dbo.Old'], { schema: 'dbo', name: 'Old', baseObject: '[dbo].[T]' });
+		assert.deepStrictEqual(m.sequences['dbo.Seq'], { schema: 'dbo', name: 'Seq', type: 'bigint', start: '1', increment: '2', min: '-9223372036854775808', max: '9223372036854775807', cycling: true, cached: false, cacheSize: null });
+		assert.strictEqual(m.sequences['dbo.Money'].type, 'decimal(10,2)');
+		assert.deepStrictEqual(m.sequences['dbo.Money'], { schema: 'dbo', name: 'Money', type: 'decimal(10,2)', start: '0.00', increment: '1.00', min: '0.00', max: '100.00', cycling: false, cached: true, cacheSize: '10' });
+		assert.deepStrictEqual(m.userTypes['dbo.Code'], { schema: 'dbo', name: 'Code', kind: 'alias', type: 'varchar(10)', nullable: false });
+		assert.deepStrictEqual(m.userTypes['dbo.Ids'], { schema: 'dbo', name: 'Ids', kind: 'table', columns: [{ name: 'id', type: 'int', nullable: false }] });
+	});
+
 	test('what is not compared is counted, zeros left out, and the model is plain JSON', () => {
 		const m = model({ notCompared: [{ kind: 'synonyms', n: 2 }, { kind: 'sequences', n: 0 }, { kind: 'otherIndexes', n: 1 }] });
 		assert.deepStrictEqual(m.notCompared, { synonyms: 2, otherIndexes: 1 });
@@ -155,7 +179,7 @@ suite('schemaCatalog: tables that are not rebuilt', () => {
 });
 
 suite('schemaCatalog.readSchemaModel', () => {
-	const EMPTY = [[{ version: '16.0.1', collation: 'C' }], [], [], [], [], [], [], []];
+	const EMPTY = [[{ version: '16.0.1', collation: 'C' }], [], [], [], [], [], [], [], [], [], []];
 	function connection(answers, log) {
 		let release = 0;
 		return {
@@ -184,8 +208,8 @@ suite('schemaCatalog.readSchemaModel', () => {
 	});
 
 	test('what only exists on a recent server is asked only there', () => {
-		assert.strictEqual(versionedNotCompared(10), '');
-		assert.ok(versionedNotCompared(11).includes('sys.sequences'));
+		assert.strictEqual(versionedSequences(10), '');
+		assert.ok(versionedSequences(11).includes('sys.sequences'));
 		assert.strictEqual(versionedSpecialTables(10), '');
 		assert.ok(versionedSpecialTables(11).includes('is_filetable') && !versionedSpecialTables(11).includes('is_memory_optimized'));
 		assert.ok(versionedSpecialTables(12).includes('is_memory_optimized') && !versionedSpecialTables(12).includes('temporal_type'));
@@ -196,10 +220,22 @@ suite('schemaCatalog.readSchemaModel', () => {
 		assert.strictEqual(majorVersion(undefined), 0);
 	});
 
-	test('the counts of the recent server are added to the others, and its special tables are left out', async () => {
+	test('the sequences and special tables of a recent server are read in a second batch, notCompared keeps the rest', async () => {
 		const log = [];
-		const answers = [EMPTY.map((x, i) => i === 7 ? [{ kind: 'synonyms', n: 1 }] : x), [[{ kind: 'sequences', n: 3 }], [{ kind: 'temporalTables', schema_name: 'dbo', table_name: 'Audit' }]]];
+		const main = EMPTY.map((x, i) => (i === 10 ? [{ kind: 'partitionedTables', n: 1 }] : x));
+		main[7] = [{ schema_name: 'dbo', synonym_name: 'syn', base_object_name: 'dbo.T' }];
+		main[8] = [
+			{ schema_name: 'dbo', type_name: 'Code', is_table_type: false, is_nullable: false, base_type: 'varchar', max_length: 10, precision: 0, scale: 0 },
+			{ schema_name: 'dbo', type_name: 'Ids', is_table_type: true, is_nullable: true, base_type: null, max_length: 0, precision: 0, scale: 0 }
+		];
+		main[9] = [{ schema_name: 'dbo', table_type_name: 'Ids', column_name: 'id', column_type: 'int', is_user_defined: 0, type_schema: 'sys', max_length: 4, precision: 10, scale: 0, is_nullable: 0 }];
+		const sequence = { schema_name: 'dbo', sequence_name: 'Seq', type_name: 'bigint', precision: 19, scale: 0, start_value: '1', increment_value: '1', min_value: '-9223372036854775808', max_value: '9223372036854775807', cache_size: null, is_cycling: 0, is_cached: 0 };
+		const answers = [main, [[sequence], [{ kind: 'temporalTables', schema_name: 'dbo', table_name: 'Audit' }]]];
 		const m = await readSchemaModel({ acquireConnection: async () => connection(answers.concat([undefined]), log) }, 'Db');
-		assert.deepStrictEqual(m.notCompared, { synonyms: 1, sequences: 3, temporalTables: 1 });
+		assert.ok(log[0].includes('sys.synonyms') && log[0].includes('sys.table_types'));
+		assert.deepStrictEqual(Object.keys(m.synonyms), ['dbo.syn']);
+		assert.deepStrictEqual(Object.keys(m.sequences), ['dbo.Seq']);
+		assert.deepStrictEqual(Object.keys(m.userTypes), ['dbo.Code', 'dbo.Ids']);
+		assert.deepStrictEqual(m.notCompared, { partitionedTables: 1, temporalTables: 1 });
 	});
 });

@@ -5,10 +5,13 @@ const { buildMigrationScript, changeId, supportsCreateOrAlter, withHeader, order
 const column = (name, extra) => Object.assign({ name, type: 'int', nullable: false, identity: null, computed: null, default: null, collation: null }, extra);
 const table = (name, extra, schema = 'dbo') => Object.assign({ schema, name, columns: [column('id')], primaryKey: null, uniques: [], indexes: [], foreignKeys: [], checks: [] }, extra);
 const mod = (type, name, definition, extra, schema = 'dbo') => Object.assign({ schema, name, type, definition, ansiNulls: true, quotedIdentifier: true }, extra);
-const model = ({ schemas = [], tables = [], modules = [] } = {}) => ({
+const model = ({ schemas = [], tables = [], modules = [], synonyms = [], sequences = [], userTypes = [] } = {}) => ({
 	schemas,
 	tables: Object.fromEntries(tables.map(t => [`${t.schema}.${t.name}`, t])),
 	modules: Object.fromEntries(modules.map(m => [`${m.schema}.${m.name}`, m])),
+	synonyms: Object.fromEntries(synonyms.map(s => [`${s.schema}.${s.name}`, s])),
+	sequences: Object.fromEntries(sequences.map(s => [`${s.schema}.${s.name}`, s])),
+	userTypes: Object.fromEntries(userTypes.map(t => [`${t.schema}.${t.name}`, t])),
 	notCompared: {}
 });
 const script = (reference, current, options) => buildMigrationScript(diffModels(model(reference), model(current)), Object.assign({ now: new Date('2026-11-03T10:00:00Z') }, options));
@@ -293,5 +296,58 @@ suite('migrationScript: helpers', () => {
 	test('the header of a definition is replaced, not the words that look like it', () => {
 		assert.strictEqual(withHeader('-- CREATE\nalter proc p as select 1', 'CREATE OR ALTER'), '-- CREATE\nCREATE OR ALTER proc p as select 1');
 		assert.strictEqual(withHeader('select 1', 'CREATE'), null);
+	});
+});
+
+suite('migrationScript: synonyms, sequences and user-defined types', () => {
+	const synonym = (name, baseObject, extra = {}) => Object.assign({ schema: 'dbo', name, baseObject }, extra);
+	const sequence = (name, extra = {}) => Object.assign({ schema: 'dbo', name, type: 'bigint', start: '1', increment: '1', min: '-9223372036854775808', max: '9223372036854775807', cycling: false, cached: false, cacheSize: null }, extra);
+	const alias = (name, type = 'varchar(10)', nullable = false) => ({ schema: 'dbo', name, kind: 'alias', type, nullable });
+	const tableType = (name, columns) => ({ schema: 'dbo', name, kind: 'table', columns });
+
+	test('a synonym is created, dropped or re-pointed, each with its guard', () => {
+		const syn = synonym('S', '[dbo].[T]');
+		const created = script({}, { synonyms: [syn] });
+		assert.ok(created.script.includes("IF NOT EXISTS (SELECT 1 FROM sys.synonyms WHERE schema_id = SCHEMA_ID(N'dbo') AND name = N'S')\n    CREATE SYNONYM [dbo].[S] FOR [dbo].[T];"));
+		const dropped = script({ synonyms: [syn] }, {});
+		assert.ok(dropped.script.includes("IF EXISTS (SELECT 1 FROM sys.synonyms WHERE schema_id = SCHEMA_ID(N'dbo') AND name = N'S')\n    DROP SYNONYM [dbo].[S];"));
+		const altered = script({ synonyms: [syn] }, { synonyms: [synonym('S', 'dbo.U')] });
+		assert.ok(altered.script.includes('DROP SYNONYM [dbo].[S];'));
+		assert.ok(altered.script.includes('CREATE SYNONYM [dbo].[S] FOR dbo.U;'));
+	});
+
+	test('a sequence is created, dropped or altered with a guard on sys.sequences', () => {
+		const seq = sequence('Seq');
+		const created = script({}, { sequences: [seq] });
+		assert.ok(created.script.includes("IF NOT EXISTS (SELECT 1 FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'dbo') AND name = N'Seq')\n    CREATE SEQUENCE [dbo].[Seq] AS bigint START WITH 1 INCREMENT BY 1 MINVALUE -9223372036854775808 MAXVALUE 9223372036854775807 NO CYCLE NO CACHE;"));
+		const dropped = script({ sequences: [seq] }, {});
+		assert.ok(dropped.script.includes("IF EXISTS (SELECT 1 FROM sys.sequences WHERE schema_id = SCHEMA_ID(N'dbo') AND name = N'Seq')\n    DROP SEQUENCE [dbo].[Seq];"));
+		const altered = script({ sequences: [seq] }, { sequences: [sequence('Seq', { increment: '2', cycling: true })] });
+		assert.ok(altered.script.includes('ALTER SEQUENCE [dbo].[Seq] INCREMENT BY 2'));
+		assert.ok(altered.script.includes('CYCLE NO CACHE;'));
+		assert.ok(altered.script.includes("sq.is_cycling <> 1"));
+		const retyped = script({ sequences: [seq] }, { sequences: [sequence('Seq', { type: 'int', max: '2147483647' })] });
+		assert.ok(retyped.script.includes('DROP SEQUENCE [dbo].[Seq];'));
+		assert.ok(retyped.script.includes('CREATE SEQUENCE [dbo].[Seq] AS int START WITH 1'));
+	});
+
+	test('a user-defined type is created, dropped or recreated, before the tables that use it and after they are dropped', () => {
+		const code = alias('Code');
+		const created = script({}, { userTypes: [code] });
+		assert.ok(created.script.includes("IF NOT EXISTS (SELECT 1 FROM sys.types WHERE is_user_defined = 1 AND is_table_type = 0 AND schema_id = SCHEMA_ID(N'dbo') AND name = N'Code')\n    CREATE TYPE [dbo].[Code] FROM varchar(10) NOT NULL;"));
+		const dropped = script({ userTypes: [code] }, {});
+		assert.ok(dropped.script.includes("IF EXISTS (SELECT 1 FROM sys.types WHERE is_user_defined = 1 AND is_table_type = 0 AND schema_id = SCHEMA_ID(N'dbo') AND name = N'Code')\n    DROP TYPE [dbo].[Code];"));
+		const altered = script({ userTypes: [code] }, { userTypes: [alias('Code', 'varchar(20)')] });
+		assert.ok(altered.script.includes('DROP TYPE [dbo].[Code];'));
+		assert.ok(altered.script.includes('CREATE TYPE [dbo].[Code] FROM varchar(20) NOT NULL;'));
+		const ids = tableType('Ids', [{ name: 'id', type: 'int', nullable: false }, { name: 'label', type: 'nvarchar(20)', nullable: true }]);
+		const tableTypeScript = script({}, { userTypes: [ids] });
+		assert.ok(tableTypeScript.script.includes('CREATE TYPE [dbo].[Ids] AS TABLE (\n    [id] int NOT NULL,\n    [label] nvarchar(20) NULL\n);'));
+		assert.ok(tableTypeScript.script.includes('is_table_type = 1'));
+
+		const withTable = script({}, { userTypes: [code], tables: [table('T', { columns: [column('id', { type: '[dbo].[Code]' })] })] });
+		assert.ok(at(withTable, 'CREATE TYPE [dbo].[Code]') < at(withTable, 'CREATE TABLE [dbo].[T]'));
+		const dropOrder = script({ userTypes: [code], tables: [table('T')] }, {});
+		assert.ok(at(dropOrder, 'DROP TABLE [dbo].[T]') < at(dropOrder, 'DROP TYPE [dbo].[Code]'));
 	});
 });

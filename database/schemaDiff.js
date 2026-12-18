@@ -232,9 +232,27 @@ function diffModule(reference, current, skipped, name) {
     return what.length === 0 ? [] : [{ op: recreate ? 'recreate' : 'alter', what, risk: recreate ? RISK.CAUTION : RISK.SAFE }];
 }
 
+// === Synonyms, sequences and user-defined types ===
+
+// A synonym's target as it is compared: brackets and blanks do not make a
+// different target.
+function normalizeSynonymTarget(text) {
+    return String(text == null ? '' : text).replace(/[[\]]/g, '').replace(/\s+/g, '').toLowerCase();
+}
+
+const synonymSignature = synonym => normalizeSynonymTarget(synonym.baseObject);
+const sequenceSignature = seq => [seq.type, seq.start, seq.increment, seq.min, seq.max, seq.cycling, seq.cached, seq.cacheSize].join('|');
+
+function userTypeSignature(type) {
+    if (type.kind === 'table') {
+        return `table|${(type.columns || []).map(c => `${lower(c.name)}:${lower(c.type)}:${c.nullable ? 'null' : 'notnull'}`).join('|')}`;
+    }
+    return `alias|${lower(type.type)}|${type.nullable ? 'null' : 'notnull'}`;
+}
+
 // === The whole comparison ===
 
-const KIND_ORDER = ['schema', 'table', 'view', 'function', 'procedure', 'trigger'];
+const KIND_ORDER = ['schema', 'table', 'view', 'function', 'procedure', 'trigger', 'sequence', 'synonym', 'userType'];
 
 function diffModels(reference, current) {
     const changes = [];
@@ -261,6 +279,35 @@ function diffModels(reference, current) {
         const name = `${after.schema}.${after.name}`;
         const ops = diffModule(before, after, skipped, name);
         if (ops.length > 0) changes.push({ kind: after.type, name, status: 'modified', reference: before, current: after, ops });
+    }
+
+    const synonyms = pair(Object.values(reference.synonyms || {}), Object.values(current.synonyms || {}), s => lower(`${s.schema}.${s.name}`));
+    for (const synonym of synonyms.removed) changes.push({ kind: 'synonym', name: `${synonym.schema}.${synonym.name}`, status: 'removed', reference: synonym, ops: [{ op: 'dropSynonym', synonym, risk: RISK.SAFE }] });
+    for (const synonym of synonyms.added) changes.push({ kind: 'synonym', name: `${synonym.schema}.${synonym.name}`, status: 'added', current: synonym, ops: [{ op: 'createSynonym', synonym, risk: RISK.SAFE }] });
+    for (const [before, after] of synonyms.both) {
+        if (synonymSignature(before) !== synonymSignature(after)) {
+            changes.push({ kind: 'synonym', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, ops: [{ op: 'alterSynonym', from: before, to: after, risk: RISK.SAFE }] });
+        }
+    }
+
+    const sequences = pair(Object.values(reference.sequences || {}), Object.values(current.sequences || {}), s => lower(`${s.schema}.${s.name}`));
+    for (const sequence of sequences.removed) changes.push({ kind: 'sequence', name: `${sequence.schema}.${sequence.name}`, status: 'removed', reference: sequence, ops: [{ op: 'dropSequence', sequence, risk: RISK.CAUTION }] });
+    for (const sequence of sequences.added) changes.push({ kind: 'sequence', name: `${sequence.schema}.${sequence.name}`, status: 'added', current: sequence, ops: [{ op: 'createSequence', sequence, risk: RISK.SAFE }] });
+    for (const [before, after] of sequences.both) {
+        if (sequenceSignature(before) !== sequenceSignature(after)) {
+            const risk = lower(before.type) === lower(after.type) ? RISK.SAFE : RISK.CAUTION;
+            changes.push({ kind: 'sequence', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, ops: [{ op: 'alterSequence', from: before, to: after, risk }] });
+        }
+    }
+
+    const typeKey = type => `${lower(`${type.schema}.${type.name}`)}|${type.kind}`;
+    const userTypes = pair(Object.values(reference.userTypes || {}), Object.values(current.userTypes || {}), typeKey);
+    for (const type of userTypes.removed) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'removed', reference: type, ops: [{ op: 'dropUserType', userType: type, risk: RISK.CAUTION }] });
+    for (const type of userTypes.added) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'added', current: type, ops: [{ op: 'createUserType', userType: type, risk: RISK.SAFE }] });
+    for (const [before, after] of userTypes.both) {
+        if (userTypeSignature(before) !== userTypeSignature(after)) {
+            changes.push({ kind: 'userType', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, ops: [{ op: 'alterUserType', from: before, to: after, risk: RISK.CAUTION }] });
+        }
     }
 
     changes.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.name.localeCompare(b.name));

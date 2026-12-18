@@ -4,10 +4,13 @@ const { diffModels, normalizeExpression, typeChangeRisk, RISK } = require('../da
 const column = (name, extra) => Object.assign({ name, type: 'int', nullable: false, identity: null, computed: null, default: null, collation: null }, extra);
 const table = (name, extra, schema = 'dbo') => Object.assign({ schema, name, columns: [column('id')], primaryKey: null, uniques: [], indexes: [], foreignKeys: [], checks: [] }, extra);
 const mod = (type, name, definition, extra, schema = 'dbo') => Object.assign({ schema, name, type, definition, ansiNulls: true, quotedIdentifier: true }, extra);
-const model = ({ schemas = [], tables = [], modules = [], notCompared = {} } = {}) => ({
+const model = ({ schemas = [], tables = [], modules = [], synonyms = [], sequences = [], userTypes = [], notCompared = {} } = {}) => ({
 	schemas,
 	tables: Object.fromEntries(tables.map(t => [`${t.schema}.${t.name}`, t])),
 	modules: Object.fromEntries(modules.map(m => [`${m.schema}.${m.name}`, m])),
+	synonyms: Object.fromEntries(synonyms.map(s => [`${s.schema}.${s.name}`, s])),
+	sequences: Object.fromEntries(sequences.map(s => [`${s.schema}.${s.name}`, s])),
+	userTypes: Object.fromEntries(userTypes.map(t => [`${t.schema}.${t.name}`, t])),
 	notCompared
 });
 const ix = (name, columns, extra) => Object.assign({ name, unique: false, clustered: false, columns: columns.map(c => ({ name: c, desc: false })), included: [], filter: null, disabled: false }, extra);
@@ -214,6 +217,53 @@ suite('schemaDiff: keys, indexes, constraints', () => {
 		assert.strictEqual(diff.changes.length, 1);
 		assert.deepStrictEqual(ops(diff, 'dbo.T'), ['dropColumn:destructive', 'addColumn:safe', 'addIndex:safe']);
 		assert.deepStrictEqual(diff.summary.risks, { safe: 2, caution: 0, destructive: 1, manual: 0 });
+	});
+});
+
+suite('schemaDiff: synonyms, sequences and user-defined types', () => {
+	const synonym = (name, baseObject, schema = 'dbo') => ({ schema, name, baseObject });
+	const sequence = (name, extra = {}, schema = 'dbo') => Object.assign({ schema, name, type: 'bigint', start: '1', increment: '1', min: '-9223372036854775808', max: '9223372036854775807', cycling: false, cached: false, cacheSize: null }, extra);
+	const alias = (name, type = 'varchar(10)', nullable = false, schema = 'dbo') => ({ schema, name, kind: 'alias', type, nullable });
+	const tableType = (name, columns, schema = 'dbo') => ({ schema, name, kind: 'table', columns });
+
+	test('a synonym added, removed, or pointed elsewhere; brackets and case do not count', () => {
+		const added = diffModels(model({}), model({ synonyms: [synonym('S', '[dbo].[T]')] }));
+		assert.deepStrictEqual(added.changes.map(c => `${c.kind}:${c.name}:${c.status}`), ['synonym:dbo.S:added']);
+		assert.deepStrictEqual(ops(added, 'dbo.S'), ['createSynonym:safe']);
+		const removed = diffModels(model({ synonyms: [synonym('S', 'dbo.T')] }), model({}));
+		assert.deepStrictEqual(ops(removed, 'dbo.S'), ['dropSynonym:safe']);
+		assert.strictEqual(diffModels(model({ synonyms: [synonym('S', '[dbo].[T]')] }), model({ synonyms: [synonym('s', 'dbo.t')] })).identical, true);
+		const altered = diffModels(model({ synonyms: [synonym('S', 'dbo.T')] }), model({ synonyms: [synonym('S', 'dbo.U')] }));
+		assert.deepStrictEqual(ops(altered, 'dbo.S'), ['alterSynonym:safe']);
+	});
+
+	test('a sequence added, removed or altered; changing its type is a caution', () => {
+		const base = sequence('Seq');
+		const added = diffModels(model({}), model({ sequences: [base] }));
+		assert.deepStrictEqual(ops(added, 'dbo.Seq'), ['createSequence:safe']);
+		const removed = diffModels(model({ sequences: [base] }), model({}));
+		assert.deepStrictEqual(ops(removed, 'dbo.Seq'), ['dropSequence:caution']);
+		const altered = diffModels(model({ sequences: [base] }), model({ sequences: [sequence('Seq', { increment: '2', cycling: true })] }));
+		assert.deepStrictEqual(ops(altered, 'dbo.Seq'), ['alterSequence:safe']);
+		const retyped = diffModels(model({ sequences: [base] }), model({ sequences: [sequence('Seq', { type: 'int', max: '2147483647' })] }));
+		assert.deepStrictEqual(ops(retyped, 'dbo.Seq'), ['alterSequence:caution']);
+	});
+
+	test('a user-defined type added, removed or changed; another kind is removed and added', () => {
+		const code = alias('Code');
+		const added = diffModels(model({}), model({ userTypes: [code] }));
+		assert.deepStrictEqual(ops(added, 'dbo.Code'), ['createUserType:safe']);
+		const removed = diffModels(model({ userTypes: [code] }), model({}));
+		assert.deepStrictEqual(ops(removed, 'dbo.Code'), ['dropUserType:caution']);
+		const wider = diffModels(model({ userTypes: [code] }), model({ userTypes: [alias('Code', 'varchar(20)')] }));
+		assert.deepStrictEqual(ops(wider, 'dbo.Code'), ['alterUserType:caution']);
+		const nullable = diffModels(model({ userTypes: [code] }), model({ userTypes: [alias('Code', 'varchar(10)', true)] }));
+		assert.deepStrictEqual(ops(nullable, 'dbo.Code'), ['alterUserType:caution']);
+		const ids = tableType('Ids', [{ name: 'id', type: 'int', nullable: false }]);
+		const ids2 = tableType('Ids', [{ name: 'id', type: 'bigint', nullable: false }]);
+		assert.deepStrictEqual(ops(diffModels(model({ userTypes: [ids] }), model({ userTypes: [ids2] })), 'dbo.Ids'), ['alterUserType:caution']);
+		const kinds = diffModels(model({ userTypes: [code] }), model({ userTypes: [tableType('Code', [{ name: 'id', type: 'int', nullable: false }])] }));
+		assert.deepStrictEqual(kinds.changes.map(c => `${c.kind}:${c.name}:${c.status}`), ['userType:dbo.Code:removed', 'userType:dbo.Code:added']);
 	});
 });
 

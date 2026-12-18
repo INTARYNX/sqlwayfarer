@@ -27,6 +27,7 @@ const plainList = names => names.map(q).join(', ');
 
 const PHASE = {
     SCHEMA: 0,
+    USER_TYPE: 1, SYNONYM: 2, SEQUENCE: 3,
     DROP_FOREIGN_KEY: 10, DROP_CHECK: 11, DROP_KEY: 12, DROP_INDEX: 13, DROP_DEFAULT: 14,
     TABLE: 20,
     KEY: 30,
@@ -35,7 +36,7 @@ const PHASE = {
     FOREIGN_KEY: 60,
     MODULE: 70,
     TRIGGER: 80,
-    DROP_MODULE: 90, DROP_TABLE: 95, DROP_SCHEMA: 99
+    DROP_MODULE: 90, DROP_TABLE: 95, DROP_SYNONYM: 96, DROP_SEQUENCE: 96.5, DROP_USER_TYPE: 97, DROP_SCHEMA: 99
 };
 
 // The first SQL Server that has CREATE OR ALTER: 2016 SP1 (13.0.4001).
@@ -122,6 +123,33 @@ const batch = sql => ({ sql });
 
 const guarded = (condition, statement) => `IF ${condition}\n    ${statement}`;
 
+const synonymExists = (schema, name) => `EXISTS (SELECT 1 FROM sys.synonyms WHERE schema_id = SCHEMA_ID(${N(schema)}) AND name = ${N(name)})`;
+const sequenceExists = (schema, name) => `EXISTS (SELECT 1 FROM sys.sequences WHERE schema_id = SCHEMA_ID(${N(schema)}) AND name = ${N(name)})`;
+const userTypeExists = type => `EXISTS (SELECT 1 FROM sys.types WHERE is_user_defined = 1 AND is_table_type = ${type.kind === 'table' ? 1 : 0} AND schema_id = SCHEMA_ID(${N(type.schema)}) AND name = ${N(type.name)})`;
+
+function sequenceOptions(seq) {
+    let text = ` INCREMENT BY ${seq.increment}`;
+    if (seq.min != null) text += ` MINVALUE ${seq.min}`;
+    if (seq.max != null) text += ` MAXVALUE ${seq.max}`;
+    text += seq.cycling ? ' CYCLE' : ' NO CYCLE';
+    if (seq.cached) text += seq.cacheSize != null ? ` CACHE ${seq.cacheSize}` : ' CACHE';
+    else text += ' NO CACHE';
+    return text;
+}
+
+function sequenceCreate(seq) {
+    return `CREATE SEQUENCE ${tableName(seq.schema, seq.name)} AS ${seq.type} START WITH ${seq.start}${sequenceOptions(seq)};`;
+}
+
+function userTypeCreate(type) {
+    const target = tableName(type.schema, type.name);
+    if (type.kind === 'table') {
+        const lines = (type.columns || []).map(c => `    ${q(c.name)} ${c.type}${c.nullable ? ' NULL' : ' NOT NULL'}`);
+        return `CREATE TYPE ${target} AS TABLE (\n${lines.join(',\n')}\n);`;
+    }
+    return `CREATE TYPE ${target} FROM ${type.type} ${type.nullable ? 'NULL' : 'NOT NULL'};`;
+}
+
 const sql = {
     createSchema: schema => batch(`IF SCHEMA_ID(${N(schema)}) IS NULL EXEC (N'CREATE SCHEMA ${escapeLiteral(q(schema))}');`),
     dropSchema: schema => batch(`IF SCHEMA_ID(${N(schema)}) IS NOT NULL EXEC (N'DROP SCHEMA ${escapeLiteral(q(schema))}');`),
@@ -171,7 +199,43 @@ const sql = {
 
     addForeignKey: (schema, name, fk) => batch(guarded(`NOT EXISTS (SELECT 1 FROM sys.foreign_keys fk WHERE fk.parent_object_id = ${objectId(schema, name)} AND ${foreignKeyMatch(fk)})`,
         `ALTER TABLE ${tableName(schema, name)} WITH CHECK ADD ${fk.systemNamed ? '' : `CONSTRAINT ${q(fk.name)} `}FOREIGN KEY (${plainList(fk.columns)}) REFERENCES ${tableName(fk.refSchema, fk.refTable)} (${plainList(fk.refColumns)})${referentialClause(fk)};`)),
-    dropForeignKey: (schema, name, fk) => batch(dropFound(schema, name, 'sys.foreign_keys', 'fk', 'parent_object_id', foreignKeyMatch(fk)))
+    dropForeignKey: (schema, name, fk) => batch(dropFound(schema, name, 'sys.foreign_keys', 'fk', 'parent_object_id', foreignKeyMatch(fk))),
+
+    addSynonym: synonym => batch(guarded(`NOT ${synonymExists(synonym.schema, synonym.name)}`,
+        `CREATE SYNONYM ${tableName(synonym.schema, synonym.name)} FOR ${synonym.baseObject};`)),
+    dropSynonym: (schema, name) => batch(guarded(synonymExists(schema, name), `DROP SYNONYM ${tableName(schema, name)};`)),
+
+    addSequence: sequence => batch(guarded(`NOT ${sequenceExists(sequence.schema, sequence.name)}`, sequenceCreate(sequence))),
+    dropSequence: (schema, name) => batch(guarded(sequenceExists(schema, name), `DROP SEQUENCE ${tableName(schema, name)};`)),
+    alterSequence(from, to) {
+        const target = tableName(to.schema, to.name);
+        // ALTER SEQUENCE cannot change the data type: drop and create again.
+        if (lowerType(from.type) !== lowerType(to.type)) {
+            return [sql.dropSequence(to.schema, to.name), sql.addSequence(to)];
+        }
+        const batches = [];
+        const optionsChanged = ['increment', 'min', 'max', 'cycling', 'cached', 'cacheSize'].some(key => from[key] !== to[key]);
+        if (optionsChanged) {
+            const differs = [
+                `ISNULL(CONVERT(varchar(40), sq.increment), '') <> ${N(String(to.increment))}`,
+                `ISNULL(CONVERT(varchar(40), sq.minimum_value), '') <> ${N(String(to.min == null ? '' : to.min))}`,
+                `ISNULL(CONVERT(varchar(40), sq.maximum_value), '') <> ${N(String(to.max == null ? '' : to.max))}`,
+                `sq.is_cycling <> ${to.cycling ? 1 : 0}`,
+                `sq.is_cached <> ${to.cached ? 1 : 0}`,
+                `ISNULL(CONVERT(varchar(40), sq.cache_size), '') <> ${N(String(to.cacheSize == null ? '' : to.cacheSize))}`
+            ].join(' OR ');
+            const guard = `EXISTS (SELECT 1 FROM sys.sequences sq WHERE sq.schema_id = SCHEMA_ID(${N(to.schema)}) AND sq.name = ${N(to.name)} AND (${differs}))`;
+            batches.push(batch(guarded(guard, `ALTER SEQUENCE ${target}${sequenceOptions(to)};`)));
+        }
+        if (from.start !== to.start) {
+            const guard = `EXISTS (SELECT 1 FROM sys.sequences sq WHERE sq.schema_id = SCHEMA_ID(${N(to.schema)}) AND sq.name = ${N(to.name)} AND ISNULL(CONVERT(varchar(40), sq.start_value), '') <> ${N(String(to.start == null ? '' : to.start))})`;
+            batches.push(batch(guarded(guard, `ALTER SEQUENCE ${target} RESTART WITH ${to.start};`)));
+        }
+        return batches;
+    },
+
+    addUserType: type => batch(guarded(`NOT ${userTypeExists(type)}`, userTypeCreate(type))),
+    dropUserType: type => batch(guarded(userTypeExists(type), `DROP TYPE ${tableName(type.schema, type.name)};`))
 };
 
 // === Code objects ===
@@ -338,7 +402,8 @@ function buildMigrationScript(diff, options = {}) {
     const warnings = [];
     const included = [];
 
-    // A column of a user-defined type needs the type on the target: types are not part of the comparison.
+    // A column of a user-defined type needs its type on the target: the type
+    // is compared too, and this says so when only the table was picked.
     const warnedTypes = new Set();
     const noteTypes = (columns, owner) => {
         for (const column of columns) {
@@ -346,7 +411,7 @@ function buildMigrationScript(diff, options = {}) {
             const key = `${owner}.${column.name}`;
             if (warnedTypes.has(key)) continue;
             warnedTypes.add(key);
-            warnings.push(`${key}: the type ${column.type} has to exist on the target (user-defined types are not part of the comparison).`);
+            warnings.push(`${key}: the type ${column.type} has to exist on the target (its own change creates or alters the user-defined type).`);
         }
     };
 
@@ -369,6 +434,12 @@ function buildMigrationScript(diff, options = {}) {
             else add(PHASE.DROP_SCHEMA, change, change.ops[0], sql.dropSchema(change.name), `drop schema ${change.name}`);
         } else if (change.kind === 'table') {
             tableSteps(change, add, warnings, noteTypes);
+        } else if (change.kind === 'synonym') {
+            synonymSteps(change, add);
+        } else if (change.kind === 'sequence') {
+            sequenceSteps(change, add);
+        } else if (change.kind === 'userType') {
+            userTypeSteps(change, add);
         } else {
             moduleChanges.push(change);
         }
@@ -444,6 +515,26 @@ function buildMigrationScript(diff, options = {}) {
         skipped,
         warnings
     };
+}
+
+const lowerType = value => String(value == null ? '' : value).toLowerCase();
+
+function synonymSteps(change, add) {
+    if (change.status === 'added') add(PHASE.SYNONYM, change, change.ops[0], sql.addSynonym(change.current), `create synonym ${change.name}`);
+    else if (change.status === 'removed') add(PHASE.DROP_SYNONYM, change, change.ops[0], sql.dropSynonym(change.reference.schema, change.reference.name), `drop synonym ${change.name}`);
+    else add(PHASE.SYNONYM, change, change.ops[0], [sql.dropSynonym(change.reference.schema, change.reference.name), sql.addSynonym(change.current)], `alter synonym ${change.name}`);
+}
+
+function sequenceSteps(change, add) {
+    if (change.status === 'added') add(PHASE.SEQUENCE, change, change.ops[0], sql.addSequence(change.current), `create sequence ${change.name}`);
+    else if (change.status === 'removed') add(PHASE.DROP_SEQUENCE, change, change.ops[0], sql.dropSequence(change.reference.schema, change.reference.name), `drop sequence ${change.name}`);
+    else add(PHASE.SEQUENCE, change, change.ops[0], sql.alterSequence(change.reference, change.current), `alter sequence ${change.name}`);
+}
+
+function userTypeSteps(change, add) {
+    if (change.status === 'added') add(PHASE.USER_TYPE, change, change.ops[0], sql.addUserType(change.current), `create type ${change.name}`);
+    else if (change.status === 'removed') add(PHASE.DROP_USER_TYPE, change, change.ops[0], sql.dropUserType(change.reference), `drop type ${change.name}`);
+    else add(PHASE.USER_TYPE, change, change.ops[0], [sql.dropUserType(change.reference), sql.addUserType(change.current)], `alter type ${change.name}`);
 }
 
 // The steps of the operations of one table.

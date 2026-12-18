@@ -9,8 +9,12 @@ const COMPARE_GROUPS = [
     { kind: 'view', label: 'Views' },
     { kind: 'function', label: 'Functions' },
     { kind: 'procedure', label: 'Procedures' },
-    { kind: 'trigger', label: 'Triggers' }
+    { kind: 'trigger', label: 'Triggers' },
+    { kind: 'sequence', label: 'Sequences' },
+    { kind: 'synonym', label: 'Synonyms' },
+    { kind: 'userType', label: 'User-defined types' }
 ];
+const COMPARE_CODE_KINDS = ['view', 'function', 'procedure', 'trigger'];
 const COMPARE_RISKS = ['safe', 'caution', 'destructive', 'manual'];
 const COMPARE_STATUS = {
     added: { icon: 'diff-added', title: 'Added since the reference' },
@@ -227,6 +231,22 @@ class CompareManager {
         return `${ix.unique ? 'unique ' : ''}${ix.name} (${CompareManager.columns(ix.columns)})${ix.included.length ? ` INCLUDE (${ix.included.join(', ')})` : ''}${ix.filter ? ` WHERE ${ix.filter}` : ''}${ix.disabled ? ' (disabled)' : ''}`;
     }
 
+    static describeSequence(seq) {
+        const parts = [`${seq.type}`, `start ${seq.start}`, `increment ${seq.increment}`];
+        if (seq.min != null) parts.push(`min ${seq.min}`);
+        if (seq.max != null) parts.push(`max ${seq.max}`);
+        if (seq.cycling) parts.push('cycle');
+        if (seq.cached) parts.push(seq.cacheSize != null ? `cache ${seq.cacheSize}` : 'cache');
+        return parts.join(', ');
+    }
+
+    static describeUserType(type) {
+        if (type.kind === 'table') {
+            return `table (${(type.columns || []).map(c => `${c.name} ${c.type}${c.nullable ? ' NULL' : ' NOT NULL'}`).join(', ')})`;
+        }
+        return `${type.type} ${type.nullable ? 'NULL' : 'NOT NULL'}`;
+    }
+
     static describeForeignKey(fk) {
         const action = a => String(a).replace(/_/g, ' ');
         return `${fk.systemNamed ? '' : `${fk.name} `}(${fk.columns.join(', ')}) → ${fk.refSchema}.${fk.refTable} (${fk.refColumns.join(', ')})${fk.onDelete !== 'NO_ACTION' ? ` ON DELETE ${action(fk.onDelete)}` : ''}${fk.onUpdate !== 'NO_ACTION' ? ` ON UPDATE ${action(fk.onUpdate)}` : ''}`;
@@ -266,6 +286,15 @@ class CompareManager {
             case 'addCheck': return { sign: '+', text: `check ${op.check.systemNamed ? '' : `${op.check.name} `}${op.check.definition}`, note: '' };
             case 'dropCheck': return { sign: '−', text: `check ${op.check.systemNamed ? '' : `${op.check.name} `}${op.check.definition}`, note: '' };
             case 'alterCheck': return { sign: '~', text: `check ${op.to.name}: ${op.from.definition} → ${op.to.definition}`, note: '' };
+            case 'createSynonym': return { sign: '+', text: `synonym for ${op.synonym.baseObject}`, note: '' };
+            case 'dropSynonym': return { sign: '−', text: `synonym for ${op.synonym.baseObject}`, note: '' };
+            case 'alterSynonym': return { sign: '~', text: `synonym: ${op.from.baseObject} → ${op.to.baseObject}`, note: '' };
+            case 'createSequence': return { sign: '+', text: `sequence ${d.describeSequence(op.sequence)}`, note: '' };
+            case 'dropSequence': return { sign: '−', text: `sequence ${d.describeSequence(op.sequence)}`, note: '' };
+            case 'alterSequence': return { sign: '~', text: `sequence ${d.describeSequence(op.from)} → ${d.describeSequence(op.to)}`, note: '' };
+            case 'createUserType': return { sign: '+', text: `type ${d.describeUserType(op.userType)}`, note: '' };
+            case 'dropUserType': return { sign: '−', text: `type ${d.describeUserType(op.userType)}`, note: '' };
+            case 'alterUserType': return { sign: '~', text: `type ${d.describeUserType(op.from)} → ${d.describeUserType(op.to)}`, note: '' };
             case 'createSchema': return { sign: '+', text: 'schema', note: '' };
             case 'dropSchema': return { sign: '−', text: 'schema', note: '' };
             case 'createTable': return { sign: '+', text: 'table', note: '' };
@@ -729,13 +758,14 @@ class CompareManager {
         title.textContent = `${change.kind} ${change.name} — ${change.status}`;
         detail.appendChild(title);
 
-        if (change.kind !== 'schema') {
+        const isCode = COMPARE_CODE_KINDS.includes(change.kind);
+        if (isCode || change.kind === 'table') {
             const view = this.renderViews(detail, change);
             if (view !== 'changes') { this.renderFullCode(detail, change, view); return; }
         }
         if (change.kind === 'table') this.renderTableDetail(detail, change);
-        else if (change.kind === 'schema') this.renderLines(detail, change.ops.map(op => ({ ...CompareManager.describeOp(op), risk: op.risk })));
-        else this.renderModuleDetail(detail, change);
+        else if (isCode) this.renderModuleDetail(detail, change);
+        else this.renderLines(detail, change.ops.map(op => ({ ...CompareManager.describeOp(op), risk: op.risk })));
     }
 
     // The whole text of a side: the code of a module, or the lines that describe a table.
