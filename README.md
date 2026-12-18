@@ -22,17 +22,22 @@ This is the tool its author wanted while maintaining a legacy database: hundreds
 
 ## What it does
 
-![Table Footprint: a procedure that only mentions two tables, shown touching five through two trigger cascades](table-footprint.jpg)
+Six tabs. One rule everywhere: a button that writes never writes - it produces a script you read, and you run it yourself.
 
-- **Explorer and object details.** Browse a database, search in the code of every definition, see columns, keys, indexes, dependencies and definitions.
-- **Column lineage.** Which views, procedures, functions and triggers read or write a column: "what breaks if I rename this?".
-- **Table footprint.** Every table a procedure reads and writes, through nested calls and the triggers that fire. The picture above is `usp_PlaceOrder`: it names two tables and touches five.
-- **Query graph.** The tables a query reads, how they are joined, and what its `EXEC`s reach.
-- **Query editor.** Several tabs and `.sql` files, one connection per tab like SSMS (a `BEGIN TRAN` stays open), execution plans, autocompletion, snippets (SQL Prompt files can be imported), CSV and JSON export.
-- **Guardrails.** Confirmation before a `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`... and before every write on a connection marked *production*.
-- **Compare.** What changed since a snapshot, and a re-runnable script to repeat it elsewhere.
+- **Query.** Several tabs and `.sql` files, one connection per tab like SSMS (a `BEGIN TRAN` stays open), estimated and actual execution plans, two plans compared side by side, `.sqlplan` files saved and opened, autocompletion, snippets (SQL Prompt files can be imported), formatting, session settings, CSV and JSON export. The graph of the tables a query reads, how they are joined and what its `EXEC`s reach. The result grid freezes and hides columns, tells you what a selection adds up to, and opens the cell under the cursor.
+- **Explorer.** The objects of the database and, for each of them, the structure, the dependencies (tree and graph), the code and the comments. Search inside the code of every definition, and the column lineage: which views, procedures, functions and triggers read or write a column. The footprint window says what an object really touches: every table it reads and writes, through the nested calls and the triggers that fire. The same window lays the whole schema out with ELK, and lists the tables three ways: the ones on screen, the ones your code uses most, the others.
+- **Compare.** What changed since a snapshot, what was created or altered lately, or what differs in the rows themselves, with a re-runnable script to repeat it elsewhere: tables, columns, keys, indexes, constraints, modules, synonyms, sequences and user types.
+- **Management.** 126 read-only reports and scripts, grouped: server, high availability, database, table, view, procedure/function/trigger, index, security, maintenance. Health check, wait statistics, blocking, deadlocks, Query Store, backups and the restore paths they allow, logins and permissions, indexes to rebuild.
+- **Agent.** 70 reports and scripts about SQL Server Agent: jobs, steps, schedules, the activity monitor, operators, alerts, proxies, credentials, error logs, multi-server administration.
+- **Data Browser.** Read the rows of a table or a view, search them on the server, edit them; the changes are staged and the SQL is written for you. Import a CSV or a TXT file. Design a table - columns, keys, indexes, foreign keys, CHECK constraints - and get the script.
+
+Three things are worth their own line:
+
+- **Guardrails.** A confirmation before a `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`... and before every write on a connection marked *production*.
+- **SQLCMD mode.** Opt-in, in the Query tab: `:setvar`, `$(var)`, `:r` to include a file of the script or of a workspace folder, and `:on error` to stop at the first failing batch. Off by default, the directives then go to the server untouched.
 - **Data dictionary.** A Markdown export of the whole database.
-- **Connections.** SQL login, Windows, Entra ID; import from a Central Management Server or SSMS.
+
+Connections are a SQL login, Windows, Entra ID or a connection string, imported from a Central Management Server or from SSMS.
 
 Where the analysis is unsure (dynamic SQL, an ambiguous name, a definition that did not parse), it says so instead of looking complete.
 
@@ -51,7 +56,9 @@ No analytics, no crash reports. It only talks to the SQL Server you point it at 
 
 ## Limits
 
-It is young: tested on AdventureWorks, a generated 700-table database and a live SQL Server in CI, not on enough real production schemas. Dynamic SQL is followed only when the statement is a literal, or a variable given one literal and nothing else; a statement built at run time is only name-scanned. The footprint lists every path of the code it reads, so it can show more than one run does. A table written only in a `CATCH`, or in a trigger branch chosen by `IF UPDATE(column)` or by a test on `inserted` / `deleted`, is drawn with a dotted border: it is not written on every run. On AdventureWorks it never missed a table the server really modified. A wrong result on your database is the most useful bug report.
+It is young, and it says what it does not know. It is tested on AdventureWorks, on a generated 700-table database, on a live SQL Server in CI, and on a real work database, where it is used every day - but not on enough production schemas to claim it works everywhere.
+
+Dynamic SQL is followed only when the statement is a literal, or a variable given one literal and nothing else; a statement built at run time is only name-scanned. The footprint lists every path of the code it reads, so it can show more than one run does. A table written only in a `CATCH`, or in a trigger branch chosen by `IF UPDATE(column)` or by a test on `inserted` / `deleted`, is drawn with a dotted border: it is not written on every run. On AdventureWorks it never missed a table the server really modified. A wrong result on your database is the most useful bug report.
 
 ## Author
 
