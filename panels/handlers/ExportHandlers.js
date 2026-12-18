@@ -13,8 +13,11 @@ class ExportHandlers {
     }
 
     // The webview builds the text (it already holds the rows); this side only
-    // owns the save dialog and the file write. The answer carries the format.
-    async _saveText(text, defaultName, format, extension, bom) {
+    // owns the save dialog and the file write. The answer carries the format,
+    // and the tab that asked for the export (tabId), so it reaches the tab
+    // that is waiting for it.
+    async _saveText(text, defaultName, format, extension, bom, tabId) {
+        const done = (payload) => this._post(tabId === undefined ? payload : { ...payload, tabId });
         try {
             const workspaceFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
             const defaultDir = workspaceFolder ? workspaceFolder.uri.fsPath : os.homedir();
@@ -23,31 +26,31 @@ class ExportHandlers {
                 filters: { [format]: [extension] }
             });
             if (!uri) {
-                this._post({ command: 'resultsExported', format, success: false, cancelled: true });
+                done({ command: 'resultsExported', format, success: false, cancelled: true });
                 return;
             }
             await fs.writeFile(uri.fsPath, (bom ? '\ufeff' : '') + text, 'utf8');
-            this._post({ command: 'resultsExported', format, success: true, path: uri.fsPath });
+            done({ command: 'resultsExported', format, success: true, path: uri.fsPath });
         } catch (error) {
             console.error(`${format} export failed:`, error);
             vscode.window.showErrorMessage(`${format} export failed: ${error.message}`);
-            this._post({ command: 'resultsExported', format, success: false, message: error.message });
+            done({ command: 'resultsExported', format, success: false, message: error.message });
         }
     }
 
     // BOM so Excel opens the file as UTF-8 instead of guessing ANSI.
-    handleExportCsv(csv, defaultName) {
-        return this._saveText(csv, defaultName, 'CSV', 'csv', true);
+    handleExportCsv(csv, defaultName, tabId) {
+        return this._saveText(csv, defaultName, 'CSV', 'csv', true, tabId);
     }
 
     // UTF-8, no BOM: JSON is not read by Excel.
-    handleExportJson(json, defaultName) {
-        return this._saveText(json, defaultName, 'JSON', 'json', false);
+    handleExportJson(json, defaultName, tabId) {
+        return this._saveText(json, defaultName, 'JSON', 'json', false, tabId);
     }
 
     // Any other text export from a result set: Markdown, XML, text, Excel's SpreadsheetML.
-    handleExportResultFile(content, defaultName, format, extension, bom) {
-        return this._saveText(content, defaultName, format || 'Text', extension || 'txt', bom === true);
+    handleExportResultFile(content, defaultName, format, extension, bom, tabId) {
+        return this._saveText(content, defaultName, format || 'Text', extension || 'txt', bom === true, tabId);
     }
 
     // The diagram the page rendered: SVG text or a base64 PNG. Same dialog and

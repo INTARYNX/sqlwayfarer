@@ -58,28 +58,20 @@ class QueryResultsMethods {
 
     exportResultSetCsv(set, index) {
         const suffix = this.lastResultSets.length > 1 ? `-${index + 1}` : '';
-        // set is already capped to the Max rows limit by the time it gets here -
-        // the CSV can only ever contain what's in it, never the full result set.
-        this._pendingCsvTruncation = set.rows.length < set.totalRows
-            ? { shown: set.rows.length, total: set.totalRows }
-            : null;
-        vscode.postMessage({
+        this._exportResultSet({
             command: 'exportCsv',
             csv: QueryManager.toDelimited(set, ','),
             defaultName: `query-results${suffix}.csv`
-        });
+        }, set);
     }
 
     exportResultSetJson(set, index) {
         const suffix = this.lastResultSets.length > 1 ? `-${index + 1}` : '';
-        this._pendingCsvTruncation = set.rows.length < set.totalRows
-            ? { shown: set.rows.length, total: set.totalRows }
-            : null;
-        vscode.postMessage({
+        this._exportResultSet({
             command: 'exportJson',
             json: QueryManager.toJson(set),
             defaultName: `query-results${suffix}.json`
-        });
+        }, set);
     }
 
     exportResultSetFile(set, index, format) {
@@ -92,33 +84,54 @@ class QueryResultsMethods {
         };
         const spec = specs[format];
         if (!spec) return;
-        this._pendingCsvTruncation = set.rows.length < set.totalRows
-            ? { shown: set.rows.length, total: set.totalRows }
-            : null;
-        vscode.postMessage({
+        this._exportResultSet({
             command: 'exportResultFile',
             content: spec.text(),
             defaultName: `query-results${suffix}.${spec.ext}`,
             format: spec.format,
             extension: spec.ext,
             bom: spec.bom
-        });
+        }, set);
     }
 
-    onCsvExported(message) {
-        const truncation = this._pendingCsvTruncation;
-        this._pendingCsvTruncation = null;
-        const format = message.format || 'CSV';
-        if (message.success) {
-            const note = truncation
-                ? ` (showing ${truncation.shown} of ${truncation.total} rows - raise Max rows to export more)`
-                : '';
-            this.setStatus(`${format} saved to ${message.path}${note}`, 'success');
-        } else if (message.cancelled) {
-            this.setStatus(`${format} export cancelled.`, '');
-        } else {
-            this.setStatus(`${format} export failed: ${message.message}`, 'error');
+    // The export of a result set: the request names the tab that asked for
+    // it, so the answer comes back to that tab. The note about the rows that
+    // are not in the set travels with the request, not with the tab.
+    _exportResultSet(message, set) {
+        // set is already capped to the Max rows limit by the time it gets here -
+        // the export can only ever contain what's in it, never the full result set.
+        const truncation = set.rows.length < set.totalRows
+            ? { shown: set.rows.length, total: set.totalRows }
+            : null;
+        const tabId = this._activeTabKey();
+        const request = Object.assign({ tabId }, message);
+        const deliver = answer => this.onCsvExported(answer, { tabId, truncation });
+        if (typeof window !== 'undefined' && window.exportQueue) {
+            window.exportQueue.ask(deliver, () => vscode.postMessage(request));
+            return;
         }
+        vscode.postMessage(request);
+    }
+
+    // The answer of an export: it is said in the tab that asked for it, with
+    // the note of its own export.
+    onCsvExported(message, entry) {
+        const key = entry && entry.tabId != null ? entry.tabId : this._tabKeyOf(message);
+        if (!this._tabExists(key)) return;
+        const truncation = entry ? entry.truncation : null;
+        const format = message.format || 'CSV';
+        this._inTab(key, () => {
+            if (message.success) {
+                const note = truncation
+                    ? ` (showing ${truncation.shown} of ${truncation.total} rows - raise Max rows to export more)`
+                    : '';
+                this.setStatus(`${format} saved to ${message.path}${note}`, 'success');
+            } else if (message.cancelled) {
+                this.setStatus(`${format} export cancelled.`, '');
+            } else {
+                this.setStatus(`${format} export failed: ${message.message}`, 'error');
+            }
+        });
     }
 
     // === One results view per query tab ===

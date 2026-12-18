@@ -1416,7 +1416,15 @@ class ManagementManager {
         const set = this.sectionSet(part);
         const slug = `${this.activeAction || 'report'}-${String(part.title || 'rows').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
         this.pendingExport = true;
-        vscode.postMessage({ command: 'exportCsv', csv: QueryManager.toDelimited(set, ','), defaultName: `${slug}.csv` });
+        const request = { command: 'exportCsv', csv: QueryManager.toDelimited(set, ','), defaultName: `${slug}.csv` };
+        // The answer is said in this tab: the page keeps the exports in order,
+        // so the answer belongs to the request that is waiting for it.
+        const deliver = answer => { this.pendingExport = false; this.onExported(answer); };
+        if (typeof window !== 'undefined' && window.exportQueue) {
+            window.exportQueue.ask(deliver, () => vscode.postMessage(request));
+            return;
+        }
+        vscode.postMessage(request);
     }
 
     // The answer to exportCsv is routed here when the export came from this tab.

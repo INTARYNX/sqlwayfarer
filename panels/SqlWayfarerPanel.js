@@ -741,9 +741,9 @@ class SqlWayfarerPanel {
 
             // Export
             case 'exportDataDictionary':        await this._export.handleExportDataDictionary(message.database, message.full); break;
-            case 'exportCsv':                   await this._export.handleExportCsv(message.csv, message.defaultName); break;
-            case 'exportJson':                  await this._export.handleExportJson(message.json, message.defaultName); break;
-            case 'exportResultFile':            await this._export.handleExportResultFile(message.content, message.defaultName, message.format, message.extension, message.bom); break;
+            case 'exportCsv':                   await this._export.handleExportCsv(message.csv, message.defaultName, message.tabId); break;
+            case 'exportJson':                  await this._export.handleExportJson(message.json, message.defaultName, message.tabId); break;
+            case 'exportResultFile':            await this._export.handleExportResultFile(message.content, message.defaultName, message.format, message.extension, message.bom, message.tabId); break;
             case 'exportGraphImage':            await this._export.handleExportGraph(message.data, message.defaultName, message.format, message.encoding); break;
             case 'savePlanFile':                await this._export.handleSavePlan(message.planXmls, message.defaultName, message.tabId); break;
             case 'openPlanFile':                await q.handleOpenPlanFile(message.tabId, message.purpose); break;

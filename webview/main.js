@@ -625,6 +625,12 @@ class MessageHandler {
                 break;
 
             case 'resultsExported':
+                // The answer goes to the tab that asked for the export: the
+                // page keeps the exports in order, so the answer belongs to
+                // the request that is waiting for it.
+                if (window.exportQueue && window.exportQueue.answer(message)) break;
+                // No export of ours is waiting (the page was rebuilt while the
+                // dialog was open): the tab that asked first still gets it.
                 if (window.agentManager && window.agentManager.takeExport()) {
                     window.agentManager.onExported(message);
                 } else if (window.managementManager && window.managementManager.takeExport()) {
@@ -646,6 +652,48 @@ class MessageHandler {
     handleError(message) {
         console.error('SQL Wayfarer Error:', message);
         this.connectionStatus.showStatus(message);
+    }
+}
+
+// === Exports ==============================================================
+// The answer of a save dialog says nothing about the tab that asked for it:
+// it carries the format and the path only. The page therefore keeps the
+// exports in order - one at a time - and hands each answer to the request
+// that is waiting for it.
+class ExportQueue {
+    constructor() {
+        this.current = null;
+        this.waiting = [];
+    }
+
+    // What the tab asks for (send) and what it does with the answer (deliver).
+    ask(deliver, send) {
+        const entry = { deliver, send };
+        if (this.current) {
+            this.waiting.push(entry);
+            return;
+        }
+        this.start(entry);
+    }
+
+    start(entry) {
+        this.current = entry;
+        entry.send();
+    }
+
+    // The answer of the export in flight goes to the request that is waiting
+    // for it, and the next request goes out. False when no export of ours is
+    // waiting (the page was rebuilt while the dialog was open).
+    answer(message) {
+        const entry = this.current;
+        this.current = null;
+        try {
+            if (entry) entry.deliver(message);
+        } finally {
+            const next = this.waiting.shift();
+            if (next) this.start(next);
+        }
+        return !!entry;
     }
 }
 
@@ -675,6 +723,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const dataCompareManager = new DataCompareManager();
     const managementManager = new ManagementManager();
     const agentManager = new AgentManager();
+    const exportQueue = new ExportQueue();
     const dataBrowserManager = new DataBrowserManager();
 
     const messageHandler = new MessageHandler(
@@ -705,6 +754,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.dataCompareManager = dataCompareManager;
     window.managementManager = managementManager;
     window.agentManager = agentManager;
+    window.exportQueue = exportQueue;
     window.dataBrowserManager = dataBrowserManager;
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
