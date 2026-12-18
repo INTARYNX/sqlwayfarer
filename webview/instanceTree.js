@@ -258,11 +258,19 @@ class InstanceTree {
         this.render();
     }
 
-    // Rename or Delete went through: what the database holds changed.
+    // Rename or Delete went through, or a query changed the schema: what the
+    // database holds changed.
     onChanged(message) {
-        this.refreshDatabase(message.database);
+        if (!message || (!message.database && !message.elsewhere)) return;
+        if (this.databases !== null) {
+            // Databases created or dropped, or another database changed: the
+            // list and every database that is open are read again.
+            if (message.elsewhere || !this.databases.includes(message.database)) this.refresh();
+            else if (this.objects.has(message.database)) this.refreshDatabase(message.database);
+        }
         // The Explorer shows the same database: it follows.
-        if (appState.currentDatabase === message.database) vscode.postMessage({ command: 'getObjects', database: message.database });
+        const shown = appState.currentDatabase;
+        if (shown && (message.elsewhere || shown === message.database)) vscode.postMessage({ command: 'getObjects', database: shown });
     }
 
     _ensureLoaded(key) {

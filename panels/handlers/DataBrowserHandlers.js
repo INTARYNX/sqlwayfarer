@@ -193,6 +193,10 @@ class DataBrowserHandlers {
                 throw new Error('Reload the table first.');
             }
             const opts = options || {};
+            if (opts.reloadStructure === true) {
+                await this._reloadPage(state, opts, requestId);
+                return;
+            }
             // A fresh read (Refresh, a new search, a reload) starts a
             // clean cache: the page has no pending edit that points at old ids.
             if (opts.resetCache === true) {
@@ -207,6 +211,20 @@ class DataBrowserHandlers {
         } catch (error) {
             this._error('page', error, { requestId, database, schema, name });
         }
+    }
+
+    // Refresh: the columns and the key are read again too, a query may have
+    // altered the table since it was opened. The new state replaces the old
+    // one only once its rows are there.
+    async _reloadPage(state, opts, requestId) {
+        const { database, schema, name } = state.meta;
+        const meta = await this._readMetadata(database, schema, name);
+        const fresh = { meta, rows: new Map(), keyIds: new Map(), nextRowId: state.nextRowId };
+        const search = typeof opts.search === 'string' ? opts.search : '';
+        const page = await this._loadPage(fresh, search, opts.offset, resolvePageSize(opts.limit));
+        if (this._table !== state) return;
+        this._table = fresh;
+        this._post({ command: 'dataBrowserPage', requestId, database, schema, name, meta: this._publicMeta(meta), ...page });
     }
 
     // === Turning staged changes into SQL ====================================

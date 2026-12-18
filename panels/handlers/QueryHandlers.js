@@ -6,6 +6,7 @@ const { describeColumn } = require('../../database/columnTypes');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
 const { splitBatches } = require('../../database/sqlBatches');
 const { QuerySession } = require('../../database/QuerySession');
+const { schemaChangeScope } = require('../../database/schemaChange');
 const { readMigrating } = require('../../storage/migrateState');
 
 const HISTORY_KEY = 'sqlwayfarer.queryHistory';
@@ -251,6 +252,8 @@ class QueryHandlers {
         const rowCap = Number(maxRows) === 0 ? UNLIMITED_SAFETY_CAP
             : Number(maxRows) > 0 ? Number(maxRows) : DEFAULT_MAX_ROWS;
         const startedAt = Date.now();
+        const schemaScope = schemaChangeScope(query);
+        const schemaMessage = { command: 'instanceChanged', database, elsewhere: schemaScope === 'instance' };
         tab.cancelReason = null;
 
         const resultSets = [];
@@ -348,6 +351,7 @@ class QueryHandlers {
                 rowsAffected: rowsAffected.length > 0 ? rowsAffected : undefined,
                 timeline: timeline.length > 0 ? timeline : undefined
             });
+            if (schemaScope) this._post(schemaMessage);
             return;
         }
 
@@ -366,6 +370,7 @@ class QueryHandlers {
             resultSets, rowsAffected, timeline, durationMs, maxRows: rowCap,
             planXmls: actualPlan ? planXmls : undefined
         });
+        if (schemaScope) this._post(schemaMessage);
     }
 
     // Runs one GO-separated batch (or one repetition of a "GO N" batch)

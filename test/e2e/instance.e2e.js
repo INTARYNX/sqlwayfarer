@@ -275,4 +275,33 @@ suite('e2e: the instance tree', function () {
 		await p.close();
 		check.done();
 	});
+
+	test('a change in another database reloads the list, and a list read again keeps its filter', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 700 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		const sent = () => p.evaluate(() => window.__sent.slice());
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['AppDb'], currentDatabase: 'AppDb' });
+		await p.click('#queryFilesBtn');
+		await p.click('#panelTabInstance');
+		await post({ command: 'instanceDatabases', databases: ['AppDb'] });
+		await p.evaluate(() => { window.__sent.length = 0; });
+		await post({ command: 'instanceChanged', database: 'AppDb', elsewhere: true });
+		check((await sent()).some(m => m.command === 'getInstanceDatabases'), 'the databases are listed again');
+		check((await sent()).some(m => m.command === 'getObjects' && m.database === 'AppDb'), 'the Explorer reads its database again');
+
+		await post({ command: 'objectsLoaded', database: 'AppDb', objects: OBJECTS });
+		await p.click('[data-tab="explorer"]');
+		await p.fill('#objectSearch', 'cust');
+		await p.waitForTimeout(400);
+		const shown = () => p.$$eval('#objectList .object-item:not(.hidden)', items => items.length);
+		check(await shown() === 1, 'the search keeps one object');
+		await post({ command: 'objectsLoaded', database: 'AppDb', objects: OBJECTS });
+		check(await shown() === 1, 'the list read again is still filtered');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
+
 });

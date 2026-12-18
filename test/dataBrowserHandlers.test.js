@@ -540,4 +540,29 @@ suite('DataBrowserHandlers: the structure of the open table', () => {
 		assert.strictEqual(price.storageType, 'decimal(10,2)');
 	});
 
+	test('a refresh reads the columns again', async () => {
+		let columns = DEFAULT_COLUMNS;
+		const h = harness({ route: async sql => (sql.includes('c.is_computed') ? { recordset: columns } : undefined) });
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		columns = DEFAULT_COLUMNS.concat([{ name: 'Added', data_type: 'int', base_type: 'int', max_length: 4, precision: 10, scale: 0, is_nullable: true, is_identity: false, is_computed: false }]);
+		await h.handler.handlePage('Demo', 'dbo', 'People', { offset: 0, limit: 100, resetCache: true, reloadStructure: true }, 2);
+		const msg = h.posts[1];
+		assert.strictEqual(msg.command, 'dataBrowserPage');
+		assert.strictEqual(msg.meta.columns.length, DEFAULT_COLUMNS.length + 1);
+		assert.strictEqual(msg.rows[0].cells.length, DEFAULT_COLUMNS.length + 1);
+		// A page that only moves keeps the structure already read.
+		await h.handler.handlePage('Demo', 'dbo', 'People', { offset: 0, limit: 100 }, 3);
+		assert.strictEqual(h.posts[2].meta, undefined);
+	});
+
+	test('a refresh of a dropped table is reported', async () => {
+		const options = {};
+		const h = harness(options);
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		options.noObject = true;
+		await h.handler.handlePage('Demo', 'dbo', 'People', { resetCache: true, reloadStructure: true }, 2);
+		assert.strictEqual(h.posts[1].command, 'dataBrowserError');
+		assert.strictEqual(h.posts[1].action, 'page');
+		assert.match(h.posts[1].message, /not found/);
+	});
 });

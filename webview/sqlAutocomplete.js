@@ -152,6 +152,20 @@ class SqlAutocomplete {
         this.hide();
     }
 
+    // A query, a rename or a delete changed the schema: what was read of that
+    // database (of every one when `elsewhere`) is asked again when needed.
+    onSchemaChanged({ database, elsewhere } = {}) {
+        if (!database && !elsewhere) return;
+        const name = (database || '').toLowerCase();
+        const stale = key => elsewhere || key === name || key.startsWith(name + '::');
+        for (const cache of [this.objectsCache, this.columnsCache, this.paramsCache]) {
+            for (const key of Object.keys(cache)) if (stale(key)) delete cache[key];
+        }
+        for (const pending of [this.pendingObjectsDbs, this.pendingColumns, this.pendingParams]) {
+            for (const key of [...pending]) if (stale(key)) pending.delete(key);
+        }
+    }
+
     onColumnsLoaded(database, objectName, columns) {
         const key = SqlAutocomplete._colKey(database, objectName);
         this.pendingColumns.delete(key);

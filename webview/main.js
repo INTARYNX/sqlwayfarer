@@ -514,6 +514,8 @@ class MessageHandler {
 
             case 'instanceChanged':
                 if (window.instanceTree) window.instanceTree.onChanged(message);
+                if (window.dataBrowserManager) window.dataBrowserManager.onSchemaChanged(message);
+                if (this.queryManager) this.queryManager.autocomplete.onSchemaChanged(message);
                 break;
 
             case 'planResult':

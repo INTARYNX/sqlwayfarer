@@ -570,6 +570,18 @@ suite('e2e: the Data Browser tab', function () {
 		});
 		await p.waitForSelector('#dbGridBody tr[data-row-id="r1"]');
 
+		// A schema change reported after a DDL query refreshes the shared panel's tree.
+		await clearSent(p);
+		await post(p, { command: 'instanceChanged', database: 'Demo' });
+		const refreshed = await waitSent(p, 'getInstanceObjects');
+		check(refreshed.database === 'Demo', 'the left panel refreshes its tree when the schema changed');
+		const reread = await waitSent(p, 'dataBrowserPage');
+		check(reread.reloadStructure === true, 'the open table reads its structure again');
+		await post(p, {
+			command: 'dataBrowserPage', requestId: reread.requestId, database: 'Demo', schema: 'dbo', name: 'Typed',
+			meta: TYPED_META, rows: TYPED_ROWS, totalRows: 1, offset: 0, limit: 100, search: ''
+		});
+
 		// Decimal: letters are dropped and extra decimals are cut to the scale.
 		await p.dblclick('tr[data-row-id="r1"] td.db-cell[data-col-index="2"]');
 		const priceInput = await p.waitForSelector('#dbGridBody .db-cell-input');
@@ -638,6 +650,13 @@ suite('e2e: the Data Browser tab', function () {
 		check((await waitSent(p, 'dataBrowserPreview')).database === 'Demo', 'the script is asked for the database of the table');
 		await p.keyboard.press('Escape');
 		await p.evaluate(() => { document.getElementById('dbPreviewModal').hidden = true; window.dataBrowserManager.pendingRequest = null; });
+
+		// A schema change does not throw the pending change away either.
+		await clearSent(p);
+		await post(p, { command: 'instanceChanged', database: 'Demo' });
+		await p.waitForTimeout(100);
+		check(!(await sent(p)).some(m => m.command === 'dataBrowserPage'), 'no reload over pending changes');
+		check((await p.textContent('#dbStatus')).includes('schema changed'), 'the schema change is said');
 
 		// A .sql file picked in the side panel shows in the Query tab.
 		await post(p, { command: 'sqlFileOpened', path: 'C:/x/a.sql', name: 'a.sql', content: 'SELECT 1', encoding: 'utf8', eol: 'lf' });

@@ -338,6 +338,7 @@ class DataBrowserManager {
         this.limit = 100;
         this.search = '';
         this.tableLoading = false;
+        this.structureStale = false; // a query changed the schema since the table was read
         this.pending = this.emptyPending();
         this.nextTempId = 1;
         this.selectedRows = new Set();
@@ -490,9 +491,14 @@ class DataBrowserManager {
     openObject(database, schema, name, type) {
         database = database || appState.currentDatabase || null;
         if (!database) { this.setStatus('Select a database in the toolbar first.', 'error'); return; }
-        if (this.tableLoading || (this.pendingRequest && this.pendingRequest.kind === 'open')) return;
+        // A page still being read does not hold back another table: its answer
+        // is dropped, the request numbers no longer match.
+        if (this.pendingRequest && this.pendingRequest.kind === 'open') return;
         if (this.editor) this.commitEdit();
-        if (this.table && this.table.database === database && this.table.schema === schema && this.table.name === name) return;
+        if (this.table && this.table.database === database && this.table.schema === schema && this.table.name === name) {
+            this.reloadIfStale();
+            return;
+        }
         if (this.pendingCount() > 0) {
             this.setStatus('Revert the pending changes before opening another table.', 'error');
             return;
@@ -524,6 +530,7 @@ class DataBrowserManager {
         const statusAfter = options.statusAfter || null;
         this.pendingRequest = { kind: 'page', requestId, statusAfter };
         this.tableLoading = true;
+        if (options.reloadStructure) this.structureStale = false;
         const search = options.search !== undefined ? options.search : this.search;
         this.renderToolbar();
         this.renderGrid();
@@ -535,6 +542,7 @@ class DataBrowserManager {
             name: this.table.name,
             search, offset, limit: this.limit,
             resetCache: options.resetCache === true,
+            reloadStructure: options.reloadStructure === true,
             requestId
         });
     }
@@ -564,6 +572,7 @@ class DataBrowserManager {
         const request = this.pendingRequest;
         this.pendingRequest = null;
         this.tableLoading = false;
+        if (message.meta) this.table = message.meta;
         this.rows = Array.isArray(message.rows) ? message.rows : [];
         this.loadedById = new Map(this.rows.map(row => [row.id, row]));
         this.totalRows = Number(message.totalRows) || 0;
@@ -590,6 +599,7 @@ class DataBrowserManager {
     closeTable() {
         if (this.editor) this.editor = null;
         this.table = null;
+        this.structureStale = false;
         this.rows = [];
         this.loadedById = new Map();
         this.totalRows = 0;
@@ -620,6 +630,7 @@ class DataBrowserManager {
         if (window.queryFileManager && window.queryFileManager.showDataBrowserPanel) {
             window.queryFileManager.showDataBrowserPanel();
         }
+        this.reloadIfStale();
     }
 
     onDatabaseChanged() {
@@ -635,6 +646,23 @@ class DataBrowserManager {
         const wasOpen = !!this.table;
         this.closeTable();
         if (wasOpen) this.setStatus('The database changed: pick a table or a view in the side panel.', '');
+    }
+
+    // A query, a rename or a delete changed the schema: the structure of the
+    // open table is read again before it is shown.
+    onSchemaChanged(message) {
+        if (!this.table || (!message.elsewhere && message.database !== this.table.database)) return;
+        this.structureStale = true;
+        if (appState.activeTab === 'dataBrowser') this.reloadIfStale();
+    }
+
+    reloadIfStale() {
+        if (!this.structureStale || !this.table || this.tableLoading || this.pendingRequest) return;
+        if (this.pendingCount() > 0) {
+            this.setStatus('The schema changed: revert the pending changes, then Refresh.', 'error');
+            return;
+        }
+        this.refreshData();
     }
 
     reset() {
@@ -1232,7 +1260,7 @@ class DataBrowserManager {
             this.setStatus('Revert the pending changes before refreshing.', 'error');
             return;
         }
-        this.loadPage(this.offset, { search: this.search, resetCache: true, loadingMessage: 'Refreshing…' });
+        this.loadPage(this.offset, { search: this.search, resetCache: true, reloadStructure: true, loadingMessage: 'Refreshing…' });
     }
 
     goPage(delta) {

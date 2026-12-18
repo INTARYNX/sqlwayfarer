@@ -557,7 +557,17 @@ class ExplorerManager {
         this.tableStats = new Map();
         this.displayObjects(objects);
         this.filterManager.enableFilters();
-        this.filterManager.updateObjectCount();
+        // A list read again (a query changed the schema) stays as it was
+        // looked at: same filters, same object selected.
+        this.filterManager.applyFilters();
+        const picked = appState.selectedObject;
+        if (!picked || (picked.database && picked.database !== appState.currentDatabase)) return;
+        const listed = objects.find(o => this._getQualifiedName(o) === this._getQualifiedName(picked));
+        const item = listed && this._objectItemsByName.get(listed.name);
+        if (item) {
+            item.classList.add('selected');
+            item.setAttribute('aria-selected', 'true');
+        }
     }
 
     // Stats arrive after the list is rendered - decorate the existing items.

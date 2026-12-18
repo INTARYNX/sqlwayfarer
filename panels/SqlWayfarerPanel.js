@@ -698,7 +698,7 @@ class SqlWayfarerPanel {
 
             // Data Browser tab: browse, search and edit rows; the generated SQL is previewed before it runs
             case 'dataBrowserOpen':             await this._dataBrowser.handleOpen(message.database, message.schema, message.name, message.requestId); break;
-            case 'dataBrowserPage':             await this._dataBrowser.handlePage(message.database, message.schema, message.name, { search: message.search, offset: message.offset, limit: message.limit, resetCache: message.resetCache }, message.requestId); break;
+            case 'dataBrowserPage':             await this._dataBrowser.handlePage(message.database, message.schema, message.name, { search: message.search, offset: message.offset, limit: message.limit, resetCache: message.resetCache, reloadStructure: message.reloadStructure }, message.requestId); break;
             case 'dataBrowserPreview':          await this._dataBrowser.handlePreview(message.database, message.schema, message.name, message.changes, message.requestId); break;
             case 'dataBrowserOpenQuery':        await this._dataBrowser.handleOpenQuery(message.database, message.schema, message.name, message.changes, message.requestId); break;
 

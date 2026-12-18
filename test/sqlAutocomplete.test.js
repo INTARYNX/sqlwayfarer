@@ -401,3 +401,32 @@ suite('SqlAutocomplete._snippetItems (imported snippets)', () => {
 		assert.deepStrictEqual(item.snippet, { sql: 'SELECT TOP 10 * FROM $CURSOR$', placeholders: [] });
 	});
 });
+
+suite('SqlAutocomplete.onSchemaChanged', () => {
+	const loaded = () => {
+		const autocomplete = Object.create(SqlAutocomplete.prototype);
+		autocomplete.objectsCache = { appdb: [], other: [] };
+		autocomplete.columnsCache = { 'appdb::dbo.t': [], 'other::dbo.t': [] };
+		autocomplete.paramsCache = { 'appdb::dbo.p': [] };
+		autocomplete.pendingObjectsDbs = new Set();
+		autocomplete.pendingColumns = new Set(['appdb::dbo.u']);
+		autocomplete.pendingParams = new Set();
+		return autocomplete;
+	};
+
+	test('what was read of the changed database is asked again', () => {
+		const autocomplete = loaded();
+		autocomplete.onSchemaChanged({ database: 'AppDb' });
+		assert.deepStrictEqual(Object.keys(autocomplete.objectsCache), ['other']);
+		assert.deepStrictEqual(Object.keys(autocomplete.columnsCache), ['other::dbo.t']);
+		assert.deepStrictEqual(Object.keys(autocomplete.paramsCache), []);
+		assert.strictEqual(autocomplete.pendingColumns.size, 0);
+	});
+
+	test('a change elsewhere forgets every database', () => {
+		const autocomplete = loaded();
+		autocomplete.onSchemaChanged({ database: 'AppDb', elsewhere: true });
+		assert.deepStrictEqual(Object.keys(autocomplete.objectsCache), []);
+		assert.deepStrictEqual(Object.keys(autocomplete.columnsCache), []);
+	});
+});
