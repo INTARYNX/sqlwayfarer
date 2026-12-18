@@ -30,6 +30,12 @@ const BINARY_TYPES = new Set(['binary', 'varbinary', 'image']);
 // for all of them (tested against SQL Server: style 23 for date, 126 for the
 // datetime family and time, 127 for datetimeoffset, which keeps the offset).
 const DATE_STYLES = { date: 23, time: 126, smalldatetime: 126, datetime: 126, datetime2: 126, datetimeoffset: 127 };
+// The digits of the fraction each date/time type keeps: `datetime` stores the
+// milliseconds only and the server refuses a longer one (Msg 241),
+// `smalldatetime` has no fraction at all (the server rounds its seconds to
+// the minute, which is its own rule); datetime2, datetimeoffset and time
+// keep the 7 digits of their own scale.
+const FRACTION_DIGITS = { datetime: 3, smalldatetime: 0, datetime2: 7, datetimeoffset: 7, time: 7 };
 // Values SQL Server cannot write back from a plain literal: a rowversion is
 // generated, spatial types and sql_variant have no text form we can parse.
 const READONLY_TYPES = new Set(['timestamp', 'rowversion', 'geometry', 'geography', 'hierarchyid', 'sql_variant']);
@@ -212,6 +218,19 @@ function normalizeTime(column, hourText, minuteText, secondText, fraction) {
     return `${pad2(hour)}:${pad2(minute)}:${pad2(second)}${fraction ? '.' + fraction : ''}`;
 }
 
+// The time of a value with the fraction its type keeps: the extra digits of a
+// `datetime` are cut (the server refuses them, Msg 241) and the fraction of a
+// `smalldatetime` is dropped (the type has none).
+function fitFraction(time, type) {
+    const digits = FRACTION_DIGITS[type];
+    if (digits === undefined) return time;
+    const dot = time.indexOf('.');
+    if (dot < 0) return time;
+    const fraction = time.slice(dot + 1);
+    if (fraction.length <= digits) return time;
+    return digits === 0 ? time.slice(0, dot) : time.slice(0, dot + 1) + fraction.slice(0, digits);
+}
+
 // The canonical text of a date/time value, or an error naming the column.
 function normalizeDateTime(column, type, raw) {
     const s = raw.trim();
@@ -224,7 +243,7 @@ function normalizeDateTime(column, type, raw) {
     if (type === 'time') {
         const m = /^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?$/.exec(s);
         if (!m) throw invalid(column, 'a time (HH:MM:SS)');
-        return normalizeTime(column, m[1], m[2], m[3], m[4]);
+        return fitFraction(normalizeTime(column, m[1], m[2], m[3], m[4]), type);
     }
     const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?)?\s?(Z|[+-]\d{2}:\d{2})?$/i.exec(s);
     if (!m) {
@@ -233,9 +252,9 @@ function normalizeDateTime(column, type, raw) {
             : 'a date and time (YYYY-MM-DD HH:MM:SS)');
     }
     assertCalendarDate(column, Number(m[1]), Number(m[2]), Number(m[3]));
-    const time = m[4] === undefined
+    const time = fitFraction(m[4] === undefined
         ? '00:00:00'
-        : normalizeTime(column, m[4], m[5], m[6], m[7]);
+        : normalizeTime(column, m[4], m[5], m[6], m[7]), type);
     const offset = m[8] ? m[8].toUpperCase() : '';
     if (type === 'datetimeoffset') {
         if (!offset) throw invalid(column, 'a date and time with a time zone (YYYY-MM-DDTHH:MM:SS+hh:mm or ...Z)');

@@ -142,6 +142,13 @@ suite('dataBrowser: literalFromText', () => {
 		assert.throws(() => db.literalFromText(col('D', 'datetime2'), '2024-01-02T03:04:05Z'), /without a time zone/);
 	});
 
+	test('the fraction a date/time type cannot keep is cut', () => {
+		assert.strictEqual(db.literalFromText(col('D', 'datetime'), '2024-01-02 03:04:05.123456'), "CONVERT(datetime, N'2024-01-02T03:04:05.123', 126)");
+		assert.strictEqual(db.literalFromText(col('D', 'smalldatetime'), '2024-01-02 03:04:05.123456'), "CONVERT(smalldatetime, N'2024-01-02T03:04:05', 126)");
+		assert.strictEqual(db.literalFromText(col('D', 'datetime2'), '2024-01-02 03:04:05.1234567'), "CONVERT(datetime2, N'2024-01-02T03:04:05.1234567', 126)");
+		assert.strictEqual(db.literalFromText(col('T', 'time'), '03:04:05.1234567'), "CONVERT(time, N'03:04:05.1234567', 126)");
+	});
+
 	test('datetimeoffset requires an offset and keeps it', () => {
 		const c = col('D', 'datetimeoffset');
 		assert.strictEqual(db.literalFromText(c, '2024-01-02 03:04:05 +02:00'), "CONVERT(datetimeoffset, N'2024-01-02T03:04:05+02:00', 127)");
