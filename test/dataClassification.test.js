@@ -45,7 +45,7 @@ suite('dataClassification: candidates and script', () => {
 	test('the ADD statement writes the label, the information type and the optional rank', () => {
 		const withRank = buildClassificationScript({ schema: 'dbo', table: 'Customers', column: 'Email', label: 'Confidential', informationType: 'Email', rank: 'MEDIUM' });
 		assert.strictEqual(withRank,
-			"ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Email]\nWITH (LABEL = N'Confidential', INFORMATION_TYPE = N'Email', RANK = N'MEDIUM');");
+			"ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Email]\nWITH (LABEL = N'Confidential', INFORMATION_TYPE = N'Email', RANK = MEDIUM);");
 		const noRank = buildClassificationScript({ schema: 'dbo', table: 'Customers', column: 'Email', label: 'confidential', informationType: 'Email', rank: NO_RANK });
 		assert.strictEqual(noRank, "ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Email]\nWITH (LABEL = N'Confidential', INFORMATION_TYPE = N'Email');");
 	});

@@ -65,7 +65,7 @@ function buildClassificationScript({ schema, table, column, label, informationTy
     if (chosenRank && chosenRank !== NO_RANK) {
         const upper = chosenRank.toUpperCase();
         if (!RANKS.includes(upper)) throw new Error('Rank must be one of: ' + [NO_RANK, ...RANKS].join(', ') + '.');
-        parts.push(`RANK = ${nameLiteral(upper)}`);
+        parts.push(`RANK = ${upper}`);
     }
     return `ADD SENSITIVITY CLASSIFICATION TO ${target}\nWITH (${parts.join(', ')});`;
 }
