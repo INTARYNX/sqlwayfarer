@@ -93,7 +93,7 @@ suite('Security reports', () => {
 
 	test('SEC20 scripts ADD and DROP SENSITIVITY CLASSIFICATION', () => {
 		const add = buildManagementScript('SEC20', 'Sales', { mode: 'ADD', tableName: 'dbo.Customers', columnName: 'Email', label: 'Highly Confidential', informationType: 'Email', rank: 'HIGH' });
-		assert.strictEqual(add, "ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Email]\nWITH (LABEL = N'Highly Confidential', INFORMATION_TYPE = N'Email', RANK = N'HIGH');");
+		assert.strictEqual(add, "ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Email]\nWITH (LABEL = N'Highly Confidential', INFORMATION_TYPE = N'Email', RANK = HIGH);");
 		const plain = buildManagementScript('SEC20', 'Sales', { mode: 'ADD', tableName: 'dbo.Customers', columnName: 'Phone', label: 'Confidential', informationType: 'Phone', rank: '(none)' });
 		assert.ok(!plain.includes('RANK'));
 		const drop = buildManagementScript('SEC20', 'Sales', { mode: 'DROP', tableName: 'dbo.Customers', columnName: 'Email' });

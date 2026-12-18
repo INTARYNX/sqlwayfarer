@@ -34,10 +34,13 @@ async function run(reports, action, database, p) {
 async function orphanedUsers(reports, db) {
     // A user of the database whose SID is that of no login of the server: it cannot connect.
     // Contained users (they authenticate in the database) and the built-in users are not orphans.
+    // The name of the login and the name of the user are compared in the
+    // collation of the database: the server and the database can have
+    // different ones, and the comparison of the two would fail.
     const sql = `SELECT dp.name AS user_name, dp.type_desc, dp.default_schema_name,
        CONVERT(varchar(200), dp.sid, 1) AS sid,
        CONVERT(varchar(19), dp.create_date, 120) AS created,
-       (SELECT TOP (1) sp2.name FROM sys.server_principals sp2 WHERE sp2.name = dp.name AND sp2.type IN ('S', 'U', 'G')) AS login_with_same_name
+       (SELECT TOP (1) sp2.name FROM sys.server_principals sp2 WHERE sp2.name COLLATE DATABASE_DEFAULT = dp.name AND sp2.type IN ('S', 'U', 'G')) AS login_with_same_name
 FROM sys.database_principals dp
 WHERE dp.type IN ('S', 'U', 'G') AND dp.principal_id > 4 AND dp.name NOT LIKE '##%'
   AND dp.authentication_type_desc = 'INSTANCE'
