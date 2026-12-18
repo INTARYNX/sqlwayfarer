@@ -36,6 +36,7 @@ class MessageHandler {
                 if (message.success && window.dataCompareManager) window.dataCompareManager.reset();
                 if (message.success && window.managementManager) window.managementManager.reset();
                 if (message.success && window.agentManager) window.agentManager.reset();
+                if (message.success && window.dataBrowserManager) window.dataBrowserManager.reset();
                 if (this.connectionStatus.onConnectionStatus(message)) {
                     // Land directly on Query after every successful connection -
                     // Explorer (and its indexing) is opt-in, see TabManager.
@@ -381,6 +382,42 @@ class MessageHandler {
                 if (window.agentManager) window.agentManager.onOptionsResult(message);
                 break;
 
+            case 'dataBrowserObjects':
+                if (window.dataBrowserManager) window.dataBrowserManager.onObjects(message);
+                break;
+
+            case 'dataBrowserTable':
+                if (window.dataBrowserManager) window.dataBrowserManager.onTable(message);
+                break;
+
+            case 'dataBrowserPage':
+                if (window.dataBrowserManager) window.dataBrowserManager.onPage(message);
+                break;
+
+            case 'dataBrowserPreview':
+                if (window.dataBrowserManager) window.dataBrowserManager.onPreview(message);
+                break;
+
+            case 'dataBrowserScriptOpened':
+                if (window.dataBrowserManager) window.dataBrowserManager.onScriptOpened(message);
+                break;
+
+            case 'dataBrowserError':
+                if (window.dataBrowserManager) window.dataBrowserManager.onError(message);
+                break;
+
+            case 'dataBrowserDesignerTable':
+                if (window.dataBrowserManager) window.dataBrowserManager.onDesignerTable(message);
+                break;
+
+            case 'dataBrowserDesignerColumns':
+                if (window.dataBrowserManager) window.dataBrowserManager.onDesignerColumns(message);
+                break;
+
+            case 'dataBrowserDesignerPreview':
+                if (window.dataBrowserManager) window.dataBrowserManager.onDesignerPreview(message);
+                break;
+
             case 'managementActivityResult':
                 if (window.managementManager) window.managementManager.onActivityResult(message);
                 break;
@@ -608,6 +645,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const dataCompareManager = new DataCompareManager();
     const managementManager = new ManagementManager();
     const agentManager = new AgentManager();
+    const dataBrowserManager = new DataBrowserManager();
 
     const messageHandler = new MessageHandler(
         connectionStatus,
@@ -637,6 +675,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.dataCompareManager = dataCompareManager;
     window.managementManager = managementManager;
     window.agentManager = agentManager;
+    window.dataBrowserManager = dataBrowserManager;
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;

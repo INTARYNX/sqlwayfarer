@@ -48,6 +48,7 @@ const ExportHandlers = require('./handlers/ExportHandlers');
 const ScriptHandlers = require('./handlers/ScriptHandlers');
 const ManagementHandlers = require('./handlers/ManagementHandlers');
 const AgentHandlers = require('./handlers/AgentHandlers');
+const DataBrowserHandlers = require('./handlers/DataBrowserHandlers');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
@@ -174,6 +175,9 @@ class SqlWayfarerPanel {
             connectionManager: this._connectionManager,
             databaseService: this._targetDatabaseService
         });
+        // The Data Browser tab reads and edits the rows of one table: the edits
+        // become a SQL script that is only generated, never run from here.
+        this._dataBrowser = new DataBrowserHandlers(post, { connectionManager: this._connectionManager });
         this._recent = new RecentHandlers(post, { connectionManager: this._connectionManager });
         this._compare = new CompareHandlers(post, {
             connectionManager: this._connectionManager,
@@ -498,6 +502,7 @@ class SqlWayfarerPanel {
             await this._query.resetSession();
             await this._compare.reset();
             this._dataCompare.reset();
+            this._dataBrowser.reset();
             await this._connectNow();
         } finally {
             this._connecting = false;
@@ -689,6 +694,19 @@ class SqlWayfarerPanel {
             case 'agentScript':                 await this._agent.handleScript(message.action, message.database, message.params); break;
             case 'agentOptions':                await this._agent.handleOptions(message.database, message.requests, message.requestId); break;
 
+            // Data Browser tab: browse, search and edit rows; the generated SQL is previewed before it runs
+            case 'dataBrowserObjects':          await this._dataBrowser.handleListObjects(message.database); break;
+            case 'dataBrowserOpen':             await this._dataBrowser.handleOpen(message.database, message.schema, message.name, message.requestId); break;
+            case 'dataBrowserPage':             await this._dataBrowser.handlePage(message.database, message.schema, message.name, { search: message.search, offset: message.offset, limit: message.limit, resetCache: message.resetCache }, message.requestId); break;
+            case 'dataBrowserPreview':          await this._dataBrowser.handlePreview(message.database, message.schema, message.name, message.changes, message.requestId); break;
+            case 'dataBrowserOpenQuery':        await this._dataBrowser.handleOpenQuery(message.database, message.schema, message.name, message.changes, message.requestId); break;
+
+            // Data Browser table designer: new/alter table, index and foreign key scripts are generated only, never run
+            case 'dataBrowserDesignerOpen':      await this._dataBrowser.handleDesignerLoad(message.database, message.schema, message.name, message.requestId); break;
+            case 'dataBrowserDesignerColumns':   await this._dataBrowser.handleDesignerColumns(message.database, message.schema, message.name, message.requestId); break;
+            case 'dataBrowserDesignerScript':    await this._dataBrowser.handleDesignerScript(message.database, message.mode, message.design, message.requestId); break;
+            case 'dataBrowserDesignerOpenQuery': await this._dataBrowser.handleDesignerOpenQuery(message.database, message.mode, message.design, message.requestId); break;
+
             // Write footprint (tables read/written by an object, trigger cascades included)
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;
             case 'getFootprintDoc':             await this._footprint.handleGetFootprintDoc(message.database, message.tableNames); break;
@@ -764,6 +782,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{MANAGEMENT_MANAGER_URI}}',     u('webview', 'managementManager.js'));
         html = html.replace('{{AGENT_CATALOG_URI}}',          u('webview', 'agentCatalog.js'));
         html = html.replace('{{AGENT_MANAGER_URI}}',          u('webview', 'agentManager.js'));
+        html = html.replace('{{DATA_BROWSER_MANAGER_URI}}',   u('webview', 'dataBrowserManager.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
         html = html.replace('{{INDEX_STATS_VIEW_URI}}',     u('webview', 'indexStatsView.js'));

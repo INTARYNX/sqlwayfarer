@@ -116,6 +116,7 @@
                 <button class="tab-button" data-tab="compare" title="What changed in the database of this tab since a snapshot, and the script to repeat it elsewhere">Compare</button>
                 <button class="tab-button" data-tab="management" aria-label="Management" title="Management reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
                 <button class="tab-button" data-tab="agent" aria-label="Agent" title="SQL Server Agent reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-server"></i><span class="tab-button-label">Agent</span></button>
+                <button class="tab-button" data-tab="dataBrowser" aria-label="Data Browser" title="Data Browser - view, search and edit the rows of a table or a view; changes are staged and run as generated SQL"><i class="codicon codicon-table"></i><span class="tab-button-label">Data</span></button>
             </div>
             <div class="header-actions">
                 <!-- Where the Explorer and the autocompletion read the schema from; queries always run on this tab's connection. -->
@@ -549,6 +550,133 @@
                 </div>
             </div>
 
+            <!-- Data Browser Tab -->
+            <div id="dataBrowserTab" class="tab-content">
+                <div class="db-body">
+                    <aside class="db-sidebar">
+                        <div class="db-sidebar-head">
+                            <input type="text" id="dbObjectSearch" class="db-object-search" placeholder="Filter tables and views…" spellcheck="false" aria-label="Filter tables and views">
+                            <button id="dbNewTable" class="db-icon-btn" type="button" title="Create a table: add columns, keys, indexes and generate the CREATE TABLE script (nothing is run)"><i class="codicon codicon-add"></i></button>
+                            <button id="dbRefreshObjects" class="db-icon-btn" type="button" title="Refresh the list of tables and views"><i class="codicon codicon-refresh"></i></button>
+                        </div>
+                        <div class="db-object-head"><span class="db-object-title">Tables &amp; views</span><span id="dbObjectCount" class="db-object-count"></span></div>
+                        <div id="dbObjectList" class="db-object-list" role="listbox" aria-label="Tables and views"></div>
+                    </aside>
+                    <section class="db-main">
+                        <div class="db-toolbar">
+                            <div class="db-title-wrap">
+                                <span id="dbTableTitle" class="db-table-title">Pick a table or a view</span>
+                                <span id="dbTableMeta" class="db-table-meta"></span>
+                            </div>
+                            <div class="db-actions">
+                                <div class="db-search-wrap">
+                                    <i class="codicon codicon-search"></i>
+                                    <input type="text" id="dbSearchInput" class="db-search-input" placeholder="Search all columns…" spellcheck="false" aria-label="Search the rows" title="Filter the rows on the server: the text is looked for in every column (press Enter or wait a moment)" disabled>
+                                </div>
+                                <button id="dbRefreshData" class="db-btn" type="button" title="Read the rows again" disabled><i class="codicon codicon-refresh"></i> Refresh</button>
+                                <button id="dbDesignTable" class="db-btn" type="button" title="Design the table: add or alter columns, indexes and foreign keys (generates SQL only)" disabled><i class="codicon codicon-edit"></i> Design</button>
+                                <button id="dbAddRow" class="db-btn" type="button" title="Add a new row: untouched cells take the column default (or NULL)" disabled><i class="codicon codicon-add"></i> Add row</button>
+                                <button id="dbDeleteRows" class="db-btn" type="button" title="Mark the selected rows for deletion (click again to undo); the DELETE is included in the generated SQL" disabled><i class="codicon codicon-trash"></i> Delete</button>
+                                <button id="dbRevert" class="db-btn" type="button" title="Discard every pending change" disabled><i class="codicon codicon-discard"></i> Revert</button>
+                                <button id="dbGenerateSql" class="db-btn primary" type="button" title="Generate the SQL for the pending changes; review it, copy it or open it in a query tab. Nothing runs." disabled><i class="codicon codicon-code"></i> Generate SQL</button>
+                            </div>
+                        </div>
+                        <div id="dbReadOnlyNotice" class="db-notice" role="status" hidden></div>
+                        <div class="db-pager">
+                            <button id="dbPrevPage" class="db-btn" type="button" title="Previous page" disabled><i class="codicon codicon-chevron-left"></i> Prev</button>
+                            <span id="dbPageInfo" class="db-page-info">No rows</span>
+                            <button id="dbNextPage" class="db-btn" type="button" title="Next page" disabled>Next <i class="codicon codicon-chevron-right"></i></button>
+                            <span class="db-pager-spacer"></span>
+                            <span id="dbFooter" class="db-footer"></span>
+                        </div>
+                        <div id="dbStatus" class="db-status" role="status"></div>
+                        <div id="dbGridWrap" class="db-grid-wrap" tabindex="0" aria-label="Data grid">
+                            <table id="dbGrid" class="db-grid" hidden>
+                                <thead id="dbGridHead"></thead>
+                                <tbody id="dbGridBody"></tbody>
+                            </table>
+                            <div id="dbEmpty" class="db-empty">Pick a table or a view on the left.</div>
+                        </div>
+                    </section>
+                </div>
+                <div id="dbPreviewModal" class="db-modal" hidden>
+                    <div class="db-modal-box" role="dialog" aria-modal="true" aria-labelledby="dbPreviewTitle">
+                        <div class="db-modal-head">
+                            <span id="dbPreviewTitle" class="db-modal-title">SQL generated for the pending changes</span>
+                            <button id="dbPreviewClose" class="db-icon-btn" type="button" title="Close"><i class="codicon codicon-close"></i></button>
+                        </div>
+                        <div id="dbPreviewSummary" class="db-modal-summary"></div>
+                        <pre id="dbPreviewSql" class="db-preview-sql" tabindex="0"></pre>
+                        <div id="dbPreviewError" class="db-modal-error" role="alert" hidden></div>
+                        <div class="db-modal-actions">
+                            <button id="dbPreviewCopy" class="db-btn" type="button"><i class="codicon codicon-copy"></i> Copy SQL</button>
+                            <button id="dbPreviewOpenQuery" class="db-btn" type="button" title="Open the SQL in a new query tab, to change it or run it there"><i class="codicon codicon-file-code"></i> Open in query tab</button>
+                            <span class="db-modal-spacer"></span>
+                            <button id="dbPreviewCancel" class="db-btn" type="button">Close</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="dbDesignerModal" class="db-modal" hidden>
+                    <div class="db-modal-box db-designer-box" role="dialog" aria-modal="true" aria-labelledby="dbDesignerTitle">
+                        <div class="db-modal-head">
+                            <span id="dbDesignerTitle" class="db-modal-title">New table</span>
+                            <button id="dbDesignerClose" class="db-icon-btn" type="button" title="Close"><i class="codicon codicon-close"></i></button>
+                        </div>
+                        <div class="db-designer-body">
+                            <div class="db-designer-top">
+                                <label class="db-designer-field"><span>Schema</span><input id="dbDesignerSchema" type="text" spellcheck="false" autocomplete="off" placeholder="dbo"></label>
+                                <label class="db-designer-field"><span>Table</span><input id="dbDesignerName" type="text" spellcheck="false" autocomplete="off" placeholder="Table name"></label>
+                                <span class="db-designer-hint">Only the SQL script is generated: nothing is run from here.</span>
+                            </div>
+                            <section class="db-designer-section">
+                                <div class="db-designer-section-head">
+                                    <span class="db-designer-section-title">Columns</span>
+                                    <button id="dbDesignerAddColumn" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add column</button>
+                                </div>
+                                <div class="db-designer-table-wrap">
+                                    <table class="db-designer-cols">
+                                        <thead>
+                                            <tr>
+                                                <th>Name</th>
+                                                <th>Type</th>
+                                                <th title="Length, precision/scale, or max">Size / precision</th>
+                                                <th title="Allow NULL">NULL</th>
+                                                <th title="Part of the primary key (columns in list order)">PK</th>
+                                                <th title="Identity(1,1): auto increment, integer types only">Auto increment</th>
+                                                <th title="SQL expression, e.g. 0, GETDATE(), N'none'">Default</th>
+                                                <th></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="dbDesignerColumns"></tbody>
+                                    </table>
+                                </div>
+                            </section>
+                            <section class="db-designer-section">
+                                <div class="db-designer-section-head">
+                                    <span class="db-designer-section-title">Indexes</span>
+                                    <button id="dbDesignerAddIndex" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add index</button>
+                                </div>
+                                <div id="dbDesignerIndexes" class="db-designer-items"></div>
+                            </section>
+                            <section class="db-designer-section">
+                                <div class="db-designer-section-head">
+                                    <span class="db-designer-section-title">Foreign keys</span>
+                                    <button id="dbDesignerAddFk" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add foreign key</button>
+                                </div>
+                                <div id="dbDesignerForeignKeys" class="db-designer-items"></div>
+                            </section>
+                        </div>
+                        <div id="dbDesignerError" class="db-modal-error" role="alert" hidden></div>
+                        <div class="db-modal-actions">
+                            <span id="dbDesignerModeLabel" class="db-designer-hint"></span>
+                            <span class="db-modal-spacer"></span>
+                            <button id="dbDesignerCancel" class="db-btn" type="button">Close</button>
+                            <button id="dbDesignerGenerate" class="db-btn primary" type="button" title="Generate the SQL script for review; it is not run"><i class="codicon codicon-code"></i> Generate SQL</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- Query Tab -->
             <div id="queryTab" class="tab-content active">
                 <div class="query-tab-body">
@@ -929,6 +1057,7 @@
     <script src="{{MANAGEMENT_MANAGER_URI}}"></script>
     <script src="{{AGENT_CATALOG_URI}}"></script>
     <script src="{{AGENT_MANAGER_URI}}"></script>
+    <script src="{{DATA_BROWSER_MANAGER_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>
     <script src="{{INDEX_STATS_VIEW_URI}}"></script>

@@ -5518,6 +5518,879 @@ table.fp-cols .fp-center { text-align: center; }
 .agent-badge-active { color: var(--vscode-textLink-foreground); }
 .agent-badge-muted { color: var(--vscode-descriptionForeground); }
 
+/* === DATA BROWSER TAB === */
+
+#dataBrowserTab.tab-content.active {
+    overflow: hidden;
+}
+
+.db-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(230px, 290px) 1fr;
+    gap: 10px;
+}
+
+.db-sidebar,
+.db-main {
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.35));
+    border-radius: 4px;
+    background: var(--vscode-editor-background);
+    overflow: hidden;
+}
+
+.db-sidebar-head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px;
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.25));
+}
+
+.db-object-search,
+.db-search-input {
+    flex: 1;
+    min-width: 0;
+    padding: 3px 6px;
+    border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.35));
+    border-radius: 2px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+}
+
+.db-object-search:focus,
+.db-search-input:focus {
+    border-color: var(--vscode-focusBorder);
+}
+
+.db-object-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.2));
+}
+
+.db-object-title {
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+}
+
+.db-object-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.db-object-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 3px 6px;
+    border: none;
+    border-radius: 2px;
+    background: transparent;
+    color: var(--vscode-foreground);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.db-object-item:hover {
+    background: var(--vscode-list-hoverBackground);
+}
+
+.db-object-item.active {
+    background: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.25));
+    color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+
+.db-object-item .codicon {
+    font-size: 13px;
+    opacity: 0.8;
+    flex-shrink: 0;
+}
+
+.db-object-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.db-side-placeholder {
+    margin: 12px 8px;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    line-height: 1.4;
+}
+
+.db-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--vscode-foreground);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.db-icon-btn:hover {
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+
+.db-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.db-toolbar {
+    flex-shrink: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.25));
+}
+
+.db-title-wrap {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin-right: auto;
+}
+
+.db-table-title {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.db-table-meta {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.db-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+}
+
+.db-search-wrap {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: min(220px, 100%);
+    padding: 0 5px;
+    border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.35));
+    border-radius: 2px;
+    background: var(--vscode-input-background);
+}
+
+.db-search-wrap .codicon {
+    font-size: 12px;
+    opacity: 0.6;
+    flex-shrink: 0;
+}
+
+.db-search-wrap .db-search-input {
+    border: none;
+    background: transparent;
+    padding: 3px 2px;
+}
+
+.db-btn[hidden] {
+    display: none;
+}
+
+.db-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 2px;
+    background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.18));
+    color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+    font: inherit;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.db-btn:hover:not(:disabled) {
+    background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.28));
+}
+
+.db-btn:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 1px;
+}
+
+.db-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.db-btn.primary {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}
+
+.db-btn.primary:hover:not(:disabled) {
+    background: var(--vscode-button-hoverBackground);
+}
+
+.db-btn .codicon {
+    font-size: 12px;
+}
+
+.db-notice {
+    flex-shrink: 0;
+    padding: 4px 8px;
+    font-size: 12px;
+    background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, 0.16));
+    border-bottom: 1px solid var(--vscode-inputValidation-warningBorder, rgba(204, 167, 0, 0.35));
+    color: var(--vscode-foreground);
+}
+
+.db-pager {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.2));
+    font-size: 12px;
+}
+
+.db-page-info {
+    color: var(--vscode-descriptionForeground);
+    white-space: nowrap;
+}
+
+.db-pager-spacer {
+    flex: 1;
+}
+
+.db-footer {
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 55%;
+}
+
+.db-status {
+    flex-shrink: 0;
+    min-height: 18px;
+    padding: 1px 8px;
+    font-size: 12px;
+    line-height: 18px;
+    white-space: pre-wrap;
+}
+
+.db-status.error { color: var(--vscode-errorForeground); }
+.db-status.success { color: var(--vscode-testing-iconPassed, #3fb950); }
+
+.db-grid-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    position: relative;
+    outline: none;
+}
+
+.db-grid-wrap:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--vscode-focusBorder);
+}
+
+.db-grid {
+    border-collapse: separate;
+    border-spacing: 0;
+    width: max-content;
+    min-width: 100%;
+    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.db-grid[hidden] {
+    display: none;
+}
+
+.db-col-head {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    padding: 4px 8px;
+    text-align: left;
+    vertical-align: bottom;
+    white-space: nowrap;
+    background: var(--vscode-editor-background);
+    border-bottom: 2px solid var(--vscode-input-border, rgba(128, 128, 128, 0.4));
+    border-right: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.25));
+    font-family: var(--vscode-font-family, sans-serif);
+}
+
+.db-col-readonly .db-col-name::after {
+    content: ' (read-only)';
+    font-weight: 400;
+    font-size: 10px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-col-name {
+    display: block;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+.db-col-type {
+    display: block;
+    font-weight: 400;
+    font-size: 10px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-rownum-head,
+.db-rownum {
+    position: sticky;
+    left: 0;
+    width: 46px;
+    min-width: 46px;
+    max-width: 46px;
+    padding: 2px 6px;
+    text-align: right;
+    color: var(--vscode-descriptionForeground);
+    background: var(--vscode-editor-background);
+    border-right: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.3));
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.18));
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: 11px;
+    user-select: none;
+}
+
+.db-rownum-head {
+    z-index: 5;
+    top: 0;
+    border-bottom: 2px solid var(--vscode-input-border, rgba(128, 128, 128, 0.4));
+    vertical-align: bottom;
+}
+
+.db-rownum {
+    z-index: 1;
+    cursor: pointer;
+}
+
+.db-row-selected .db-rownum {
+    background: var(--vscode-list-activeSelectionBackground, rgba(128, 128, 128, 0.3));
+    color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+
+tr.db-row-active td.db-rownum {
+    color: var(--vscode-foreground);
+    font-weight: 600;
+}
+
+.db-cell {
+    height: 22px;
+    max-width: 360px;
+    padding: 2px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-right: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.14));
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.18));
+    cursor: cell;
+}
+
+.db-cell.db-cell-readonly {
+    color: var(--vscode-descriptionForeground);
+    background: rgba(128, 128, 128, 0.06);
+    cursor: default;
+}
+
+.db-cell.db-null {
+    color: var(--vscode-descriptionForeground);
+    font-style: italic;
+    opacity: 0.75;
+}
+
+.db-cell.db-placeholder {
+    opacity: 0.55;
+}
+
+.db-cell.db-dirty {
+    background: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 200, 0, 0.24));
+    box-shadow: inset 0 0 0 1px var(--vscode-editor-findMatchBorder, rgba(255, 200, 0, 0.5));
+}
+
+.db-cell.db-cell-active {
+    outline: 2px solid var(--vscode-focusBorder);
+    outline-offset: -2px;
+    position: relative;
+    z-index: 0;
+}
+
+tr.db-row-deleted td.db-cell {
+    text-decoration: line-through;
+    opacity: 0.55;
+    background: rgba(244, 71, 71, 0.14);
+}
+
+tr.db-row-new td.db-cell {
+    background: rgba(80, 200, 120, 0.08);
+}
+
+tr.db-row-new td.db-cell.db-dirty {
+    background: var(--vscode-editor-findMatchHighlightBackground, rgba(255, 200, 0, 0.24));
+}
+
+.db-cell.db-cell-editing {
+    padding: 0;
+    overflow: visible;
+    outline: 2px solid var(--vscode-focusBorder);
+    outline-offset: -2px;
+}
+
+.db-cell-input {
+    width: 100%;
+    min-width: 90px;
+    height: 22px;
+    box-sizing: border-box;
+    padding: 0 6px;
+    border: none;
+    outline: none;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+}
+
+.db-empty {
+    padding: 28px 16px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-empty[hidden] {
+    display: none;
+}
+
+.db-empty-row td {
+    padding: 16px 8px !important;
+    text-align: center;
+    color: var(--vscode-descriptionForeground);
+    font-family: var(--vscode-font-family, sans-serif);
+    font-size: 12px;
+}
+
+/* === Data Browser SQL preview dialog === */
+
+.db-modal {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.45);
+}
+
+.db-modal[hidden] {
+    display: none;
+}
+
+.db-modal-box {
+    width: min(920px, 100%);
+    max-height: calc(100vh - 48px);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px;
+    border: 1px solid var(--vscode-widget-border, var(--vscode-input-border, rgba(128, 128, 128, 0.4)));
+    border-radius: 6px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+}
+
+.db-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.db-modal-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.db-modal-summary {
+    font-size: 12px;
+    color: var(--vscode-descriptionForeground);
+    line-height: 1.4;
+}
+
+.db-preview-sql {
+    margin: 0;
+    padding: 10px 12px;
+    min-height: 120px;
+    max-height: 45vh;
+    overflow: auto;
+    white-space: pre;
+    tab-size: 4;
+    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-size: 12px;
+    line-height: 1.45;
+    background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.14));
+    border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.3));
+    border-radius: 3px;
+}
+
+.db-modal-error {
+    padding: 6px 8px;
+    font-size: 12px;
+    white-space: pre-wrap;
+    border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
+    background: var(--vscode-inputValidation-errorBackground, rgba(244, 71, 71, 0.12));
+    color: var(--vscode-errorForeground);
+    border-radius: 2px;
+}
+
+.db-modal-error[hidden] {
+    display: none;
+}
+
+.db-modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.db-modal-spacer {
+    flex: 1;
+}
+
+@media (max-width: 820px) {
+    .db-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(120px, 30%) 1fr;
+    }
+}
+
 @media (max-width: 900px) {
     .mgmt-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* === Data Browser table designer dialog === */
+
+/* The preview dialog opens on top of (and behind) the designer dialog. */
+#dbDesignerModal {
+    z-index: 90;
+}
+
+.db-designer-box {
+    width: min(1120px, 100%);
+}
+
+.db-designer-body {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    overflow: auto;
+    padding-right: 2px;
+}
+
+.db-designer-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.db-designer-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-field input {
+    width: 180px;
+    box-sizing: border-box;
+    height: 24px;
+    padding: 2px 6px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px;
+}
+
+.db-designer-field input:disabled,
+.db-des-input:disabled {
+    opacity: 0.6;
+}
+
+.db-designer-hint {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.db-designer-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.db-designer-section-title {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.db-designer-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.3));
+    border-radius: 3px;
+}
+
+.db-designer-cols {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.db-designer-cols th {
+    padding: 4px 6px;
+    text-align: left;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--vscode-descriptionForeground);
+    border-bottom: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.3));
+}
+
+.db-designer-cols td {
+    padding: 3px 4px;
+    vertical-align: middle;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+}
+
+.db-designer-cols tr:last-child td {
+    border-bottom: none;
+}
+
+.db-designer-cols .db-des-center {
+    text-align: center;
+}
+
+.db-des-input {
+    box-sizing: border-box;
+    height: 24px;
+    padding: 2px 6px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px;
+}
+
+.db-des-input:focus {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: -1px;
+}
+
+.db-des-name { width: 140px; }
+.db-des-type { width: 118px; }
+.db-des-args { width: 78px; }
+.db-des-default { width: 145px; }
+.db-des-index-name { width: 190px; }
+.db-des-fk-name { width: 230px; }
+
+.db-designer-items {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.db-designer-item {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 8px;
+    border: 1px solid var(--vscode-input-border, rgba(128, 128, 128, 0.3));
+    border-radius: 3px;
+    background: rgba(128, 128, 128, 0.05);
+}
+
+.db-designer-item-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.db-designer-item-name {
+    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.db-designer-item-cols {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-item-cols .db-des-input {
+    height: 22px;
+    max-width: 220px;
+}
+
+.db-designer-item-grow {
+    flex: 1;
+}
+
+.db-designer-badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 8px;
+    background: rgba(128, 128, 128, 0.2);
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-dropping {
+    opacity: 0.65;
+}
+
+.db-designer-dropping .db-designer-item-name {
+    text-decoration: line-through;
+}
+
+.db-designer-empty {
+    margin: 0;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-empty-inline {
+    font-size: 11px;
+    font-style: italic;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-computed .db-des-input,
+.db-designer-computed .db-des-name {
+    opacity: 0.7;
+}
+
+.db-des-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 4px 1px 6px;
+    border-radius: 10px;
+    background: var(--vscode-badge-background, rgba(128, 128, 128, 0.25));
+    color: var(--vscode-badge-foreground, inherit);
+    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-size: 11px;
+}
+
+.db-des-chip-remove {
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0.75;
+}
+
+.db-des-chip-remove:hover {
+    opacity: 1;
+}
+
+.db-des-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.db-designer-fk-grid {
+    display: grid;
+    grid-template-columns: 120px 1fr;
+    gap: 6px 10px;
+    align-items: start;
+}
+
+.db-designer-fk-label {
+    padding-top: 5px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.db-designer-fk-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+@media (max-width: 700px) {
+    .db-designer-fk-grid {
+        grid-template-columns: 1fr;
+    }
 }

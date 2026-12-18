@@ -1,0 +1,516 @@
+'use strict';
+
+const {
+    LIST_OBJECTS_SQL, FIND_OBJECT_SQL, OBJECT_COLUMNS_SQL, OBJECT_KEYS_SQL,
+    PAGE_SIZE, formatColumnType, columnEditable, readOnlyColumnReason,
+    formatValue, buildCountQuery, buildPageQuery, resolvePageSize, buildChangeScript
+} = require('../../database/dataBrowser');
+const {
+    splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript,
+    TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL, TARGET_COLUMNS_SQL
+} = require('../../database/tableDesigner');
+
+// === Data Browser handler ===================================================
+// Reads the tables/views of the database, the columns and key of one object,
+// pages of its rows (with the search box), and turns the edits staged in the
+// page into the SQL script they generate. Preview and Open in query only
+// build text: this handler never executes a modification script.
+//
+// The loaded rows stay here, keyed by row id, so the page only echoes ids and
+// cell text: a primary key value that is not edited keeps its exact text and
+// the time zone of a datetimeoffset survives the round trip. Row ids are
+// derived from the key values, so they are the same when a page is read again
+// (going to another page and back keeps the pending edits on the right rows).
+class DataBrowserHandlers {
+    constructor(post, { connectionManager, now = () => new Date() }) {
+        this._post = post;
+        this._connectionManager = connectionManager;
+        this._now = now;
+        this._table = null; // { meta, rows: Map(rowId -> { cells }), keyIds: Map(keyText -> rowId), nextRowId }
+        this._designer = null; // { database, schema, name, original } of the table open in the table designer
+        this._seq = 0;
+    }
+
+    reset() {
+        this._seq++;
+        this._table = null;
+        this._designer = null;
+    }
+
+    _error(action, error, extra = {}) {
+        this._post({
+            command: 'dataBrowserError',
+            action,
+            message: error && error.message ? error.message : String(error),
+            ...extra
+        });
+    }
+
+    // === Table list =========================================================
+
+    async handleListObjects(database) {
+        if (!database) {
+            this._error('objects', new Error('No database selected.'), { database: database || null });
+            return;
+        }
+        try {
+            const result = await this._connectionManager.executeQueryInDatabase(database, LIST_OBJECTS_SQL);
+            const objects = (result.recordset || []).map(row => ({
+                schema: row.schema_name,
+                name: row.object_name,
+                type: row.object_type === 'U' ? 'table' : 'view'
+            }));
+            this._post({ command: 'dataBrowserObjects', database, objects });
+        } catch (error) {
+            this._error('objects', error, { database });
+        }
+    }
+
+    // === Metadata of one table or view ======================================
+
+    async _readMetadata(database, schema, name) {
+        if (!database) throw new Error('No database selected.');
+        if (!schema || !name) throw new Error('Pick a table or a view.');
+        const found = await this._connectionManager.executeQueryInDatabase(database, FIND_OBJECT_SQL, { schema, name });
+        const objectRow = found.recordset && found.recordset[0];
+        if (!objectRow) throw new Error(`The table or view ${schema}.${name} was not found in ${database}.`);
+        const objectId = objectRow.object_id;
+        const isTable = objectRow.object_type === 'U';
+
+        const cols = await this._connectionManager.executeQueryInDatabase(database, OBJECT_COLUMNS_SQL, { objectId });
+        const columns = (cols.recordset || []).map(row => {
+            const dataType = String(row.data_type || '');
+            const column = {
+                name: row.name,
+                type: formatColumnType(dataType, row.max_length, row.precision, row.scale),
+                baseType: String(row.base_type || dataType).toLowerCase(),
+                nullable: !!row.is_nullable,
+                identity: !!row.is_identity,
+                computed: !!row.is_computed
+            };
+            column.editable = columnEditable(column);
+            column.readOnlyReason = column.editable ? null : readOnlyColumnReason(column);
+            return column;
+        });
+        if (columns.length === 0) throw new Error(`${schema}.${name} has no readable columns.`);
+        if (!isTable) {
+            // A view has no editable cells whatever its columns look like.
+            for (const column of columns) {
+                column.editable = false;
+                column.readOnlyReason = 'Views are read-only in the Data Browser.';
+            }
+        }
+
+        // The primary key if there is one, else the first unique index whose
+        // key columns are all NOT NULL (a nullable unique column can hold
+        // several NULLs and cannot tell rows apart).
+        let key = [];
+        if (isTable) {
+            const keys = await this._connectionManager.executeQueryInDatabase(database, OBJECT_KEYS_SQL, { objectId });
+            const indexes = [];
+            let current = null;
+            for (const row of keys.recordset || []) {
+                if (!current || current.indexId !== row.index_id) {
+                    current = { indexId: row.index_id, columns: [], hasNullable: false };
+                    indexes.push(current);
+                }
+                if (Number(row.key_ordinal) > 0) {
+                    current.columns.push(row.column_name);
+                    if (row.is_nullable) current.hasNullable = true;
+                }
+            }
+            const chosen = indexes.find(index => index.columns.length > 0 && !index.hasNullable);
+            key = chosen ? chosen.columns : [];
+        }
+
+        const editable = isTable && key.length > 0 && columns.some(column => column.editable);
+        let readOnlyReason = null;
+        if (!isTable) readOnlyReason = 'Views are read-only in the Data Browser.';
+        else if (key.length === 0) readOnlyReason = 'No primary key or unique key of NOT NULL columns: rows cannot be addressed safely, so this table is read-only.';
+        else if (!columns.some(column => column.editable)) readOnlyReason = 'Every column is computed, identity or of a type that cannot be edited.';
+
+        return { database, schema, name, type: isTable ? 'table' : 'view', columns, key, editable, readOnlyReason };
+    }
+
+    _publicMeta(meta) {
+        return {
+            database: meta.database, schema: meta.schema, name: meta.name, type: meta.type,
+            columns: meta.columns.map(column => ({
+                name: column.name, type: column.type, baseType: column.baseType,
+                nullable: column.nullable, identity: column.identity, computed: column.computed,
+                editable: column.editable, readOnlyReason: column.readOnlyReason
+            })),
+            key: meta.key, editable: meta.editable, readOnlyReason: meta.readOnlyReason
+        };
+    }
+
+    // === Reading rows =======================================================
+
+    async _loadPage(state, search, offset, limit) {
+        const meta = state.meta;
+        const normalizedSearch = String(search == null ? '' : search).trim();
+        const count = buildCountQuery(meta, normalizedSearch);
+        const countResult = await this._connectionManager.executeQueryInDatabase(meta.database, count.sql, count.params);
+        const first = countResult.recordset && countResult.recordset[0];
+        const totalRows = Number(first ? first.total : 0) || 0;
+
+        let safeOffset = Math.max(0, Math.floor(Number(offset) || 0));
+        if (totalRows === 0) safeOffset = 0;
+        else if (safeOffset >= totalRows) safeOffset = Math.floor((totalRows - 1) / limit) * limit;
+
+        const rows = [];
+        if (totalRows > 0) {
+            const page = buildPageQuery(meta, { search: normalizedSearch, offset: safeOffset, limit });
+            const result = await this._connectionManager.executeQueryInDatabase(meta.database, page.sql, page.params);
+            const keyIndexes = meta.key.map(keyName => meta.columns.findIndex(column => column.name.toLowerCase() === keyName.toLowerCase()));
+            for (const record of result.recordset || []) {
+                const cells = meta.columns.map((column, index) => formatValue(record[`c${index}`]));
+                let id;
+                if (keyIndexes.length > 0) {
+                    const keyText = JSON.stringify(keyIndexes.map(index => cells[index]));
+                    id = state.keyIds.get(keyText);
+                    if (!id) {
+                        id = `r${state.nextRowId++}`;
+                        state.keyIds.set(keyText, id);
+                    }
+                } else {
+                    id = `r${state.nextRowId++}`;
+                }
+                state.rows.set(id, { cells });
+                rows.push({ id, cells });
+            }
+        }
+        return { rows, totalRows, offset: safeOffset, limit, search: normalizedSearch };
+    }
+
+    async handleOpen(database, schema, name, requestId) {
+        try {
+            const meta = await this._readMetadata(database, schema, name);
+            const state = { meta, rows: new Map(), keyIds: new Map(), nextRowId: 1 };
+            this._table = state;
+            const page = await this._loadPage(state, '', 0, PAGE_SIZE);
+            if (this._table !== state) return; // another open superseded this one
+            this._post({
+                command: 'dataBrowserTable',
+                requestId, database, schema, name,
+                meta: this._publicMeta(meta),
+                ...page
+            });
+        } catch (error) {
+            this._error('open', error, { requestId, database, schema, name });
+        }
+    }
+
+    async handlePage(database, schema, name, options, requestId) {
+        try {
+            const state = this._table;
+            if (!state || state.meta.database !== database || state.meta.schema !== schema || state.meta.name !== name) {
+                throw new Error('Reload the table first.');
+            }
+            const opts = options || {};
+            // A fresh read (Refresh, a new search, a reload) starts a
+            // clean cache: the page has no pending edit that points at old ids.
+            if (opts.resetCache === true) {
+                state.rows.clear();
+                state.keyIds.clear();
+            }
+            const limit = resolvePageSize(opts.limit);
+            const search = typeof opts.search === 'string' ? opts.search : '';
+            const page = await this._loadPage(state, search, opts.offset, limit);
+            if (this._table !== state) return;
+            this._post({ command: 'dataBrowserPage', requestId, database, schema, name, ...page });
+        } catch (error) {
+            this._error('page', error, { requestId, database, schema, name });
+        }
+    }
+
+    // === Turning staged changes into SQL ====================================
+
+    _requireTable(database, schema, name) {
+        const state = this._table;
+        if (!state || state.meta.database !== database || state.meta.schema !== schema || state.meta.name !== name) {
+            throw new Error('The table was reloaded or closed. Open it again and redo your changes.');
+        }
+        return state;
+    }
+
+    _resolveChanges(state, changes) {
+        const meta = state.meta;
+        if (!meta.editable) throw new Error(meta.readOnlyReason || 'This object is read-only.');
+        if (!changes || typeof changes !== 'object') throw new Error('There are no changes to generate.');
+
+        const indexByName = new Map(meta.columns.map((column, index) => [column.name.toLowerCase(), index]));
+        const columnOf = columnName => {
+            const index = indexByName.get(String(columnName).toLowerCase());
+            if (index === undefined) throw new Error(`Unknown column: ${columnName}.`);
+            return { column: meta.columns[index], index };
+        };
+        const keyOfRow = rowId => {
+            const row = state.rows.get(rowId);
+            if (!row) throw new Error('The row data is stale. Refresh the table and make your changes again.');
+            const key = {};
+            for (const keyName of meta.key) {
+                const { column, index } = columnOf(keyName);
+                key[column.name] = row.cells[index];
+            }
+            return key;
+        };
+        const cellsOf = rawCells => {
+            const cells = [];
+            const seen = new Set();
+            for (const cell of Array.isArray(rawCells) ? rawCells : []) {
+                const { column } = columnOf(cell.column);
+                if (!columnEditable(column)) throw new Error(`[${column.name}] is read-only: ${column.readOnlyReason || 'generated by the server'}`);
+                const lower = column.name.toLowerCase();
+                if (seen.has(lower)) throw new Error(`[${column.name}] appears twice in one row.`);
+                seen.add(lower);
+                cells.push({ column: column.name, value: cell.value === null || cell.value === undefined ? null : String(cell.value) });
+            }
+            return cells;
+        };
+
+        const resolved = { deletes: [], updates: [], inserts: [] };
+        for (const rowId of Array.isArray(changes.deletes) ? changes.deletes : []) {
+            resolved.deletes.push({ key: keyOfRow(rowId) });
+        }
+        for (const update of Array.isArray(changes.updates) ? changes.updates : []) {
+            const rowId = update && update.rowId;
+            const key = keyOfRow(rowId);
+            const row = state.rows.get(rowId);
+            const cells = [];
+            for (const cell of cellsOf(update && update.cells)) {
+                const { column, index } = columnOf(cell.column);
+                const original = row.cells[index];
+                const same = original === null ? cell.value === null : cell.value === original;
+                if (!same) cells.push({ column: column.name, value: cell.value });
+            }
+            if (cells.length > 0) resolved.updates.push({ key, cells });
+        }
+        for (const insert of Array.isArray(changes.inserts) ? changes.inserts : []) {
+            resolved.inserts.push({ cells: cellsOf(insert && insert.cells) });
+        }
+        if (resolved.deletes.length + resolved.updates.length + resolved.inserts.length === 0) {
+            throw new Error('There are no changes to generate.');
+        }
+        return resolved;
+    }
+
+    _build(database, schema, name, changes) {
+        const state = this._requireTable(database, schema, name);
+        const resolved = this._resolveChanges(state, changes);
+        return buildChangeScript(state.meta, resolved, { now: this._now(), database });
+    }
+
+    // Preview: only text, nothing is executed.
+    async handlePreview(database, schema, name, changes, requestId) {
+        try {
+            const built = this._build(database, schema, name, changes);
+            this._post({
+                command: 'dataBrowserPreview',
+                requestId, database, schema, name,
+                script: built.script, steps: built.steps, summary: built.summary
+            });
+        } catch (error) {
+            this._error('preview', error, { requestId, database, schema, name });
+        }
+    }
+
+    // The SQL in a new query tab, for review or changes; still nothing runs.
+    async handleOpenQuery(database, schema, name, changes, requestId) {
+        try {
+            const built = this._build(database, schema, name, changes);
+            this._post({
+                command: 'scriptGenerated',
+                objectName: `${schema}.${name}`,
+                scriptType: 'data-browser',
+                script: built.script,
+                preview: false,
+                database
+            });
+            this._post({ command: 'dataBrowserScriptOpened', requestId, database, schema, name });
+        } catch (error) {
+            this._error('script', error, { requestId, database, schema, name });
+        }
+    }
+
+    // === Table designer =====================================================
+    // Reads the full definition of one table (defaults, identity, indexes,
+    // foreign keys) for the designer form, lists the columns of a referenced
+    // table for the foreign key picker, and turns a table design into the SQL
+    // that creates or alters it. The script is only text: nothing here runs it.
+
+    async _readTableDesign(database, schema, name) {
+        if (!database) throw new Error('No database selected.');
+        if (!schema || !name) throw new Error('Pick a table.');
+        const found = await this._connectionManager.executeQueryInDatabase(database, FIND_OBJECT_SQL, { schema, name });
+        const objectRow = found.recordset && found.recordset[0];
+        if (!objectRow) throw new Error(`The table ${schema}.${name} was not found in ${database}.`);
+        if (objectRow.object_type !== 'U') throw new Error(`${schema}.${name} is a view: only tables can be designed.`);
+        const objectId = objectRow.object_id;
+
+        const colRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_COLUMNS_SQL, { objectId });
+        const columns = (colRows.recordset || []).map(row => {
+            const dataType = String(row.data_type || '');
+            const typeText = formatColumnType(dataType, row.max_length, row.precision, row.scale);
+            const split = splitColumnType(typeText);
+            return {
+                name: row.name,
+                type: split.type,
+                args: split.args,
+                typeText,
+                baseType: String(row.base_type || dataType).toLowerCase(),
+                nullable: !!row.is_nullable,
+                identity: !!row.is_identity,
+                identitySeed: row.seed_value != null ? formatValue(row.seed_value) : null,
+                identityIncrement: row.increment_value != null ? formatValue(row.increment_value) : null,
+                computed: !!row.is_computed,
+                computedDefinition: row.computed_definition || null,
+                defaultName: row.default_name || null,
+                defaultValue: row.default_definition ? unwrapDefault(row.default_definition) : ''
+            };
+        });
+        if (columns.length === 0) throw new Error(`${schema}.${name} has no readable columns.`);
+
+        const indexRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_INDEXES_SQL, { objectId });
+        const indexesById = new Map();
+        const indexOrder = [];
+        for (const row of indexRows.recordset || []) {
+            let entry = indexesById.get(row.index_id);
+            if (!entry) {
+                entry = {
+                    indexId: row.index_id,
+                    name: row.index_name,
+                    primaryKey: !!row.is_primary_key,
+                    unique: !!row.is_unique,
+                    constraint: !!row.is_unique_constraint,
+                    columns: []
+                };
+                indexesById.set(row.index_id, entry);
+                indexOrder.push(entry);
+            }
+            if (Number(row.key_ordinal) > 0 && row.column_name) entry.columns.push(row.column_name);
+        }
+        const primaryKeyEntry = indexOrder.find(index => index.primaryKey) || null;
+        const primaryKey = primaryKeyEntry ? { name: primaryKeyEntry.name, columns: primaryKeyEntry.columns } : null;
+        const indexes = indexOrder
+            .filter(index => !index.primaryKey && index.name && index.columns.length > 0)
+            .map(index => ({ name: index.name, unique: index.unique, columns: index.columns, isConstraint: index.constraint }));
+
+        const fkRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_FOREIGN_KEYS_SQL, { objectId });
+        const foreignKeysByFk = new Map();
+        for (const row of fkRows.recordset || []) {
+            let entry = foreignKeysByFk.get(row.fk_name);
+            if (!entry) {
+                entry = {
+                    name: row.fk_name,
+                    columns: [],
+                    refSchema: row.ref_schema,
+                    refTable: row.ref_table,
+                    refColumns: [],
+                    onDelete: String(row.on_delete || 'NO_ACTION').replace(/_/g, ' '),
+                    onUpdate: String(row.on_update || 'NO_ACTION').replace(/_/g, ' ')
+                };
+                foreignKeysByFk.set(row.fk_name, entry);
+            }
+            entry.columns.push(row.column_name);
+            entry.refColumns.push(row.ref_column);
+        }
+
+        return {
+            schema,
+            name,
+            columns,
+            primaryKey,
+            indexes,
+            foreignKeys: [...foreignKeysByFk.values()]
+        };
+    }
+
+    async handleDesignerLoad(database, schema, name, requestId) {
+        this._designer = null;
+        try {
+            const original = await this._readTableDesign(database, schema, name);
+            this._designer = { database, schema: original.schema, name: original.name, original };
+            this._post({ command: 'dataBrowserDesignerTable', requestId, database, original });
+        } catch (error) {
+            this._error('designerLoad', error, { requestId, database, schema, name });
+        }
+    }
+
+    async handleDesignerColumns(database, schema, name, requestId) {
+        try {
+            if (!database) throw new Error('No database selected.');
+            if (!schema || !name) throw new Error('Pick a table.');
+            const result = await this._connectionManager.executeQueryInDatabase(database, TARGET_COLUMNS_SQL, { schema, name });
+            const columns = (result.recordset || []).map(row => ({
+                name: row.name,
+                type: formatColumnType(row.data_type, row.max_length, row.precision, row.scale)
+            }));
+            if (columns.length === 0) throw new Error(`The table ${schema}.${name} was not found in ${database}.`);
+            this._post({ command: 'dataBrowserDesignerColumns', requestId, database, schema, name, columns });
+        } catch (error) {
+            this._error('designerColumns', error, { requestId, database, schema, name });
+        }
+    }
+
+    _buildDesigner(database, mode, design) {
+        if (!database) throw new Error('No database selected.');
+        if (!design || typeof design !== 'object') throw new Error('No table definition was given.');
+        if (mode === 'create') {
+            return buildCreateTableScript(design, { database, now: this._now() });
+        }
+        if (mode === 'alter') {
+            const state = this._designer;
+            if (!state || state.database !== database) throw new Error('Open the table in the designer again.');
+            const same = (a, b) => String(a == null ? '' : a).trim().toLowerCase() === String(b == null ? '' : b).trim().toLowerCase();
+            if ((design.schema && !same(design.schema, state.original.schema))
+                || (design.name && !same(design.name, state.original.name))) {
+                throw new Error('The schema and table name cannot be changed when altering a table.');
+            }
+            return buildAlterTableScript(state.original, design, { database, now: this._now() });
+        }
+        throw new Error(`Unknown designer mode: ${mode}.`);
+    }
+
+    async handleDesignerScript(database, mode, design, requestId) {
+        try {
+            const built = this._buildDesigner(database, mode, design);
+            this._post({
+                command: 'dataBrowserDesignerPreview',
+                requestId, database, mode,
+                schema: built.schema, name: built.name,
+                script: built.script, steps: built.steps
+            });
+        } catch (error) {
+            this._error('designerScript', error, {
+                requestId, database, mode,
+                schema: design && design.schema, name: design && design.name
+            });
+        }
+    }
+
+    async handleDesignerOpenQuery(database, mode, design, requestId) {
+        try {
+            const built = this._buildDesigner(database, mode, design);
+            this._post({
+                command: 'scriptGenerated',
+                objectName: `${built.schema}.${built.name}`,
+                scriptType: 'table-designer',
+                script: built.script,
+                preview: false,
+                database
+            });
+            this._post({
+                command: 'dataBrowserScriptOpened',
+                requestId, database, schema: built.schema, name: built.name
+            });
+        } catch (error) {
+            this._error('designerQuery', error, {
+                requestId, database, mode,
+                schema: design && design.schema, name: design && design.name
+            });
+        }
+    }
+}
+
+module.exports = DataBrowserHandlers;

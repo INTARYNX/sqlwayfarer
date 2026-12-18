@@ -71,6 +71,7 @@ export default [{
             MANAGEMENT_CATEGORIES: "readonly",
             escapeHtml: "readonly",
             AgentManager: "readonly",
+            DataBrowserManager: "readonly",
             AGENT_GROUPS: "readonly",
             AGENT_CATEGORIES: "readonly",
             RecentChanges: "readonly",

@@ -333,6 +333,7 @@ class ExplorerManager {
         });
 
         if (window.managementManager) window.managementManager.onDatabaseChanged();
+        if (window.dataBrowserManager) window.dataBrowserManager.onDatabaseChanged();
 
         if (database) {
             this.elements.objectList.innerHTML = '<p class="placeholder-text">Loading objects...</p>';
@@ -352,6 +353,7 @@ class ExplorerManager {
                 window.queryManager.onDatabaseChanged(database);
             }
             if (window.compareManager) window.compareManager.onDatabaseChanged();
+            if (window.dataBrowserManager) window.dataBrowserManager.onDatabaseChanged();
 
             vscode.postMessage({
                 command: 'getObjects',
@@ -377,6 +379,7 @@ class ExplorerManager {
                 window.queryManager.onDatabaseChanged(null);
             }
             if (window.compareManager) window.compareManager.onDatabaseChanged();
+            if (window.dataBrowserManager) window.dataBrowserManager.onDatabaseChanged();
         }
     }
 
