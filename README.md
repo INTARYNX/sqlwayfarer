@@ -31,6 +31,10 @@ Six tabs. One rule everywhere: a button that writes never writes - it produces a
 - **Agent.** 20 read-only reports and 50 scripts about SQL Server Agent: jobs, steps, schedules, the activity monitor, operators, alerts, proxies, credentials, error logs, multi-server administration.
 - **Data Browser.** Read the rows of a table or a view, search them on the server, edit them; the changes are staged and the SQL is written for you. Import a CSV or a TXT file. Design a table - columns, keys, indexes, foreign keys, CHECK constraints - and get the script.
 
+![Table Footprint: a procedure that only mentions two tables in its own code, shown touching five through two trigger cascades](table-footprint.jpg)
+
+*`usp_PlaceOrder` only mentions `Orders` and `Inventory`. The Table Footprint graph follows the triggers it fires and shows the other three tables it actually touches.*
+
 Three things are worth their own line:
 
 - **Guardrails.** A confirmation before a `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`... and before every write on a connection marked *production*.
