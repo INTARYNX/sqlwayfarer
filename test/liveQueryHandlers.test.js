@@ -85,6 +85,24 @@ suite('live SQL Server: running a query from the editor', function () {
 		await handlers.closeSession('rollback');
 	});
 
+	test('closing the connection does not wait for the connections the tabs hold', async () => {
+		const live = JSON.parse(LIVE_CONFIG);
+		const other = new ConnectionManager({
+			getConnection: () => ({ name: 'live', server: live.server, authType: 'sql', username: live.user, database: 'master', encrypt: false, trustServerCertificate: true }),
+			getConnectionPassword: async () => live.password
+		});
+		await other.connectWithSaved('live');
+		const tabs = new QueryHandlers(() => {}, other, memento);
+		await tabs.handleExecuteQuery(DB, 'BEGIN TRAN', 10, false, 1);
+		await tabs.handleExecuteQuery(DB, 'SELECT 1', 10, false, 2);
+		const closed = await Promise.race([
+			other.dispose().then(() => true),
+			new Promise(resolve => setTimeout(() => resolve(false), 8000))
+		]);
+		assert.strictEqual(closed, true);
+		await tabs.resetSession();
+	});
+
 	test('a CREATE PROCEDURE, VIEW, FUNCTION or TRIGGER runs as the first statement of its batch', async () => {
 		await run('CREATE TABLE dbo.T (id int)');
 		for (const create of [

@@ -24,6 +24,9 @@ class ConnectionManager {
         // Token source of each config built for an Entra ID connection, so
         // connect() can keep the token of the live connection fresh.
         this._tokenSources = new WeakMap();
+        // For each pool, how to give back the connections that are held out of
+        // it (see acquireConnection() and _closePool()).
+        this._held = new WeakMap();
         this._activeTokenSource = null;
         this._activeConnection = null;
         this._activeConfig = null;
@@ -180,7 +183,7 @@ class ConnectionManager {
         const previous = this._activeConnection;
         if (previous) {
             this._activeConnection = null;
-            await previous.close().catch(() => { /* already gone */ });
+            await this._closePool(previous).catch(() => { /* already gone */ });
         }
         this._activeConnection = newConnection;
         this._activeConfig = connectionConfig;
@@ -238,6 +241,11 @@ class ConnectionManager {
         const pool = this.getPool();
         if (pool instanceof SspiPool) return pool.acquireSession();
         const connection = await pool.acquire();
+        if (!this._held.has(pool)) this._held.set(pool, new Set());
+        const held = this._held.get(pool);
+        // Given back once only, by the caller or by the closing of the pool.
+        const giveBack = () => { if (held.delete(giveBack)) pool.release(connection); };
+        held.add(giveBack);
         // Minimal shape sql.Request's parent needs: acquire/release - always
         // hands back this one already-acquired connection instead of letting
         // the pool pick a different one per request - plus the handful of
@@ -275,18 +283,26 @@ class ConnectionManager {
             endTransaction: action => batch(action === 'commit'
                 ? 'WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION'
                 : 'IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION'),
-            release: () => pool.release(connection),
+            release: giveBack,
             // Closes the connection for good: the pool drops it instead of
             // handing its session state to someone else.
             discard: () => {
-                try { connection.close(); } finally { pool.release(connection); }
+                try { connection.close(); } finally { giveBack(); }
             },
             // The session tells the connection it cannot be trusted any more.
             markUntrusted: () => { trusted = false; },
             // And the connection is put back in a known state before it goes
             // back to the pool.
-            retire: async () => { await retire(); pool.release(connection); }
+            retire: async () => { await retire(); giveBack(); }
         };
+    }
+
+    // The driver's close() waits for every connection held out of the pool, and
+    // the query tabs hold theirs for as long as they live: they are taken back
+    // first, or closing (and so reconnecting) would never end.
+    async _closePool(pool) {
+        for (const giveBack of [...(this._held.get(pool) || [])]) giveBack();
+        await pool.close();
     }
 
     // Puts the idle connections of the pool back in master. A pooled connection
@@ -386,7 +402,7 @@ class ConnectionManager {
             const closing = this._activeConnection;
             this._activeConnection = null;
             this._activeConfig = null;
-            try { await closing.close(); } catch (error) {
+            try { await this._closePool(closing); } catch (error) {
                 console.error('Error closing connection during dispose:', error);
             }
         }
