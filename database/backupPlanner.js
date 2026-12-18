@@ -176,14 +176,15 @@ function planDatabase(sets, maxFulls) {
             .filter(diff => compareLsn(diff.baseLsn, full.checkpointLsn) === 0)
             .sort((a, b) => compareText(b.finish, a.finish))[0] || null;
         const variants = [];
-        variants.push({ steps: [full], gap: null });
-        if (based) variants.push({ steps: [full, based], gap: null });
         const afterFull = logChain(logs, full.lastLsn);
+        const afterDiff = based ? logChain(logs, based.lastLsn) : null;
+        // A chain that starts with a gap stops at the backup it starts from, so
+        // the warning belongs to that variant too: without it the plan list
+        // says nothing about the log backups that cannot be applied.
+        variants.push({ steps: [full], gap: afterFull.chain.length ? null : afterFull.gap });
+        if (based) variants.push({ steps: [full, based], gap: afterDiff.chain.length ? null : afterDiff.gap });
         if (afterFull.chain.length) variants.push({ steps: [full, ...afterFull.chain], gap: afterFull.gap });
-        if (based) {
-            const afterDiff = logChain(logs, based.lastLsn);
-            if (afterDiff.chain.length) variants.push({ steps: [full, based, ...afterDiff.chain], gap: afterDiff.gap });
-        }
+        if (based && afterDiff.chain.length) variants.push({ steps: [full, based, ...afterDiff.chain], gap: afterDiff.gap });
         for (const variant of variants) {
             const warnings = notes.slice();
             if (variant.gap) {

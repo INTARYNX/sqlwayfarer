@@ -86,6 +86,17 @@ suite('Restore planner: the chains of a folder', () => {
 		assert.ok(plan.warnings.some(text => /missing/.test(text)), plan.warnings.join('|'));
 	});
 
+	test('a full backup with no log backup that connects says the chain is broken', () => {
+		const lonely = sets(
+			['D:/bk/full.bak', header(1, 100, 200, '2026-12-10T01:00:00Z')],
+			['D:/bk/late.trn', header(2, 500, 600, '2026-12-10T02:00:00Z')]
+		);
+		const [demo] = planRestores(lonely);
+		const plan = demo.plans.find(item => item.text === 'Full');
+		assert.ok(plan, 'the full backup alone is offered');
+		assert.ok(plan.warnings.some(text => /does not connect/.test(text)), plan.warnings.join('|'));
+	});
+
 	test('a differential that is not based on this full backup is not offered with it', () => {
 		const stranger = folder();
 		stranger[2] = setFromHeader('D:/bk/a/diff1.dif', header(5, 300, 400, '2026-12-10T03:00:00Z', { DifferentialBaseLSN: 999, CheckpointLSN: 300 }));
