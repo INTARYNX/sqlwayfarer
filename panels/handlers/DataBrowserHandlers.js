@@ -1,10 +1,14 @@
 'use strict';
 
+const fs = require('fs').promises;
 const {
     FIND_OBJECT_SQL, OBJECT_COLUMNS_SQL, OBJECT_KEYS_SQL,
     PAGE_SIZE, formatColumnType, columnEditable, readOnlyColumnReason,
     formatValue, buildCountQuery, buildPageQuery, resolvePageSize, buildChangeScript
 } = require('../../database/dataBrowser');
+const {
+    decodeImportBuffer, analyzeImport, importPreview, buildImportScript
+} = require('../../database/csvImport');
 const {
     splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
@@ -24,12 +28,16 @@ const {
 // derived from the key values, so they are the same when a page is read again
 // (going to another page and back keeps the pending edits on the right rows).
 class DataBrowserHandlers {
-    constructor(post, { connectionManager, now = () => new Date() }) {
+    constructor(post, { connectionManager, now = () => new Date(), importFileUi = null, readFile = filePath => fs.readFile(filePath) }) {
         this._post = post;
         this._connectionManager = connectionManager;
         this._now = now;
+        this._importFileUi = importFileUi;
+        this._readFile = readFile;
         this._table = null; // { meta, rows: Map(rowId -> { cells }), keyIds: Map(keyText -> rowId), nextRowId }
         this._designer = null; // { database, schema, name, original } of the table open in the table designer
+        // The CSV/TXT file currently being imported: { database, schema, name, fileName, text, analysis, mapping }
+        this._import = null;
         this._seq = 0;
     }
 
@@ -37,6 +45,7 @@ class DataBrowserHandlers {
         this._seq++;
         this._table = null;
         this._designer = null;
+        this._import = null;
     }
 
     _error(action, error, extra = {}) {
@@ -174,6 +183,7 @@ class DataBrowserHandlers {
             const meta = await this._readMetadata(database, schema, name);
             const state = { meta, rows: new Map(), keyIds: new Map(), nextRowId: 1 };
             this._table = state;
+            this._import = null;
             const page = await this._loadPage(state, '', 0, PAGE_SIZE);
             if (this._table !== state) return; // another open superseded this one
             this._post({
@@ -225,6 +235,7 @@ class DataBrowserHandlers {
         const page = await this._loadPage(fresh, search, opts.offset, resolvePageSize(opts.limit));
         if (this._table !== state) return;
         this._table = fresh;
+        this._import = null;
         this._post({ command: 'dataBrowserPage', requestId, database, schema, name, meta: this._publicMeta(meta), ...page });
     }
 
@@ -334,6 +345,110 @@ class DataBrowserHandlers {
             this._post({ command: 'dataBrowserScriptOpened', requestId, database, schema, name });
         } catch (error) {
             this._error('script', error, { requestId, database, schema, name });
+        }
+    }
+
+    // === CSV / TXT import ===================================================
+    // The file is read and parsed here once; the dialog re-parses it when the
+    // delimiter or header row changes, and the INSERT script is built from the
+    // mapping the page sends. Nothing is executed - the script goes to the
+    // preview dialog, then a query tab, like the other Data Browser scripts.
+
+    _requireImport(database, schema, name) {
+        const state = this._requireTable(database, schema, name);
+        const importState = this._import;
+        if (!importState || importState.database !== database || importState.schema !== schema || importState.name !== name) {
+            throw new Error('Choose a CSV or TXT file first.');
+        }
+        return { state, importState };
+    }
+
+    async handleImportPick(database, schema, name, requestId) {
+        try {
+            const state = this._requireTable(database, schema, name);
+            if (state.meta.type !== 'table') throw new Error('Only tables can be imported into.');
+            if (!state.meta.columns.some(column => columnEditable(column))) {
+                throw new Error('This table has no writable column to import into.');
+            }
+            if (!this._importFileUi) throw new Error('No file dialog is available.');
+            const filePath = await this._importFileUi.pickFile();
+            if (!filePath) {
+                this._post({ command: 'dataBrowserImportCancelled', requestId });
+                return;
+            }
+            // The table may have been closed or replaced while the dialog was open.
+            if (this._table !== state) throw new Error('The table changed while the file was being chosen. Open it again.');
+            const bytes = await this._readFile(filePath);
+            const text = decodeImportBuffer(bytes);
+            const analysis = analyzeImport(text, state.meta);
+            const fileName = String(filePath).split(/[\\/]/).filter(Boolean).pop() || 'file.csv';
+            this._import = { database, schema, name, path: filePath, fileName, text, analysis, mapping: null };
+            this._post({
+                command: 'dataBrowserImportReady', requestId, database, schema, name, fileName,
+                preview: importPreview(analysis)
+            });
+        } catch (error) {
+            this._error('importPick', error, { requestId, database, schema, name });
+        }
+    }
+
+    async handleImportOptions(database, schema, name, options, requestId) {
+        try {
+            const { state, importState } = this._requireImport(database, schema, name);
+            const opts = options || {};
+            const analysis = analyzeImport(importState.text, state.meta, {
+                delimiter: opts.delimiter === undefined ? importState.analysis.delimiter : opts.delimiter,
+                hasHeader: opts.hasHeader === undefined ? importState.analysis.hasHeader : !!opts.hasHeader
+            });
+            importState.analysis = analysis;
+            this._post({
+                command: 'dataBrowserImportReady', requestId, database, schema, name,
+                fileName: importState.fileName, preview: importPreview(analysis)
+            });
+        } catch (error) {
+            this._error('importOptions', error, { requestId, database, schema, name });
+        }
+    }
+
+    async handleImportScript(database, schema, name, mapping, requestId) {
+        try {
+            const { state, importState } = this._requireImport(database, schema, name);
+            const built = buildImportScript(state.meta, importState.analysis.dataRows, mapping, {
+                database,
+                now: this._now(),
+                columnCount: importState.analysis.columnCount
+            });
+            importState.mapping = mapping;
+            this._post({
+                command: 'dataBrowserImportPreview', requestId, database, schema, name,
+                fileName: importState.fileName,
+                script: built.script, steps: built.steps, summary: built.summary
+            });
+        } catch (error) {
+            this._error('importScript', error, { requestId, database, schema, name });
+        }
+    }
+
+    async handleImportOpenQuery(database, schema, name, requestId) {
+        try {
+            const { state, importState } = this._requireImport(database, schema, name);
+            if (!importState.mapping) throw new Error('Generate the SQL from the import dialog first.');
+            const built = buildImportScript(state.meta, importState.analysis.dataRows, importState.mapping, {
+                database,
+                now: this._now(),
+                columnCount: importState.analysis.columnCount
+            });
+            this._post({
+                command: 'scriptGenerated',
+                objectName: `${schema}.${name}`,
+                scriptType: 'csv-import',
+                script: built.script,
+                preview: false,
+                database
+            });
+            this._post({ command: 'dataBrowserScriptOpened', requestId, database, schema, name });
+        } catch (error) {
+            this._error('importQuery', error, { requestId, database, schema, name });
         }
     }
 

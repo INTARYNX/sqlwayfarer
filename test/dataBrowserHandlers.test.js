@@ -52,7 +52,9 @@ function harness(options = {}) {
 	};
 	const handler = new DataBrowserHandlers(message => posts.push(message), {
 		connectionManager: { executeQueryInDatabase },
-		now: () => new Date('2026-12-18T10:00:00Z')
+		now: () => new Date('2026-12-18T10:00:00Z'),
+		importFileUi: options.importFileUi !== undefined ? options.importFileUi : null,
+		readFile: options.readFile || (async () => Buffer.from(''))
 	});
 	return { handler, posts, calls, scriptCalls: () => scriptCalls };
 }
@@ -571,5 +573,193 @@ suite('DataBrowserHandlers: the structure of the open table', () => {
 		assert.strictEqual(h.posts[1].command, 'dataBrowserError');
 		assert.strictEqual(h.posts[1].action, 'page');
 		assert.match(h.posts[1].message, /not found/);
+	});
+});
+
+const IMPORT_CSV = 'name,price,code\nWidget,12.50,A1\nGadget,3.5,B2\n';
+
+function importHarness(csv = IMPORT_CSV, extra = {}) {
+	return harness(Object.assign({
+		importFileUi: { pickFile: async () => 'C:\\Temp\\people.csv' },
+		readFile: async () => Buffer.from(csv, 'utf8')
+	}, extra));
+}
+
+suite('DataBrowserHandlers: CSV/TXT import', () => {
+	test('picking a CSV proposes a mapping and a preview and runs no SQL', async () => {
+		const h = importHarness();
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		h.posts.length = 0;
+		const reads = h.calls.length;
+		await h.handler.handleImportPick('Demo', 'dbo', 'People', 5);
+		const msg = h.posts[0];
+		assert.strictEqual(msg.command, 'dataBrowserImportReady');
+		assert.strictEqual(msg.requestId, 5);
+		assert.strictEqual(msg.database, 'Demo');
+		assert.strictEqual(msg.schema, 'dbo');
+		assert.strictEqual(msg.name, 'People');
+		assert.strictEqual(msg.fileName, 'people.csv');
+		assert.strictEqual(msg.preview.delimiter, 'comma');
+		assert.strictEqual(msg.preview.hasHeader, true);
+		assert.strictEqual(msg.preview.columnCount, 3);
+		assert.strictEqual(msg.preview.rowCount, 2);
+		assert.deepStrictEqual(msg.preview.headers, ['name', 'price', 'code']);
+		assert.deepStrictEqual(msg.preview.sample, [['Widget', '12.50', 'A1'], ['Gadget', '3.5', 'B2']]);
+		assert.deepStrictEqual(msg.preview.mapping, [
+			{ column: 'Name', sourceIndex: 0 },
+			{ column: 'Price', sourceIndex: 1 },
+			{ column: 'CreatedAt', sourceIndex: null },
+			{ column: 'Code', sourceIndex: 2 }
+		]);
+		assert.strictEqual(msg.preview.dataRows, undefined, 'the full rows stay on the extension side');
+		assert.strictEqual(h.calls.length, reads, 'reading a CSV runs no SQL');
+	});
+
+	test('a semicolon file is detected as such', async () => {
+		const h = importHarness('Name;Price\nWidget;12.50\n');
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		h.posts.length = 0;
+		await h.handler.handleImportPick('Demo', 'dbo', 'People', 1);
+		const msg = h.posts[0];
+		assert.strictEqual(msg.preview.delimiter, 'semicolon');
+		assert.deepStrictEqual(msg.preview.headers, ['Name', 'Price']);
+		assert.deepStrictEqual(msg.preview.mapping, [
+			{ column: 'Name', sourceIndex: 0 },
+			{ column: 'Price', sourceIndex: 1 },
+			{ column: 'CreatedAt', sourceIndex: null },
+			{ column: 'Code', sourceIndex: null }
+		]);
+	});
+
+	test('cancelling the file dialog posts dataBrowserImportCancelled', async () => {
+		const h = harness({ importFileUi: { pickFile: async () => undefined } });
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		h.posts.length = 0;
+		await h.handler.handleImportPick('Demo', 'dbo', 'People', 3);
+		assert.strictEqual(h.posts.length, 1);
+		assert.strictEqual(h.posts[0].command, 'dataBrowserImportCancelled');
+		assert.strictEqual(h.posts[0].requestId, 3);
+	});
+
+	test('changing the delimiter or the header option re-analyzes the file', async () => {
+		const h = importHarness();
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		await h.handler.handleImportPick('Demo', 'dbo', 'People', 1);
+		h.posts.length = 0;
+		await h.handler.handleImportOptions('Demo', 'dbo', 'People', { delimiter: 'comma', hasHeader: false }, 2);
+		const msg = h.posts[0];
+		assert.strictEqual(msg.command, 'dataBrowserImportReady');
+		assert.strictEqual(msg.requestId, 2);
+		assert.strictEqual(msg.fileName, 'people.csv');
+		assert.strictEqual(msg.preview.hasHeader, false);
+		assert.strictEqual(msg.preview.rowCount, 3);
+		assert.deepStrictEqual(msg.preview.headers, ['Column 1', 'Column 2', 'Column 3']);
+		assert.deepStrictEqual(msg.preview.mapping, [
+			{ column: 'Name', sourceIndex: 0 },
+			{ column: 'Price', sourceIndex: 1 },
+			{ column: 'CreatedAt', sourceIndex: 2 },
+			{ column: 'Code', sourceIndex: null }
+		]);
+	});
+
+	test('generating the INSERT script runs nothing and open in query posts the same script', async () => {
+		const h = importHarness();
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		await h.handler.handleImportPick('Demo', 'dbo', 'People', 1);
+		const reads = h.calls.length;
+		h.posts.length = 0;
+		const mapping = [
+			{ column: 'Name', sourceIndex: 0 },
+			{ column: 'Price', sourceIndex: 1 },
+			{ column: 'Code', sourceIndex: 2 }
+		];
+		await h.handler.handleImportScript('Demo', 'dbo', 'People', mapping, 7);
+		const msg = h.posts[0];
+		assert.strictEqual(msg.command, 'dataBrowserImportPreview');
+		assert.strictEqual(msg.requestId, 7);
+		assert.strictEqual(msg.fileName, 'people.csv');
+		assert.strictEqual(msg.steps, 2);
+		assert.deepStrictEqual(msg.summary, { deletes: 0, updates: 0, inserts: 2 });
+		assert.match(msg.script, /INSERT INTO \[dbo\]\.\[People\] \(\[Name\], \[Price\], \[Code\]\) VALUES \(N'Widget', 12.50, N'A1'\);/);
+		assert.match(msg.script, /BEGIN TRANSACTION;/);
+		assert.strictEqual(h.calls.length, reads, 'generating the script runs no SQL');
+		assert.strictEqual(h.scriptCalls(), 0);
+
+		h.posts.length = 0;
+		await h.handler.handleImportOpenQuery('Demo', 'dbo', 'People', 8);
+		assert.strictEqual(h.posts.length, 2);
+		const generated = h.posts[0];
+		assert.strictEqual(generated.command, 'scriptGenerated');
+		assert.strictEqual(generated.objectName, 'dbo.People');
+		assert.strictEqual(generated.scriptType, 'csv-import');
+		assert.strictEqual(generated.preview, false);
+		assert.strictEqual(generated.database, 'Demo');
+		assert.strictEqual(generated.script, msg.script);
+		assert.strictEqual(h.posts[1].command, 'dataBrowserScriptOpened');
+		assert.strictEqual(h.posts[1].requestId, 8);
+		assert.strictEqual(h.calls.length, reads, 'opening the script runs no SQL');
+		assert.strictEqual(h.scriptCalls(), 0);
+	});
+
+	test('errors are reported on the import action and open query needs a generated script', async () => {
+		const noDialog = harness();
+		await noDialog.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		noDialog.posts.length = 0;
+		await noDialog.handler.handleImportPick('Demo', 'dbo', 'People', 1);
+		assert.strictEqual(noDialog.posts[0].command, 'dataBrowserError');
+		assert.strictEqual(noDialog.posts[0].action, 'importPick');
+		assert.match(noDialog.posts[0].message, /No file dialog/);
+
+		const view = importHarness(IMPORT_CSV, { objectType: 'V' });
+		await view.handler.handleOpen('Demo', 'sales', 'People', 1);
+		view.posts.length = 0;
+		await view.handler.handleImportPick('Demo', 'sales', 'People', 2);
+		assert.strictEqual(view.posts[0].action, 'importPick');
+		assert.match(view.posts[0].message, /Only tables/);
+
+		const h = importHarness();
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		h.posts.length = 0;
+		await h.handler.handleImportScript('Demo', 'dbo', 'People', [{ column: 'Name', sourceIndex: 0 }], 3);
+		assert.strictEqual(h.posts[0].action, 'importScript');
+		assert.match(h.posts[0].message, /Choose a CSV or TXT file first/);
+
+		await h.handler.handleImportPick('Demo', 'dbo', 'People', 4);
+		h.posts.length = 0;
+		await h.handler.handleImportOpenQuery('Demo', 'dbo', 'People', 5);
+		assert.strictEqual(h.posts[0].action, 'importQuery');
+		assert.match(h.posts[0].message, /Generate the SQL from the import dialog first/);
+
+		h.handler.reset();
+		h.posts.length = 0;
+		await h.handler.handleImportOptions('Demo', 'dbo', 'People', { delimiter: 'comma' }, 6);
+		assert.strictEqual(h.posts[0].action, 'importOptions');
+		assert.match(h.posts[0].message, /reloaded or closed/);
+
+		const bad = importHarness('name,price,code\nWidget,abc,A1\n');
+		await bad.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		await bad.handler.handleImportPick('Demo', 'dbo', 'People', 1);
+		bad.posts.length = 0;
+		await bad.handler.handleImportScript('Demo', 'dbo', 'People', [
+			{ column: 'Name', sourceIndex: 0 },
+			{ column: 'Price', sourceIndex: 1 },
+			{ column: 'Code', sourceIndex: 2 }
+		], 7);
+		assert.strictEqual(bad.posts[0].command, 'dataBrowserError');
+		assert.strictEqual(bad.posts[0].action, 'importScript');
+		assert.match(bad.posts[0].message, /Row 1: \[Price\] expects a number/);
+		assert.strictEqual(bad.scriptCalls(), 0);
+	});
+
+	test('the page carries the import dialog and the manager posts its messages', () => {
+		const root = path.join(__dirname, '..');
+		const html = fs.readFileSync(path.join(root, 'webview', 'index.html'), 'utf8');
+		const manager = fs.readFileSync(path.join(root, 'webview', 'dataBrowserManager.js'), 'utf8');
+		assert.match(html, /id="dbImportCsv"/);
+		assert.match(html, /id="dbImportModal"/);
+		assert.match(html, /id="dbImportGenerate"/);
+		for (const command of ['dataBrowserImportPick', 'dataBrowserImportOptions', 'dataBrowserImportScript', 'dataBrowserImportOpenQuery']) {
+			assert.match(manager, new RegExp("command: '" + command + "'"), command + ' is posted by the page');
+		}
 	});
 });

@@ -603,6 +603,7 @@
                                 <button id="dbRefreshData" class="db-btn" type="button" title="Read the rows again" disabled><i class="codicon codicon-refresh"></i> Refresh</button>
                                 <button id="dbNewTable" class="db-btn" type="button" title="Create a table: add columns, keys, indexes and generate the CREATE TABLE script (nothing is run)"><i class="codicon codicon-add"></i> New table</button>
                                 <button id="dbDesignTable" class="db-btn" type="button" title="Design the table: add or alter columns, indexes and foreign keys (generates SQL only)" disabled><i class="codicon codicon-edit"></i> Design</button>
+                                <button id="dbImportCsv" class="db-btn" type="button" title="Import a CSV or TXT file: map its columns and generate the INSERT script (nothing is run)" disabled><i class="codicon codicon-cloud-upload"></i> Import CSV…</button>
                                 <button id="dbAddRow" class="db-btn" type="button" title="Add a new row: untouched cells take the column default (or NULL)" disabled><i class="codicon codicon-add"></i> Add row</button>
                                 <button id="dbDeleteRows" class="db-btn" type="button" title="Mark the selected rows for deletion (click again to undo); the DELETE is included in the generated SQL" disabled><i class="codicon codicon-trash"></i> Delete</button>
                                 <button id="dbRevert" class="db-btn" type="button" title="Discard every pending change" disabled><i class="codicon codicon-discard"></i> Revert</button>
@@ -707,6 +708,55 @@
                             <span class="db-modal-spacer"></span>
                             <button id="dbDesignerCancel" class="db-btn" type="button">Close</button>
                             <button id="dbDesignerGenerate" class="db-btn primary" type="button" title="Generate the SQL script for review; it is not run"><i class="codicon codicon-code"></i> Generate SQL</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="dbImportModal" class="db-modal" hidden>
+                    <div class="db-modal-box db-designer-box db-import-box" role="dialog" aria-modal="true" aria-labelledby="dbImportTitle">
+                        <div class="db-modal-head">
+                            <span id="dbImportTitle" class="db-modal-title">Import a CSV or TXT file</span>
+                            <button id="dbImportClose" class="db-icon-btn" type="button" title="Close"><i class="codicon codicon-close"></i></button>
+                        </div>
+                        <div class="db-designer-body">
+                            <div class="db-designer-top">
+                                <label class="db-designer-field"><span>Delimiter</span>
+                                    <select id="dbImportDelimiter" class="db-des-input db-import-delimiter" title="Delimiter of the file: auto-detect guesses it from the first records">
+                                        <option value="auto">Auto-detect</option>
+                                        <option value="comma">Comma (,)</option>
+                                        <option value="semicolon">Semicolon (;)</option>
+                                        <option value="tab">Tab</option>
+                                        <option value="pipe">Pipe (|)</option>
+                                    </select>
+                                </label>
+                                <label class="db-import-check"><input id="dbImportHeader" type="checkbox"> First row contains column names</label>
+                                <span id="dbImportMeta" class="db-designer-hint"></span>
+                            </div>
+                            <section class="db-designer-section">
+                                <div class="db-designer-section-head">
+                                    <span class="db-designer-section-title">Column mapping</span>
+                                    <span class="db-designer-hint">One column of the file per table column; an unmapped table column is left out of the INSERT.</span>
+                                </div>
+                                <div id="dbImportMapping" class="db-import-mapping"></div>
+                            </section>
+                            <section class="db-designer-section">
+                                <div class="db-designer-section-head">
+                                    <span class="db-designer-section-title">Preview</span>
+                                    <span id="dbImportPreviewInfo" class="db-designer-hint"></span>
+                                </div>
+                                <div class="db-import-preview-wrap">
+                                    <table id="dbImportPreview" class="db-designer-cols db-import-preview">
+                                        <thead id="dbImportPreviewHead"></thead>
+                                        <tbody id="dbImportPreviewBody"></tbody>
+                                    </table>
+                                </div>
+                            </section>
+                        </div>
+                        <div id="dbImportError" class="db-modal-error" role="alert" hidden></div>
+                        <div class="db-modal-actions">
+                            <span class="db-designer-hint">Generates an INSERT script only; nothing is run.</span>
+                            <span class="db-modal-spacer"></span>
+                            <button id="dbImportCancel" class="db-btn" type="button">Close</button>
+                            <button id="dbImportGenerate" class="db-btn primary" type="button" title="Generate the INSERT script for review; it is not run"><i class="codicon codicon-code"></i> Generate SQL</button>
                         </div>
                     </div>
                 </div>

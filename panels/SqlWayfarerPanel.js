@@ -51,6 +51,7 @@ const ScriptHandlers = require('./handlers/ScriptHandlers');
 const ManagementHandlers = require('./handlers/ManagementHandlers');
 const AgentHandlers = require('./handlers/AgentHandlers');
 const DataBrowserHandlers = require('./handlers/DataBrowserHandlers');
+const { createDataBrowserImportFileUi } = require('./handlers/dataBrowserImportUi');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
@@ -179,7 +180,10 @@ class SqlWayfarerPanel {
         });
         // The Data Browser tab reads and edits the rows of one table: the edits
         // become a SQL script that is only generated, never run from here.
-        this._dataBrowser = new DataBrowserHandlers(post, { connectionManager: this._connectionManager });
+        this._dataBrowser = new DataBrowserHandlers(post, {
+            connectionManager: this._connectionManager,
+            importFileUi: createDataBrowserImportFileUi(vscode)
+        });
         this._recent = new RecentHandlers(post, { connectionManager: this._connectionManager });
         this._compare = new CompareHandlers(post, {
             connectionManager: this._connectionManager,
@@ -716,6 +720,12 @@ class SqlWayfarerPanel {
             case 'dataBrowserDesignerColumns':   await this._dataBrowser.handleDesignerColumns(message.database, message.schema, message.name, message.requestId); break;
             case 'dataBrowserDesignerScript':    await this._dataBrowser.handleDesignerScript(message.database, message.mode, message.design, message.requestId); break;
             case 'dataBrowserDesignerOpenQuery': await this._dataBrowser.handleDesignerOpenQuery(message.database, message.mode, message.design, message.requestId); break;
+
+            // Data Browser CSV/TXT import (dialog, mapping, INSERT script generated only)
+            case 'dataBrowserImportPick':        await this._dataBrowser.handleImportPick(message.database, message.schema, message.name, message.requestId); break;
+            case 'dataBrowserImportOptions':     await this._dataBrowser.handleImportOptions(message.database, message.schema, message.name, { delimiter: message.delimiter, hasHeader: message.hasHeader }, message.requestId); break;
+            case 'dataBrowserImportScript':      await this._dataBrowser.handleImportScript(message.database, message.schema, message.name, message.mapping, message.requestId); break;
+            case 'dataBrowserImportOpenQuery':   await this._dataBrowser.handleImportOpenQuery(message.database, message.schema, message.name, message.requestId); break;
 
             // Write footprint (tables read/written by an object, trigger cascades included)
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;

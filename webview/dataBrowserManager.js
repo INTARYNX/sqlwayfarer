@@ -285,6 +285,7 @@ class DataBrowserManager {
         this.el = {
             newTable: byId('dbNewTable'),
             designTable: byId('dbDesignTable'),
+            importCsv: byId('dbImportCsv'),
             tableTitle: byId('dbTableTitle'),
             tableMeta: byId('dbTableMeta'),
             searchInput: byId('dbSearchInput'),
@@ -329,7 +330,20 @@ class DataBrowserManager {
             designerError: byId('dbDesignerError'),
             designerCancel: byId('dbDesignerCancel'),
             designerGenerate: byId('dbDesignerGenerate'),
-            designerClose: byId('dbDesignerClose')
+            designerClose: byId('dbDesignerClose'),
+            importModal: byId('dbImportModal'),
+            importTitle: byId('dbImportTitle'),
+            importDelimiter: byId('dbImportDelimiter'),
+            importHeader: byId('dbImportHeader'),
+            importMeta: byId('dbImportMeta'),
+            importMapping: byId('dbImportMapping'),
+            importPreviewInfo: byId('dbImportPreviewInfo'),
+            importPreviewHead: byId('dbImportPreviewHead'),
+            importPreviewBody: byId('dbImportPreviewBody'),
+            importError: byId('dbImportError'),
+            importGenerate: byId('dbImportGenerate'),
+            importCancel: byId('dbImportCancel'),
+            importClose: byId('dbImportClose')
         };
 
         this.table = null;            // metadata of the open table/view
@@ -357,6 +371,7 @@ class DataBrowserManager {
         this.designerRowKey = 1;
         this.designerColumnRequests = new Map(); // requestId -> 'schema.table' of a referenced table
         this.designerPendingKeys = new Set();
+        this.importState = null;      // CSV/TXT import dialog: { database, schema, name, fileName, delimiter, hasHeader, headers, columnCount, rowCount, sample, mapping, error }
         this.searchTimer = null;
         this.statusTimer = null;
 
@@ -417,6 +432,7 @@ class DataBrowserManager {
     initEventListeners() {
         this.el.newTable.addEventListener('click', () => this.openDesignerNew());
         this.el.designTable.addEventListener('click', () => this.openDesignerExisting());
+        this.el.importCsv.addEventListener('click', () => this.pickImportFile());
 
         this.el.searchInput.addEventListener('input', () => this.onSearchInput());
         this.el.searchInput.addEventListener('keydown', event => {
@@ -451,6 +467,7 @@ class DataBrowserManager {
             if (event.key !== 'Escape') return;
             // A run or an opening request is not cancelled by closing the dialog.
             if (this.preview) { this.closePreview(); return; }
+            if (this.importState) { this.closeImport(); return; }
             if (this.designer) this.closeDesigner();
         });
 
@@ -472,6 +489,13 @@ class DataBrowserManager {
             this.designer.name = this.el.designerName.value;
             this.clearDesignerError();
         });
+
+        // Import dialog.
+        this.el.importClose.addEventListener('click', () => this.closeImport());
+        this.el.importCancel.addEventListener('click', () => this.closeImport());
+        this.el.importGenerate.addEventListener('click', () => this.requestImportScript());
+        this.el.importDelimiter.addEventListener('change', () => this.requestImportOptions());
+        this.el.importHeader.addEventListener('change', () => this.requestImportOptions());
     }
 
     // === Status =============================================================
@@ -616,9 +640,11 @@ class DataBrowserManager {
         this.preview = null;
         this.previewPayload = null;
         this.previewErrorText = '';
+        this.importState = null;
         this.pendingRequest = null;
         this.el.searchInput.value = '';
         this.el.previewModal.hidden = true;
+        this.el.importModal.hidden = true;
         this.requestSeq++;
         this.renderToolbar();
         this.renderGrid();
@@ -639,6 +665,7 @@ class DataBrowserManager {
     onDatabaseChanged() {
         if (this.editor) this.commitEdit();
         this.discardDesigner();
+        this.discardImport();
         // Staged changes are not thrown away by picking another database: the
         // table stays, and everything it posts names its own database.
         if (this.table && this.pendingCount() > 0) {
@@ -681,7 +708,9 @@ class DataBrowserManager {
         const hasTable = !!(meta && meta.columns && meta.columns.length > 0);
         const pendingCount = this.pendingCount();
         const busyKind = this.pendingRequest ? this.pendingRequest.kind : null;
-        const working = this.tableLoading || busyKind === 'open' || busyKind === 'page' || busyKind === 'preview' || busyKind === 'script' || busyKind === 'designerPreview' || busyKind === 'designerScript';
+        const working = this.tableLoading || busyKind === 'open' || busyKind === 'page' || busyKind === 'preview' || busyKind === 'script'
+            || busyKind === 'designerPreview' || busyKind === 'designerScript'
+            || busyKind === 'importPick' || busyKind === 'importOptions' || busyKind === 'importScript' || busyKind === 'importOpen';
 
         this.el.tableTitle.textContent = meta ? `${meta.schema}.${meta.name}` : 'Pick a table or a view';
         this.el.tableMeta.textContent = meta
@@ -692,6 +721,8 @@ class DataBrowserManager {
 
         this.el.newTable.disabled = !appState.isConnected || !appState.currentDatabase;
         this.el.designTable.disabled = !hasTable || !meta || meta.type !== 'table' || this.tableLoading || working;
+        this.el.importCsv.disabled = !hasTable || !meta || meta.type !== 'table' || this.tableLoading || working
+            || !meta.columns.some(column => column.editable);
         this.el.searchInput.disabled = !hasTable || this.tableLoading;
         this.el.refreshData.disabled = !hasTable || this.tableLoading || working;
         this.el.addRow.disabled = !hasTable || !meta.editable || this.tableLoading || working;
@@ -1319,6 +1350,11 @@ class DataBrowserManager {
                 ? `SQL generated for new table ${target}`
                 : `SQL generated for ${target}`;
             this.el.previewSummary.textContent = `${this.preview.steps} statement(s) in ${this.preview.database}. Only the SQL script is generated: nothing runs. Copy it or open it in a query tab.`;
+        } else if (this.preview.kind === 'import') {
+            const target = `${this.preview.schema}.${this.preview.name}`;
+            const summary = this.preview.summary || { updates: 0, inserts: 0, deletes: 0 };
+            this.el.previewTitle.textContent = `SQL generated from ${this.preview.fileName || 'the file'}`;
+            this.el.previewSummary.textContent = `${summary.inserts || 0} insert(s) into ${target} in ${this.preview.database}. The script runs in one transaction. Only the SQL script is generated: nothing runs. Copy it or open it in a query tab.`;
         } else {
             const summary = this.preview.summary || { updates: 0, inserts: 0, deletes: 0 };
             const total = (summary.updates || 0) + (summary.inserts || 0) + (summary.deletes || 0);
@@ -1331,19 +1367,19 @@ class DataBrowserManager {
         this.el.previewError.hidden = !this.previewErrorText;
         this.el.previewError.textContent = this.previewErrorText || '';
         const busyKind = this.pendingRequest ? this.pendingRequest.kind : null;
-        const busy = busyKind === 'script' || busyKind === 'designerScript';
+        const busy = busyKind === 'script' || busyKind === 'designerScript' || busyKind === 'importOpen';
         this.el.previewCancel.textContent = 'Close';
         this.el.previewCancel.disabled = busy;
         this.el.previewClose.disabled = busy;
         this.el.previewOpenQuery.disabled = busy;
         this.el.previewCopy.disabled = busy;
-        this.el.previewOpenQuery.innerHTML = busyKind === 'script' || busyKind === 'designerScript'
+        this.el.previewOpenQuery.innerHTML = busy
             ? '<i class="codicon codicon-loading"></i> Opening…'
             : '<i class="codicon codicon-file-code"></i> Open in query tab';
     }
 
     closePreview() {
-        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'designerScript')) return;
+        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'designerScript' || this.pendingRequest.kind === 'importOpen')) return;
         this.preview = null;
         this.previewPayload = null;
         this.previewErrorText = '';
@@ -1353,7 +1389,7 @@ class DataBrowserManager {
 
     openPreviewInQuery() {
         if (!this.preview || !this.previewPayload) return;
-        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'designerScript')) return;
+        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'designerScript' || this.pendingRequest.kind === 'importOpen')) return;
         if (this.preview.kind === 'designer') {
             if (!this.designer) return;
             const requestId = ++this.requestSeq;
@@ -1367,6 +1403,21 @@ class DataBrowserManager {
                 database: this.preview.database,
                 mode: this.preview.mode,
                 design: this.previewPayload,
+                requestId
+            });
+            return;
+        }
+        if (this.preview.kind === 'import') {
+            const requestId = ++this.requestSeq;
+            this.pendingRequest = { kind: 'importOpen', requestId };
+            this.previewErrorText = '';
+            this.renderPreview();
+            this.renderToolbar();
+            vscode.postMessage({
+                command: 'dataBrowserImportOpenQuery',
+                database: this.preview.database,
+                schema: this.preview.schema,
+                name: this.preview.name,
                 requestId
             });
             return;
@@ -1399,6 +1450,16 @@ class DataBrowserManager {
             this.setStatus('The SQL was opened in a new query tab: review it and run it there.', 'success');
             return;
         }
+        if (this.pendingRequest && this.pendingRequest.kind === 'importOpen' && this.pendingRequest.requestId === message.requestId) {
+            this.pendingRequest = null;
+            this.preview = null;
+            this.previewPayload = null;
+            this.previewErrorText = '';
+            this.el.previewModal.hidden = true;
+            this.renderToolbar();
+            this.setStatus('The SQL was opened in a new query tab: review it and run it there.', 'success');
+            return;
+        }
         if (!this.pendingRequest || this.pendingRequest.kind !== 'script' || this.pendingRequest.requestId !== message.requestId) return;
         this.pendingRequest = null;
         this.preview = null;
@@ -1407,6 +1468,286 @@ class DataBrowserManager {
         this.el.previewModal.hidden = true;
         this.renderToolbar();
         this.setStatus('The SQL was opened in a new query tab: review it and run it there.', 'success');
+    }
+
+    // === CSV / TXT import: dialog, mapping, INSERT script ===================
+    // The extension reads and parses the file once; the dialog shows the
+    // mapping and a short preview, re-parses when the delimiter or the header
+    // option changes and builds the INSERT script. Like the other Data Browser
+    // scripts, the script is only generated: the preview dialog offers Copy
+    // SQL and Open in query tab, and nothing runs here.
+
+    pickImportFile() {
+        const meta = this.table;
+        if (!meta || meta.type !== 'table' || this.tableLoading || this.pendingRequest) return;
+        if (!(meta.columns || []).some(column => column.editable)) {
+            this.setStatus('This table has no writable column to import into.', 'error');
+            return;
+        }
+        if (this.designer || this.importState) return;
+        if (this.editor) this.commitEdit();
+        const requestId = ++this.requestSeq;
+        this.pendingRequest = { kind: 'importPick', requestId };
+        this.renderToolbar();
+        this.setStatus('Choose the CSV or TXT file…', '');
+        vscode.postMessage({
+            command: 'dataBrowserImportPick',
+            database: meta.database,
+            schema: meta.schema,
+            name: meta.name,
+            requestId
+        });
+    }
+
+    onImportReady(message) {
+        const request = this.pendingRequest;
+        if (!request || (request.kind !== 'importPick' && request.kind !== 'importOptions') || request.requestId !== message.requestId) return;
+        this.pendingRequest = null;
+        if (request.kind === 'importOptions' && !this.importState) {
+            this.renderToolbar();
+            return;
+        }
+        const preview = message.preview || {};
+        this.importState = {
+            database: message.database,
+            schema: message.schema,
+            name: message.name,
+            fileName: message.fileName || 'file',
+            delimiter: preview.delimiter || 'auto',
+            hasHeader: !!preview.hasHeader,
+            headers: Array.isArray(preview.headers) ? preview.headers : [],
+            columnCount: Number(preview.columnCount) || 0,
+            rowCount: Number(preview.rowCount) || 0,
+            sample: Array.isArray(preview.sample) ? preview.sample : [],
+            mapping: (Array.isArray(preview.mapping) ? preview.mapping : []).map(entry => ({
+                column: entry.column,
+                sourceIndex: entry.sourceIndex === undefined ? null : entry.sourceIndex
+            })),
+            error: ''
+        };
+        this.renderImport();
+        this.renderToolbar();
+        this.setStatus('', '');
+        if (request.kind === 'importPick') {
+            const target = this.el.importGenerate.disabled ? this.el.importCancel : this.el.importGenerate;
+            target.focus();
+        }
+    }
+
+    onImportCancelled(message) {
+        if (!this.pendingRequest || this.pendingRequest.kind !== 'importPick' || this.pendingRequest.requestId !== message.requestId) return;
+        this.pendingRequest = null;
+        this.renderToolbar();
+        this.setStatus('Import cancelled.', '');
+    }
+
+    onImportPreview(message) {
+        if (!this.pendingRequest || this.pendingRequest.kind !== 'importScript' || this.pendingRequest.requestId !== message.requestId) return;
+        this.pendingRequest = null;
+        this.importState = null;
+        this.el.importModal.hidden = true;
+        this.preview = {
+            kind: 'import',
+            script: message.script,
+            steps: message.steps,
+            summary: message.summary,
+            fileName: message.fileName,
+            database: message.database,
+            schema: message.schema,
+            name: message.name
+        };
+        this.previewPayload = { database: message.database, schema: message.schema, name: message.name };
+        this.previewErrorText = '';
+        this.renderPreview();
+        this.renderToolbar();
+        this.setStatus('', '');
+    }
+
+    renderImport() {
+        const state = this.importState;
+        if (!state) {
+            this.el.importModal.hidden = true;
+            return;
+        }
+        this.el.importModal.hidden = false;
+        this.el.importTitle.textContent = `Import ${state.fileName} into ${state.schema}.${state.name}`;
+        this.el.importDelimiter.value = state.delimiter || 'auto';
+        this.el.importHeader.checked = !!state.hasHeader;
+        this.el.importMeta.textContent = `${state.rowCount.toLocaleString()} data row(s), ${state.columnCount} column(s) in the file · target ${state.database}.${state.schema}.${state.name}`;
+        this.renderImportMapping();
+        this.renderImportPreview();
+        this.el.importError.hidden = !state.error;
+        this.el.importError.textContent = state.error || '';
+        this.renderImportFooter();
+    }
+
+    renderImportMapping() {
+        const state = this.importState;
+        if (!state) return;
+        const container = this.el.importMapping;
+        container.innerHTML = '';
+        if (state.mapping.length === 0) {
+            container.innerHTML = '<p class="db-designer-empty">This table has no writable column to import into.</p>';
+            return;
+        }
+        const tableColumns = this.table && this.table.columns ? this.table.columns : [];
+        const options = state.headers.map((header, index) => `<option value="${index}">${dbEscape(`${index + 1}: ${header}`)}</option>`).join('');
+        for (const entry of state.mapping) {
+            const column = tableColumns.find(col => col.name === entry.column);
+            const typeText = column ? `${column.type}${column.nullable === false ? ' · NOT NULL' : ''}` : '';
+            const row = document.createElement('div');
+            row.className = 'db-import-map-row';
+            row.dataset.column = entry.column;
+            row.innerHTML = `
+                <span class="db-import-map-col">
+                    <span class="db-import-map-name">${dbEscape(entry.column)}</span>
+                    <span class="db-import-map-type">${dbEscape(typeText)}</span>
+                </span>
+                <select class="db-des-input db-import-source" aria-label="File column imported into ${dbEscape(entry.column)}">
+                    <option value="">— Not imported —</option>
+                    ${options}
+                </select>`;
+            const select = row.querySelector('.db-import-source');
+            select.value = entry.sourceIndex === null || entry.sourceIndex === undefined ? '' : String(entry.sourceIndex);
+            select.addEventListener('change', () => {
+                entry.sourceIndex = select.value === '' ? null : Number(select.value);
+                state.error = '';
+                this.el.importError.hidden = true;
+                this.el.importError.textContent = '';
+                this.renderImportPreview();
+                this.renderImportFooter();
+            });
+            container.appendChild(row);
+        }
+    }
+
+    renderImportPreview() {
+        const state = this.importState;
+        if (!state) return;
+        const head = this.el.importPreviewHead;
+        const body = this.el.importPreviewBody;
+        head.innerHTML = '';
+        body.innerHTML = '';
+        const mapped = state.mapping.filter(entry =>
+            entry.sourceIndex !== null && entry.sourceIndex !== undefined
+            && entry.sourceIndex >= 0 && entry.sourceIndex < state.columnCount);
+        this.el.importPreviewInfo.textContent = mapped.length === 0
+            ? 'No column mapped yet'
+            : `${mapped.length} column(s) mapped · ${state.sample.length} of ${state.rowCount.toLocaleString()} row(s) shown`;
+        if (mapped.length === 0) {
+            const row = document.createElement('tr');
+            row.innerHTML = '<td class="db-import-empty-cell">Map a file column to a table column to see the preview.</td>';
+            body.appendChild(row);
+            return;
+        }
+        const headRow = document.createElement('tr');
+        headRow.innerHTML = mapped.map(entry => {
+            const source = state.headers[entry.sourceIndex] || `Column ${entry.sourceIndex + 1}`;
+            return `<th title="From the file column: ${dbEscape(source)}">${dbEscape(entry.column)} <span class="db-import-preview-src">← ${dbEscape(source)}</span></th>`;
+        }).join('');
+        head.appendChild(headRow);
+        for (const sampleRow of state.sample) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = mapped.map(entry => {
+                const raw = Array.isArray(sampleRow) ? sampleRow[entry.sourceIndex] : undefined;
+                const text = raw === undefined || raw === null ? '' : String(raw);
+                return text === ''
+                    ? '<td class="db-import-empty-cell">(empty)</td>'
+                    : `<td>${dbEscape(text)}</td>`;
+            }).join('');
+            body.appendChild(tr);
+        }
+    }
+
+    renderImportFooter() {
+        const state = this.importState;
+        if (!state) return;
+        const busyKind = this.pendingRequest ? this.pendingRequest.kind : null;
+        const busy = busyKind === 'importOptions' || busyKind === 'importScript';
+        const mapped = state.mapping.some(entry => entry.sourceIndex !== null && entry.sourceIndex !== undefined);
+        this.el.importDelimiter.disabled = busy;
+        this.el.importHeader.disabled = busy;
+        this.el.importGenerate.disabled = busy || !mapped || state.rowCount === 0;
+        this.el.importGenerate.innerHTML = busyKind === 'importScript'
+            ? '<i class="codicon codicon-loading"></i> Generating…'
+            : '<i class="codicon codicon-code"></i> Generate SQL';
+        this.el.importCancel.disabled = busy;
+        this.el.importClose.disabled = busy;
+    }
+
+    requestImportOptions() {
+        const state = this.importState;
+        if (!state || this.pendingRequest) return;
+        const delimiter = this.el.importDelimiter.value;
+        const hasHeader = this.el.importHeader.checked;
+        if (delimiter === state.delimiter && hasHeader === state.hasHeader) return;
+        const requestId = ++this.requestSeq;
+        state.error = '';
+        this.pendingRequest = { kind: 'importOptions', requestId };
+        this.el.importError.hidden = true;
+        this.el.importError.textContent = '';
+        this.renderImportFooter();
+        this.setStatus('Reading the file again…', '');
+        vscode.postMessage({
+            command: 'dataBrowserImportOptions',
+            database: state.database,
+            schema: state.schema,
+            name: state.name,
+            delimiter,
+            hasHeader,
+            requestId
+        });
+    }
+
+    requestImportScript() {
+        const state = this.importState;
+        if (!state || this.pendingRequest) return;
+        const mapped = state.mapping.some(entry => entry.sourceIndex !== null && entry.sourceIndex !== undefined);
+        if (!mapped) {
+            state.error = 'Map at least one file column to a table column.';
+            this.renderImport();
+            return;
+        }
+        const requestId = ++this.requestSeq;
+        state.error = '';
+        this.pendingRequest = { kind: 'importScript', requestId };
+        this.renderImport();
+        this.setStatus('Generating the SQL…', '');
+        vscode.postMessage({
+            command: 'dataBrowserImportScript',
+            database: state.database,
+            schema: state.schema,
+            name: state.name,
+            mapping: state.mapping.map(entry => ({ column: entry.column, sourceIndex: entry.sourceIndex })),
+            requestId
+        });
+    }
+
+    closeImport() {
+        if (!this.importState) return;
+        if (this.pendingRequest && (this.pendingRequest.kind === 'importScript' || this.pendingRequest.kind === 'importOpen')) return;
+        if (this.pendingRequest && (this.pendingRequest.kind === 'importOptions' || this.pendingRequest.kind === 'importPick')) {
+            this.pendingRequest = null;
+        }
+        this.importState = null;
+        this.el.importModal.hidden = true;
+        this.el.importError.hidden = true;
+        this.el.importError.textContent = '';
+        this.renderToolbar();
+        this.setStatus('', '');
+    }
+
+    discardImport() {
+        if (this.pendingRequest && (this.pendingRequest.kind === 'importPick' || this.pendingRequest.kind === 'importOptions')) {
+            this.pendingRequest = null;
+        }
+        this.importState = null;
+        if (this.el.importModal) this.el.importModal.hidden = true;
+        if (this.el.importError) {
+            this.el.importError.hidden = true;
+            this.el.importError.textContent = '';
+        }
+        this.renderToolbar();
     }
 
     // === Table designer: new/alter table, indexes, foreign keys =============
@@ -2298,6 +2639,34 @@ class DataBrowserManager {
             this.previewErrorText = message.message;
             this.renderPreview();
             this.renderDesignerFooter();
+            this.setStatus(message.message, 'error');
+            return;
+        }
+        if (action === 'importPick') {
+            if (!this.pendingRequest || this.pendingRequest.kind !== 'importPick' || this.pendingRequest.requestId !== message.requestId) return;
+            this.pendingRequest = null;
+            this.renderToolbar();
+            this.setStatus(message.message, 'error');
+            return;
+        }
+        if (action === 'importOptions' || action === 'importScript') {
+            const kind = action === 'importOptions' ? 'importOptions' : 'importScript';
+            if (!this.pendingRequest || this.pendingRequest.kind !== kind || this.pendingRequest.requestId !== message.requestId) return;
+            this.pendingRequest = null;
+            if (this.importState) {
+                this.importState.error = message.message;
+                this.renderImport();
+            }
+            this.renderToolbar();
+            this.setStatus(message.message, 'error');
+            return;
+        }
+        if (action === 'importQuery') {
+            if (!this.pendingRequest || this.pendingRequest.kind !== 'importOpen' || this.pendingRequest.requestId !== message.requestId) return;
+            this.pendingRequest = null;
+            this.previewErrorText = message.message;
+            this.renderPreview();
+            this.renderToolbar();
             this.setStatus(message.message, 'error');
             return;
         }

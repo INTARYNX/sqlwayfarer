@@ -422,6 +422,18 @@ class MessageHandler {
                 if (window.dataBrowserManager) window.dataBrowserManager.onDesignerPreview(message);
                 break;
 
+            case 'dataBrowserImportReady':
+                if (window.dataBrowserManager) window.dataBrowserManager.onImportReady(message);
+                break;
+
+            case 'dataBrowserImportCancelled':
+                if (window.dataBrowserManager) window.dataBrowserManager.onImportCancelled(message);
+                break;
+
+            case 'dataBrowserImportPreview':
+                if (window.dataBrowserManager) window.dataBrowserManager.onImportPreview(message);
+                break;
+
             case 'managementActivityResult':
                 if (window.managementManager) window.managementManager.onActivityResult(message);
                 break;
