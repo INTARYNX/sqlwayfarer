@@ -115,7 +115,7 @@ SELECT s.name AS schema_name, sq.name AS sequence_name, ty.name AS type_name,
        sq.is_cycling, sq.is_cached
 FROM sys.sequences sq
 JOIN sys.schemas s ON s.schema_id = sq.schema_id
-JOIN sys.types ty ON ty.user_type_id = sq.type_id
+JOIN sys.types ty ON ty.user_type_id = sq.user_type_id
 ORDER BY s.name, sq.name`;
 
 const USER_TYPES_QUERY = `

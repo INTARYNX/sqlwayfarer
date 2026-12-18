@@ -114,6 +114,27 @@ function parseConnectionString(text) {
     return result;
 }
 
+// === What the extension decides about the certificate ===
+//
+// A connection that says nothing about the certificate gets the default of
+// the extension: encrypted, with the certificate trusted - what the form
+// starts with, the way SSMS opens a new connection. An Azure host is the
+// exception: its certificate is signed by a public authority, so it is
+// validated instead of trusted.
+
+// The Azure SQL hosts (and Azure Synapse), without the instance or port part.
+const AZURE_HOST = /\.(?:database\.windows\.net|database\.usgovcloudapi\.net|database\.chinacloudapi\.cn|database\.cloudapi\.de|sql\.azuresynapse\.net)$/i;
+
+function isAzureHost(server) {
+    return AZURE_HOST.test(String(server || '').split(/[\\,]/)[0].trim());
+}
+
+// The certificate policy of a host: what a connection that says nothing
+// about the certificate gets.
+function certificateDefaults(server) {
+    return { encrypt: true, trustServerCertificate: !isAzureHost(server) };
+}
+
 // The same string without the password segment, safe to store in settings.
 function removePassword(text) {
     const kept = [];
@@ -147,5 +168,5 @@ function normalizeConnectionConfig(config) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { parseConnectionString, removePassword, normalizeConnectionConfig, splitSegments };
+    module.exports = { parseConnectionString, removePassword, normalizeConnectionConfig, splitSegments, isAzureHost, certificateDefaults };
 }
