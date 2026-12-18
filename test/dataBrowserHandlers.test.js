@@ -18,11 +18,6 @@ const DEFAULT_PAGE_ROWS = [
 	{ c0: 1, c1: 'Alpha', c2: '10.50', c3: '2024-01-02T03:04:05', c4: 'A1', c5: '99.00' },
 	{ c0: 2, c1: null, c2: '0.00', c3: null, c4: 'B2', c5: null }
 ];
-const DEFAULT_OBJECTS = [
-	{ schema_name: 'dbo', object_name: 'People', object_type: 'U' },
-	{ schema_name: 'sales', object_name: 'PeopleView', object_type: 'V' }
-];
-
 function harness(options = {}) {
 	const posts = [];
 	const calls = [];
@@ -40,7 +35,6 @@ function harness(options = {}) {
 			scriptCalls++;
 			throw new Error('The Data Browser must never execute a modification script.');
 		}
-		if (text.includes('o.is_ms_shipped')) return { recordset: options.objects || DEFAULT_OBJECTS };
 		if (text.includes('SELECT o.object_id AS object_id, RTRIM(o.type) AS object_type')) {
 			if (options.noObject) return { recordset: [] };
 			return { recordset: [{ object_id: options.objectId || 42, object_type: options.objectType || 'U' }] };
@@ -68,27 +62,7 @@ const CHANGES = {
 	inserts: [{ cells: [{ column: 'Name', value: 'Gamma' }] }]
 };
 
-suite('DataBrowserHandlers: table list and metadata', () => {
-	test('lists the tables and views of the database', async () => {
-		const h = harness();
-		await h.handler.handleListObjects('Demo');
-		assert.strictEqual(h.calls[0].database, 'Demo');
-		assert.deepStrictEqual(h.posts[0].command, 'dataBrowserObjects');
-		assert.strictEqual(h.posts[0].database, 'Demo');
-		assert.deepStrictEqual(h.posts[0].objects, [
-			{ schema: 'dbo', name: 'People', type: 'table' },
-			{ schema: 'sales', name: 'PeopleView', type: 'view' }
-		]);
-	});
-
-	test('a list failure is reported on the objects action', async () => {
-		const h = harness({ route: text => { if (text.includes('o.is_ms_shipped')) throw new Error('no access'); } });
-		await h.handler.handleListObjects('Demo');
-		assert.strictEqual(h.posts[0].command, 'dataBrowserError');
-		assert.strictEqual(h.posts[0].action, 'objects');
-		assert.match(h.posts[0].message, /no access/);
-	});
-
+suite('DataBrowserHandlers: metadata', () => {
 	test('opening a table reads its columns, key and first page', async () => {
 		const h = harness();
 		await h.handler.handleOpen('Demo', 'dbo', 'People', 7);
@@ -307,6 +281,20 @@ suite('DataBrowserHandlers: preview, validation and generating the script', () =
 		assert.strictEqual(h.posts[0].command, 'dataBrowserPreview');
 		assert.strictEqual(h.posts[0].script, previewScript);
 		assert.strictEqual(h.calls.length, reads);
+	});
+
+	test('the Data Browser uses the shared side panel instead of a table list of its own', () => {
+		const root = path.join(__dirname, '..');
+		const html = fs.readFileSync(path.join(root, 'webview', 'index.html'), 'utf8');
+		const manager = fs.readFileSync(path.join(root, 'webview', 'dataBrowserManager.js'), 'utf8');
+		const panel = fs.readFileSync(path.join(root, 'panels', 'SqlWayfarerPanel.js'), 'utf8');
+		const main = fs.readFileSync(path.join(root, 'webview', 'main.js'), 'utf8');
+		const tree = fs.readFileSync(path.join(root, 'webview', 'instanceTree.js'), 'utf8');
+		assert.strictEqual(/dbObjectList|db-sidebar|dbObjectSearch|dbRefreshObjects/.test(html), false, 'no table list of its own in the page');
+		assert.strictEqual((html.match(/id="sqlFilesPanel"/g) || []).length, 1, 'the existing side panel is kept once');
+		assert.strictEqual(/dataBrowserObjects|renderObjectList|requestObjects/.test(manager), false, 'the page does not ask for a second list');
+		assert.strictEqual(/dataBrowserObjects/.test(panel + main), false, 'no separate object list message');
+		assert.match(tree, /openInDataBrowser/, 'the instance tree opens tables in the Data Browser');
 	});
 
 	test('the handler and the page expose no direct execution entry point', async () => {

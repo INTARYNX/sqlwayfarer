@@ -45,11 +45,11 @@ class InstanceTree {
             if (!row) return;
             this.select(row.dataset.key);
             if (row.dataset.kind !== 'object') this.toggle(row.dataset.key);
-            else this.followDatabase(row.dataset.database);
+            else this.activateObject(row);
         });
         this.tree.addEventListener('dblclick', (e) => {
             const row = e.target.closest('.instance-row[data-kind="object"]');
-            if (row) this.showDetails(row);
+            if (row) this.openRow(row);
         });
         this.tree.addEventListener('contextmenu', (e) => {
             const row = e.target.closest('.instance-row');
@@ -219,6 +219,9 @@ class InstanceTree {
     onObjects(message) {
         this.objects.set(message.database, message.objects || []);
         this.render();
+        if (window.dataBrowserManager && window.dataBrowserManager.onInstanceObjects) {
+            window.dataBrowserManager.onInstanceObjects(message.database);
+        }
     }
 
     onObjectsError(message) {
@@ -407,9 +410,45 @@ class InstanceTree {
         if (window.explorerManager) window.explorerManager.switchToDatabase(database);
     }
 
+    isDataObject(object) {
+        return !!object && (object.object_type === 'Table' || object.object_type === 'View');
+    }
+
+    // In the Data Browser tab, picking a table or a view opens its rows there;
+    // elsewhere the same pick brings the Explorer to its database.
+    activateObject(row) {
+        const object = this._objectOf(row);
+        if (appState.activeTab === 'dataBrowser' && this.isDataObject(object)) {
+            this.openInDataBrowser(row.dataset.database, object);
+            return;
+        }
+        this.followDatabase(row.dataset.database);
+    }
+
+    // Double-click and Enter: the rows in the Data Browser tab, the details
+    // elsewhere. "Show details" of the menu always means the details.
+    openRow(row) {
+        const object = this._objectOf(row);
+        if (appState.activeTab === 'dataBrowser' && this.isDataObject(object)) this.openInDataBrowser(row.dataset.database, object);
+        else this.showDetails(row);
+    }
+
+    openInDataBrowser(database, object) {
+        if (appState.activeTab !== 'dataBrowser' && window.tabManager) window.tabManager.switchTab('dataBrowser');
+        if (window.dataBrowserManager) {
+            window.dataBrowserManager.openObject(
+                database,
+                object.schema_name || 'dbo',
+                object.object_name,
+                object.object_type === 'View' ? 'view' : 'table'
+            );
+        }
+    }
+
     showDetails(row) {
         const object = this._objectOf(row);
-        if (!object || !window.explorerManager) return;
+        if (!object) return;
+        if (!window.explorerManager) return;
         this.followDatabase(row.dataset.database);
 
         // A content-search hit: the match lives inside the code, so land on
@@ -432,6 +471,9 @@ class InstanceTree {
             if (!object) return;
             const post = (command, extra) => vscode.postMessage(Object.assign({ command, database, objectName: object.qualified_name, objectType: object.object_type }, extra));
             const act = command => vscode.postMessage({ command, database, schema: object.schema_name, name: object.object_name, objectType: object.object_type });
+            if (this.isDataObject(object)) {
+                items.push({ label: 'Open in Data Browser', onClick: () => this.openInDataBrowser(database, object) });
+            }
             items.push({ label: 'Show details', onClick: () => this.showDetails(row) });
             window.explorerManager._getScriptOptions(object.object_type).forEach((opt, i) => items.push({
                 label: `Script as ${opt.label}`,
@@ -480,7 +522,7 @@ class InstanceTree {
                 else target = this._parentRow(row, rows, index);
                 break;
             case 'Enter':
-                if (isObject) this.showDetails(row); else this.toggle(row.dataset.key);
+                if (isObject) this.openRow(row); else this.toggle(row.dataset.key);
                 break;
             case 'ContextMenu':
             case 'F10': {

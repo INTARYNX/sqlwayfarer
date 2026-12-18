@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-    LIST_OBJECTS_SQL, FIND_OBJECT_SQL, OBJECT_COLUMNS_SQL, OBJECT_KEYS_SQL,
+    FIND_OBJECT_SQL, OBJECT_COLUMNS_SQL, OBJECT_KEYS_SQL,
     PAGE_SIZE, formatColumnType, columnEditable, readOnlyColumnReason,
     formatValue, buildCountQuery, buildPageQuery, resolvePageSize, buildChangeScript
 } = require('../../database/dataBrowser');
@@ -11,10 +11,11 @@ const {
 } = require('../../database/tableDesigner');
 
 // === Data Browser handler ===================================================
-// Reads the tables/views of the database, the columns and key of one object,
-// pages of its rows (with the search box), and turns the edits staged in the
-// page into the SQL script they generate. Preview and Open in query only
-// build text: this handler never executes a modification script.
+// Reads the columns and key of one table or view, pages of its rows (with the
+// search box), and turns the edits staged in the page into the SQL script they
+// generate. Preview and Open in query only build text: this handler never
+// executes a modification script. Tables and views are listed by the shared
+// side panel's instance tree, so there is no separate list query here.
 //
 // The loaded rows stay here, keyed by row id, so the page only echoes ids and
 // cell text: a primary key value that is not edited keeps its exact text and
@@ -44,26 +45,6 @@ class DataBrowserHandlers {
             message: error && error.message ? error.message : String(error),
             ...extra
         });
-    }
-
-    // === Table list =========================================================
-
-    async handleListObjects(database) {
-        if (!database) {
-            this._error('objects', new Error('No database selected.'), { database: database || null });
-            return;
-        }
-        try {
-            const result = await this._connectionManager.executeQueryInDatabase(database, LIST_OBJECTS_SQL);
-            const objects = (result.recordset || []).map(row => ({
-                schema: row.schema_name,
-                name: row.object_name,
-                type: row.object_type === 'U' ? 'table' : 'view'
-            }));
-            this._post({ command: 'dataBrowserObjects', database, objects });
-        } catch (error) {
-            this._error('objects', error, { database });
-        }
     }
 
     // === Metadata of one table or view ======================================

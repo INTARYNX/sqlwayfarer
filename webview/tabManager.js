@@ -14,7 +14,9 @@ class TabManager {
         this.tabContents = document.querySelectorAll('.tab-content');
         this.explorerToolbarActions = document.getElementById('explorerToolbarActions');
         this.queryToolbarActions = document.getElementById('queryToolbarActions');
+        this.tabContainer = document.querySelector('.tab-container');
         this.initEventListeners();
+        this.updateSidePanelAccess(appState.activeTab);
         this.updateToolbarActions(appState.activeTab);
     }
 
@@ -50,6 +52,7 @@ class TabManager {
             content.classList.toggle('active', content.id === `${tabName}Tab`);
         });
 
+        this.updateSidePanelAccess(tabName);
         this.updateToolbarActions(tabName);
 
         // The write-footprint / query-graph modal lives inside whichever tab
@@ -73,6 +76,14 @@ class TabManager {
         }
         if (tabName === 'dataBrowser' && window.dataBrowserManager) {
             window.dataBrowserManager.onActivated();
+        }
+    }
+
+    // The side panel belongs to the Query and Data tabs. It is one shared panel
+    // (workspace files and instance tree), not a copy per tab.
+    updateSidePanelAccess(tabName) {
+        if (this.tabContainer) {
+            this.tabContainer.classList.toggle('side-panel-allowed', tabName === 'query' || tabName === 'dataBrowser');
         }
     }
 

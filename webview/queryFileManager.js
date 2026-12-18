@@ -441,7 +441,8 @@ class QueryFileManager {
     // tab was a silent no-op: switch to the Query tab and force the panel
     // open instead, rather than only ever toggling it.
     toggleFilesPanel() {
-        if (appState.activeTab !== 'query') {
+        const panelTab = appState.activeTab === 'query' || appState.activeTab === 'dataBrowser';
+        if (!panelTab) {
             if (window.tabManager) window.tabManager.switchTab('query');
             this._setFilesPanel(true);
             this.loadFilesTree();
@@ -450,7 +451,17 @@ class QueryFileManager {
 
         const willShow = !this.filesPanel.classList.contains('visible');
         this._setFilesPanel(willShow);
-        if (willShow) this.loadFilesTree();
+        if (willShow) {
+            if (appState.activeTab === 'dataBrowser' && window.instanceTree) window.instanceTree.setActive(true);
+            else this.loadFilesTree();
+        }
+    }
+
+    // The Data Browser shares this same side panel: show it on the Instance
+    // view, where the databases and their tables and views are listed.
+    showDataBrowserPanel() {
+        this._setFilesPanel(true);
+        if (window.instanceTree) window.instanceTree.setActive(true);
     }
 
     // The button is VS Code's own side bar icon (filled while the panel is
@@ -683,6 +694,8 @@ class QueryFileManager {
     }
 
     onSqlFileOpened(message) {
+        // The side panel is shared with the Data tab: the file shows in the Query tab.
+        if (window.tabManager && typeof appState !== 'undefined' && appState.activeTab !== 'query') window.tabManager.switchTab('query');
         const current = this._activeTab();
         if (current) current.content = this.queryManager.getEditorContent();
 

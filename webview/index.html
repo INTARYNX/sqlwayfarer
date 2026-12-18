@@ -116,7 +116,7 @@
                 <button class="tab-button" data-tab="compare" aria-label="Compare" title="What changed in the database of this tab since a snapshot, and the script to repeat it elsewhere"><i class="codicon codicon-diff"></i><span class="tab-button-label">Compare</span></button>
                 <button class="tab-button" data-tab="management" aria-label="Management" title="Management reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
                 <button class="tab-button" data-tab="agent" aria-label="Agent" title="SQL Server Agent reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-server"></i><span class="tab-button-label">Agent</span></button>
-                <button class="tab-button" data-tab="dataBrowser" aria-label="Data Browser" title="Data Browser - view, search and edit the rows of a table or a view; changes are staged and run as generated SQL"><i class="codicon codicon-table"></i><span class="tab-button-label">Data</span></button>
+                <button class="tab-button" data-tab="dataBrowser" aria-label="Data Browser" title="Data Browser - view, search and edit the rows of a table or a view; changes are staged and the SQL script is generated"><i class="codicon codicon-table"></i><span class="tab-button-label">Data</span></button>
             </div>
             <div class="header-actions">
                 <!-- Where the Explorer and the autocompletion read the schema from; queries always run on this tab's connection. -->
@@ -181,7 +181,42 @@
         </div>
 
         <!-- Tab Content -->
-        <div class="tab-container">
+        <div class="tab-container side-panel-allowed">
+            <!-- Side panel shared by the Query and Data tabs: workspace .sql files and the databases of the instance (toggled by the folder icon in the tab bar) -->
+            <div id="sqlFilesPanel" class="sql-files-panel">
+                <div class="sql-files-panel-header">
+                    <span class="sql-files-panel-title panel-tabs" role="tablist" aria-label="Files or instance">
+                        <button id="panelTabFiles" class="panel-tab active" role="tab" aria-selected="true" aria-controls="sqlFilesView" title="The .sql files of the workspace"><i class="codicon codicon-folder-opened"></i><span class="panel-tab-label">Files</span><span id="sqlFilesTotal" class="sql-files-total"></span></button>
+                        <button id="panelTabInstance" class="panel-tab" role="tab" aria-selected="false" aria-controls="instanceView" title="The databases and objects of the instance this tab is connected to"><i class="codicon codicon-server"></i><span class="panel-tab-label">Instance</span></button>
+                    </span>
+                    <span class="sql-files-panel-actions">
+                        <button id="sqlFilesCollapseAllBtn" class="icon-btn" title="Collapse all (click again to expand them)"><i class="codicon codicon-collapse-all"></i></button>
+                        <button id="sqlFilesRefreshBtn" class="icon-btn" title="Refresh"><i class="codicon codicon-refresh"></i></button>
+                        <button id="sqlFilesHideBtn" class="icon-btn" title="Hide this panel"><i class="codicon codicon-chevron-left"></i></button>
+                    </span>
+                </div>
+                <div id="sqlFilesView" class="panel-view" role="tabpanel" aria-labelledby="panelTabFiles">
+                    <div class="sql-files-search">
+                        <input type="text" id="sqlFilesFilterInput" class="sql-files-filter" placeholder="Filter files…" spellcheck="false">
+                        <button id="sqlFilesContentBtn" class="icon-btn" aria-pressed="false" title="Search in the contents of the files, instead of filtering their names"><i class="codicon codicon-search"></i></button>
+                        <button id="sqlFilesRegexBtn" class="icon-btn" aria-pressed="false" disabled title="Regular expression (searching in the contents)"><i class="codicon codicon-regex"></i></button>
+                    </div>
+                    <div id="sqlFilesTree" class="sql-files-tree">
+                        <p class="placeholder-text">Loading…</p>
+                    </div>
+                </div>
+                <div id="instanceView" class="panel-view" role="tabpanel" aria-labelledby="panelTabInstance" hidden>
+                    <div class="sql-files-search">
+                        <input type="text" id="instanceFilterInput" class="sql-files-filter" placeholder="Filter databases and objects…" spellcheck="false">
+                        <button id="instanceContentBtn" class="icon-btn" aria-pressed="false" title="Search in the definitions of the objects (views, procedures, functions), instead of their names"><i class="codicon codicon-search"></i></button>
+                        <button id="instanceRegexBtn" class="icon-btn" aria-pressed="false" disabled title="Regular expression (searching in the definitions)"><i class="codicon codicon-regex"></i></button>
+                    </div>
+                    <div id="instanceTree" class="sql-files-tree" tabindex="0" role="tree" aria-label="Databases and objects of the instance">
+                        <p class="placeholder-text">Loading…</p>
+                    </div>
+                </div>
+            </div>
+            <div id="sqlFilesSplitter" class="sql-files-splitter" title="Drag to resize — double-click to reset"></div>
 
             <!-- Explorer Tab -->
             <div id="explorerTab" class="tab-content">
@@ -553,15 +588,6 @@
             <!-- Data Browser Tab -->
             <div id="dataBrowserTab" class="tab-content">
                 <div class="db-body">
-                    <aside class="db-sidebar">
-                        <div class="db-sidebar-head">
-                            <input type="text" id="dbObjectSearch" class="db-object-search" placeholder="Filter tables and views…" spellcheck="false" aria-label="Filter tables and views">
-                            <button id="dbNewTable" class="db-icon-btn" type="button" title="Create a table: add columns, keys, indexes and generate the CREATE TABLE script (nothing is run)"><i class="codicon codicon-add"></i></button>
-                            <button id="dbRefreshObjects" class="db-icon-btn" type="button" title="Refresh the list of tables and views"><i class="codicon codicon-refresh"></i></button>
-                        </div>
-                        <div class="db-object-head"><span class="db-object-title">Tables &amp; views</span><span id="dbObjectCount" class="db-object-count"></span></div>
-                        <div id="dbObjectList" class="db-object-list" role="listbox" aria-label="Tables and views"></div>
-                    </aside>
                     <section class="db-main">
                         <div class="db-toolbar">
                             <div class="db-title-wrap">
@@ -574,6 +600,7 @@
                                     <input type="text" id="dbSearchInput" class="db-search-input" placeholder="Search all columns…" spellcheck="false" aria-label="Search the rows" title="Filter the rows on the server: the text is looked for in every column (press Enter or wait a moment)" disabled>
                                 </div>
                                 <button id="dbRefreshData" class="db-btn" type="button" title="Read the rows again" disabled><i class="codicon codicon-refresh"></i> Refresh</button>
+                                <button id="dbNewTable" class="db-btn" type="button" title="Create a table: add columns, keys, indexes and generate the CREATE TABLE script (nothing is run)"><i class="codicon codicon-add"></i> New table</button>
                                 <button id="dbDesignTable" class="db-btn" type="button" title="Design the table: add or alter columns, indexes and foreign keys (generates SQL only)" disabled><i class="codicon codicon-edit"></i> Design</button>
                                 <button id="dbAddRow" class="db-btn" type="button" title="Add a new row: untouched cells take the column default (or NULL)" disabled><i class="codicon codicon-add"></i> Add row</button>
                                 <button id="dbDeleteRows" class="db-btn" type="button" title="Mark the selected rows for deletion (click again to undo); the DELETE is included in the generated SQL" disabled><i class="codicon codicon-trash"></i> Delete</button>
@@ -595,7 +622,7 @@
                                 <thead id="dbGridHead"></thead>
                                 <tbody id="dbGridBody"></tbody>
                             </table>
-                            <div id="dbEmpty" class="db-empty">Pick a table or a view on the left.</div>
+                            <div id="dbEmpty" class="db-empty">Pick a table or a view in the side panel.</div>
                         </div>
                     </section>
                 </div>
@@ -680,41 +707,6 @@
             <!-- Query Tab -->
             <div id="queryTab" class="tab-content active">
                 <div class="query-tab-body">
-                    <!-- Left panel: workspace .sql files (including subfolders), toggled by the folder icon in the tab bar -->
-                    <div id="sqlFilesPanel" class="sql-files-panel">
-                        <div class="sql-files-panel-header">
-                            <span class="sql-files-panel-title panel-tabs" role="tablist" aria-label="Files or instance">
-                                <button id="panelTabFiles" class="panel-tab active" role="tab" aria-selected="true" aria-controls="sqlFilesView" title="The .sql files of the workspace"><i class="codicon codicon-folder-opened"></i><span class="panel-tab-label">Files</span><span id="sqlFilesTotal" class="sql-files-total"></span></button>
-                                <button id="panelTabInstance" class="panel-tab" role="tab" aria-selected="false" aria-controls="instanceView" title="The databases and objects of the instance this tab is connected to"><i class="codicon codicon-server"></i><span class="panel-tab-label">Instance</span></button>
-                            </span>
-                            <span class="sql-files-panel-actions">
-                                <button id="sqlFilesCollapseAllBtn" class="icon-btn" title="Collapse all (click again to expand them)"><i class="codicon codicon-collapse-all"></i></button>
-                                <button id="sqlFilesRefreshBtn" class="icon-btn" title="Refresh"><i class="codicon codicon-refresh"></i></button>
-                                <button id="sqlFilesHideBtn" class="icon-btn" title="Hide this panel"><i class="codicon codicon-chevron-left"></i></button>
-                            </span>
-                        </div>
-                        <div id="sqlFilesView" class="panel-view" role="tabpanel" aria-labelledby="panelTabFiles">
-                            <div class="sql-files-search">
-                                <input type="text" id="sqlFilesFilterInput" class="sql-files-filter" placeholder="Filter files…" spellcheck="false">
-                                <button id="sqlFilesContentBtn" class="icon-btn" aria-pressed="false" title="Search in the contents of the files, instead of filtering their names"><i class="codicon codicon-search"></i></button>
-                                <button id="sqlFilesRegexBtn" class="icon-btn" aria-pressed="false" disabled title="Regular expression (searching in the contents)"><i class="codicon codicon-regex"></i></button>
-                            </div>
-                            <div id="sqlFilesTree" class="sql-files-tree">
-                                <p class="placeholder-text">Loading…</p>
-                            </div>
-                        </div>
-                        <div id="instanceView" class="panel-view" role="tabpanel" aria-labelledby="panelTabInstance" hidden>
-                            <div class="sql-files-search">
-                                <input type="text" id="instanceFilterInput" class="sql-files-filter" placeholder="Filter databases and objects…" spellcheck="false">
-                                <button id="instanceContentBtn" class="icon-btn" aria-pressed="false" title="Search in the definitions of the objects (views, procedures, functions), instead of their names"><i class="codicon codicon-search"></i></button>
-                                <button id="instanceRegexBtn" class="icon-btn" aria-pressed="false" disabled title="Regular expression (searching in the definitions)"><i class="codicon codicon-regex"></i></button>
-                            </div>
-                            <div id="instanceTree" class="sql-files-tree" tabindex="0" role="tree" aria-label="Databases and objects of the instance">
-                                <p class="placeholder-text">Loading…</p>
-                            </div>
-                        </div>
-                    </div>
-                    <div id="sqlFilesSplitter" class="sql-files-splitter" title="Drag to resize — double-click to reset"></div>
                     <div class="query-section">
                         <div class="query-input-wrap">
                             <div id="queryInput" class="query-input"></div>

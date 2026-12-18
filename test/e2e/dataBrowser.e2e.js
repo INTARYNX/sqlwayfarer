@@ -24,12 +24,35 @@ const waitSent = async (p, command) => {
 	return list.filter(m => m.command === command).pop();
 };
 
+const instanceObject = (type, schema, name) => ({
+	object_type: type, schema_name: schema, object_name: name,
+	name: schema === 'dbo' ? name : `${schema}.${name}`, qualified_name: `${schema}.${name}`
+});
+const INSTANCE_OBJECTS = [
+	instanceObject('Table', 'dbo', 'People'),
+	instanceObject('View', 'dbo', 'PeopleView'),
+	instanceObject('Table', 'dbo', 'Orders'),
+	instanceObject('Table', 'dbo', 'Parent')
+];
+
 async function openTab(p) {
 	await post(p, { command: 'connectionStatus', success: true, message: 'ok' });
 	await post(p, { command: 'databasesLoaded', databases: ['Demo'], currentDatabase: 'Demo' });
 	await clearSent(p);
 	await p.click('[data-tab="dataBrowser"]');
-	return waitSent(p, 'dataBrowserObjects');
+	return waitSent(p, 'getInstanceDatabases');
+}
+
+// The Data Browser lists its tables and views in the shared side panel's
+// Instance tree: expand the database and answer its objects.
+async function loadInstanceObjects(p, objects = INSTANCE_OBJECTS) {
+	await post(p, { command: 'instanceDatabases', databases: ['Demo'] });
+	await clearSent(p);
+	await p.click('#instanceTree .instance-row[data-key="db:Demo"]');
+	await waitSent(p, 'getInstanceObjects');
+	await post(p, { command: 'instanceObjects', database: 'Demo', objects });
+	if (objects.some(o => o.object_type === 'Table')) await p.click('#instanceTree .instance-row[data-key="grp:Demo:Table"]');
+	if (objects.some(o => o.object_type === 'View')) await p.click('#instanceTree .instance-row[data-key="grp:Demo:View"]');
 }
 
 const activeCell = p => p.evaluate(() => {
@@ -50,27 +73,17 @@ suite('e2e: the Data Browser tab', function () {
 	test('dark: browse, edit, add, delete, generate the SQL and open it in a query tab', async () => {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 860 });
-		const objectsReq = await openTab(p);
-		check(objectsReq.database === 'Demo', 'the tab asks for the tables of the current database');
+		const dbReq = await openTab(p);
+		check(dbReq.command === 'getInstanceDatabases', 'the shared side panel loads the databases');
+		check(await p.isVisible('#sqlFilesPanel') && await p.isVisible('#instanceView'), 'the Data tab uses the existing side panel on its Instance view');
+		check(await p.locator('#dbObjectList, .db-sidebar').count() === 0, 'the Data tab has no duplicated table list');
 
-		await post(p, {
-			command: 'dataBrowserObjects', database: 'Demo',
-			objects: [
-				{ schema: 'dbo', name: 'People', type: 'table' },
-				{ schema: 'dbo', name: 'PeopleView', type: 'view' },
-				{ schema: 'dbo', name: 'Orders', type: 'table' }
-			]
-		});
-		check(await p.locator('#dbObjectList .db-object-item').count() === 3, 'three objects listed');
-		check((await p.textContent('#dbObjectCount')).includes('3 of 3'), 'object count shown');
-
-		// Filtering the object list.
-		await p.fill('#dbObjectSearch', 'peoplev');
-		check(await p.locator('#dbObjectList .db-object-item').count() === 1, 'the list filter keeps the matching view');
-		await p.fill('#dbObjectSearch', '');
+		await loadInstanceObjects(p);
+		check(await p.locator('#instanceTree .instance-row[data-name="dbo.People"]').count() === 1, 'the shared instance tree lists the table');
+		check(await p.locator('#instanceTree .instance-row[data-name="dbo.PeopleView"]').count() === 1, 'the shared instance tree lists the view');
 
 		await clearSent(p);
-		await p.click('#dbObjectList .db-object-item[data-name="People"]');
+		await p.click('#instanceTree .instance-row[data-name="dbo.People"]');
 		const openReq = await waitSent(p, 'dataBrowserOpen');
 		check(openReq.database === 'Demo' && openReq.schema === 'dbo' && openReq.name === 'People', 'opening posts database, schema and name');
 
@@ -243,13 +256,7 @@ suite('e2e: the Data Browser tab', function () {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'light', { width: 1100, height: 800 });
 		await openTab(p);
-		await post(p, {
-			command: 'dataBrowserObjects', database: 'Demo',
-			objects: [
-				{ schema: 'dbo', name: 'Orders', type: 'table' },
-				{ schema: 'dbo', name: 'PeopleView', type: 'view' }
-			]
-		});
+		await loadInstanceObjects(p, [instanceObject('Table', 'dbo', 'Orders'), instanceObject('View', 'dbo', 'PeopleView')]);
 
 		const ORDERS_META = {
 			database: 'Demo', schema: 'dbo', name: 'Orders', type: 'table',
@@ -264,7 +271,7 @@ suite('e2e: the Data Browser tab', function () {
 			{ id: 'r2', cells: ['2', 'Second'] }
 		];
 		await clearSent(p);
-		await p.click('#dbObjectList .db-object-item[data-name="Orders"]');
+		await p.click('#instanceTree .instance-row[data-name="dbo.Orders"]');
 		const openOrders = await waitSent(p, 'dataBrowserOpen');
 		await post(p, {
 			command: 'dataBrowserTable', requestId: openOrders.requestId, database: 'Demo', schema: 'dbo', name: 'Orders',
@@ -308,13 +315,13 @@ suite('e2e: the Data Browser tab', function () {
 		check(await p.locator('tr[data-row-id="r1"] td.db-cell[data-col-index="1"]').evaluate(el => el.classList.contains('db-dirty')), 'the cell is still marked dirty');
 
 		// Switching table is refused while changes are pending.
-		await p.click('#dbObjectList .db-object-item[data-name="PeopleView"]');
+		await p.click('#instanceTree .instance-row[data-name="dbo.PeopleView"]');
 		check((await p.textContent('#dbStatus')).includes('Revert the pending changes before opening another table.'), 'opening another table is refused while edits are pending');
 		await p.click('#dbRevert');
 
 		// A view opens read-only.
 		await clearSent(p);
-		await p.click('#dbObjectList .db-object-item[data-name="PeopleView"]');
+		await p.click('#instanceTree .instance-row[data-name="dbo.PeopleView"]');
 		const openView = await waitSent(p, 'dataBrowserOpen');
 		const VIEW_META = {
 			database: 'Demo', schema: 'dbo', name: 'PeopleView', type: 'view',
@@ -346,14 +353,7 @@ suite('e2e: the Data Browser tab', function () {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1360, height: 920 });
 		await openTab(p);
-		await post(p, {
-			command: 'dataBrowserObjects', database: 'Demo',
-			objects: [
-				{ schema: 'dbo', name: 'People', type: 'table' },
-				{ schema: 'dbo', name: 'Parent', type: 'table' },
-				{ schema: 'dbo', name: 'PeopleView', type: 'view' }
-			]
-		});
+		await loadInstanceObjects(p, [instanceObject('Table', 'dbo', 'People'), instanceObject('Table', 'dbo', 'Parent'), instanceObject('View', 'dbo', 'PeopleView')]);
 
 		// New table: starts with an auto increment primary key column.
 		await p.click('#dbNewTable');
@@ -450,7 +450,7 @@ suite('e2e: the Data Browser tab', function () {
 
 		// Alter an existing table: load its definition, edit columns and indexes.
 		await clearSent(p);
-		await p.click('#dbObjectList .db-object-item[data-name="People"]');
+		await p.click('#instanceTree .instance-row[data-name="dbo.People"]');
 		const openPeople = await waitSent(p, 'dataBrowserOpen');
 		await post(p, {
 			command: 'dataBrowserTable', requestId: openPeople.requestId, database: 'Demo', schema: 'dbo', name: 'People',
@@ -543,5 +543,50 @@ suite('e2e: the Data Browser tab', function () {
 		assert.deepStrictEqual(p.errors, []);
 		check.done();
 	});
-});
 
+	test('dark: pending changes are kept, and the side panel leads where it says', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 860 });
+		await openTab(p);
+		await post(p, { command: 'databasesLoaded', databases: ['Demo', 'Other'], currentDatabase: 'Demo' });
+		await loadInstanceObjects(p, INSTANCE_OBJECTS.concat([instanceObject('Procedure', 'dbo', 'usp_Load')]));
+		await clearSent(p);
+		await p.click('#instanceTree .instance-row[data-name="dbo.People"]');
+		const openReq = await waitSent(p, 'dataBrowserOpen');
+		await post(p, {
+			command: 'dataBrowserTable', requestId: openReq.requestId, database: 'Demo', schema: 'dbo', name: 'People',
+			meta: PEOPLE_META, rows: PEOPLE_ROWS, totalRows: 2, offset: 0, limit: 100, search: ''
+		});
+		await p.dblclick('tr[data-row-id="r1"] td.db-cell[data-col-index="1"]');
+		await p.keyboard.type('Kept');
+		await p.keyboard.press('Enter');
+
+		// Another database: the staged change stays, and its database is named.
+		await p.selectOption('#databaseSelect', 'Other');
+		await p.waitForTimeout(100);
+		check((await p.textContent('#dbGenerateSql')).includes('Generate SQL (1)'), 'the pending change survives a database change');
+		check((await p.textContent('#dbTableMeta')).startsWith('Demo · '), 'the database of the table is named');
+		await clearSent(p);
+		await p.click('#dbGenerateSql');
+		check((await waitSent(p, 'dataBrowserPreview')).database === 'Demo', 'the script is asked for the database of the table');
+		await p.keyboard.press('Escape');
+		await p.evaluate(() => { document.getElementById('dbPreviewModal').hidden = true; window.dataBrowserManager.pendingRequest = null; });
+
+		// A .sql file picked in the side panel shows in the Query tab.
+		await post(p, { command: 'sqlFileOpened', path: 'C:/x/a.sql', name: 'a.sql', content: 'SELECT 1', encoding: 'utf8', eol: 'lf' });
+		check(await p.evaluate(() => document.getElementById('queryTab').classList.contains('active')), 'opening a file leads to the Query tab');
+
+		// "Show details" of a table means the details, even from the Data tab.
+		await p.click('[data-tab="dataBrowser"]');
+		await post(p, { command: 'instanceDatabases', databases: ['Demo'] });
+		await p.evaluate(() => { window.instanceTree.expanded.add('db:Demo'); window.instanceTree.expanded.add('grp:Demo:Table'); });
+		await post(p, { command: 'instanceObjects', database: 'Demo', objects: INSTANCE_OBJECTS });
+		await p.click('#instanceTree .instance-row[data-name="dbo.Orders"]', { button: 'right' });
+		await p.click('.script-menu-item:has-text("Show details")');
+		check(await p.evaluate(() => document.getElementById('explorerTab').classList.contains('active')), 'Show details leads to the Explorer');
+
+		assert.deepStrictEqual(p.errors, []);
+		check.done();
+	});
+
+});

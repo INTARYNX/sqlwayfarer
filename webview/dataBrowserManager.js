@@ -41,12 +41,8 @@ class DataBrowserManager {
     constructor() {
         const byId = id => document.getElementById(id);
         this.el = {
-            objectSearch: byId('dbObjectSearch'),
-            refreshObjects: byId('dbRefreshObjects'),
             newTable: byId('dbNewTable'),
             designTable: byId('dbDesignTable'),
-            objectCount: byId('dbObjectCount'),
-            objectList: byId('dbObjectList'),
             tableTitle: byId('dbTableTitle'),
             tableMeta: byId('dbTableMeta'),
             searchInput: byId('dbSearchInput'),
@@ -92,10 +88,6 @@ class DataBrowserManager {
             designerClose: byId('dbDesignerClose')
         };
 
-        this.objects = [];
-        this.objectsDatabase = null;
-        this.objectsLoaded = false;
-        this.objectsLoading = false;
         this.table = null;            // metadata of the open table/view
         this.rows = [];               // loaded rows of the current page: { id, cells }
         this.loadedById = new Map();
@@ -124,7 +116,6 @@ class DataBrowserManager {
         this.statusTimer = null;
 
         this.initEventListeners();
-        this.renderObjectList();
         this.renderToolbar();
         this.renderGrid();
     }
@@ -179,14 +170,8 @@ class DataBrowserManager {
     // === Event wiring =======================================================
 
     initEventListeners() {
-        this.el.objectSearch.addEventListener('input', () => this.renderObjectList());
-        this.el.refreshObjects.addEventListener('click', () => this.requestObjects(true));
         this.el.newTable.addEventListener('click', () => this.openDesignerNew());
         this.el.designTable.addEventListener('click', () => this.openDesignerExisting());
-        this.el.objectList.addEventListener('click', event => {
-            const item = event.target.closest('.db-object-item');
-            if (item) this.openObject(item.dataset.schema, item.dataset.name, item.dataset.type);
-        });
 
         this.el.searchInput.addEventListener('input', () => this.onSearchInput());
         this.el.searchInput.addEventListener('keydown', event => {
@@ -257,83 +242,22 @@ class DataBrowserManager {
         }
     }
 
-    // === Table and view list ================================================
-
-    requestObjects(force) {
-        const database = appState.currentDatabase || null;
-        if (!database) {
-            this.objects = [];
-            this.objectsDatabase = null;
-            this.objectsLoaded = false;
-            this.objectsLoading = false;
-            this.renderObjectList();
-            return;
-        }
-        if (!force && this.objectsDatabase === database && (this.objectsLoading || this.objectsLoaded)) return;
-        this.objectsDatabase = database;
-        this.objectsLoading = true;
-        this.objectsLoaded = false;
-        this.objects = [];
-        this.renderObjectList();
-        vscode.postMessage({ command: 'dataBrowserObjects', database });
-    }
-
-    onObjects(message) {
-        if (!message || message.database !== this.objectsDatabase) return;
-        if (message.database !== (appState.currentDatabase || null)) return;
-        this.objectsLoading = false;
-        this.objectsLoaded = true;
-        this.objects = Array.isArray(message.objects) ? message.objects : [];
-        this.renderObjectList();
-    }
-
-    renderObjectList() {
-        const database = appState.currentDatabase || null;
-        const filter = (this.el.objectSearch.value || '').trim().toLowerCase();
-        if (this.objectsLoading) {
-            this.el.objectCount.textContent = '';
-            this.el.objectList.innerHTML = '<p class="db-side-placeholder">Loading tables and views…</p>';
-            return;
-        }
-        if (!database) {
-            this.el.objectCount.textContent = '';
-            this.el.objectList.innerHTML = '<p class="db-side-placeholder">Select a database in the toolbar first.</p>';
-            return;
-        }
-        if (!this.objectsLoaded) {
-            this.el.objectCount.textContent = '';
-            this.el.objectList.innerHTML = '<p class="db-side-placeholder">Open this tab or refresh the list to load its tables and views.</p>';
-            return;
-        }
-        if (this.objects.length === 0) {
-            this.el.objectCount.textContent = '';
-            this.el.objectList.innerHTML = '<p class="db-side-placeholder">No tables or views in this database.</p>';
-            return;
-        }
-        const matching = this.objects.filter(object => !filter || `${object.schema}.${object.name}`.toLowerCase().includes(filter));
-        this.el.objectCount.textContent = `${matching.length} of ${this.objects.length}`;
-        if (matching.length === 0) {
-            this.el.objectList.innerHTML = '<p class="db-side-placeholder">No table or view matches the filter.</p>';
-            return;
-        }
-        this.el.objectList.innerHTML = matching.map(object => {
-            const current = this.table && this.table.database === database && this.table.schema === object.schema && this.table.name === object.name;
-            const icon = object.type === 'view' ? 'codicon-eye' : 'codicon-table';
-            const label = `${object.type === 'view' ? 'View' : 'Table'} ${object.schema}.${object.name}`;
-            return `<button type="button" class="db-object-item${current ? ' active' : ''}" data-schema="${dbEscape(object.schema)}" data-name="${dbEscape(object.name)}" data-type="${dbEscape(object.type)}" title="${dbEscape(label)}"><i class="codicon ${icon}"></i><span class="db-object-name">${dbEscape(object.schema)}.${dbEscape(object.name)}</span></button>`;
-        }).join('');
-    }
-
     // === Opening an object and reading pages ================================
+    // Tables and views are picked in the shared side panel (its Instance view).
 
-    openObject(schema, name, type) {
-        const database = appState.currentDatabase || null;
+    openObject(database, schema, name, type) {
+        database = database || appState.currentDatabase || null;
         if (!database) { this.setStatus('Select a database in the toolbar first.', 'error'); return; }
         if (this.tableLoading || (this.pendingRequest && this.pendingRequest.kind === 'open')) return;
         if (this.editor) this.commitEdit();
+        if (this.table && this.table.database === database && this.table.schema === schema && this.table.name === name) return;
         if (this.pendingCount() > 0) {
             this.setStatus('Revert the pending changes before opening another table.', 'error');
             return;
+        }
+        // A table of another database: the database selector follows it.
+        if (database !== appState.currentDatabase && window.explorerManager) {
+            window.explorerManager.switchToDatabase(database);
         }
         this.closeTable();
         const requestId = ++this.requestSeq;
@@ -343,7 +267,6 @@ class DataBrowserManager {
             columns: [], key: [], editable: false, readOnlyReason: '', loading: true
         };
         this.tableLoading = true;
-        this.renderObjectList();
         this.renderToolbar();
         this.renderGrid();
         this.setStatus('Loading…', '');
@@ -389,7 +312,6 @@ class DataBrowserManager {
         this.selectedRows.clear();
         this.rowAnchor = null;
         this.active = this.rows.length ? { rowId: this.rows[0].id, colIndex: 0 } : null;
-        this.renderObjectList();
         this.renderToolbar();
         this.renderGrid();
         this.setStatus('', '');
@@ -443,7 +365,6 @@ class DataBrowserManager {
         this.el.searchInput.value = '';
         this.el.previewModal.hidden = true;
         this.requestSeq++;
-        this.renderObjectList();
         this.renderToolbar();
         this.renderGrid();
     }
@@ -452,33 +373,29 @@ class DataBrowserManager {
 
     onActivated() {
         this.renderToolbar();
-        if (appState.isConnected && appState.currentDatabase) {
-            if (this.objectsDatabase !== appState.currentDatabase && !this.objectsLoading) this.requestObjects(false);
-            else this.renderObjectList();
-        } else {
-            this.renderObjectList();
+        // The shared side panel opens on its Instance view, where the tables
+        // and views are picked.
+        if (window.queryFileManager && window.queryFileManager.showDataBrowserPanel) {
+            window.queryFileManager.showDataBrowserPanel();
         }
     }
 
     onDatabaseChanged() {
-        const wasOpen = !!this.table;
-        this.objects = [];
-        this.objectsDatabase = null;
-        this.objectsLoaded = false;
-        this.objectsLoading = false;
-        this.el.objectSearch.value = '';
-        this.closeTable();
+        if (this.editor) this.commitEdit();
         this.discardDesigner();
-        if (wasOpen) this.setStatus('The database changed: pick a table or a view.', '');
-        if (appState.activeTab === 'dataBrowser' && appState.isConnected && appState.currentDatabase) this.requestObjects(false);
+        // Staged changes are not thrown away by picking another database: the
+        // table stays, and everything it posts names its own database.
+        if (this.table && this.pendingCount() > 0) {
+            this.renderToolbar();
+            this.setStatus(`The pending changes on ${this.table.database}.${this.table.schema}.${this.table.name} are kept: generate their SQL or revert them.`, '');
+            return;
+        }
+        const wasOpen = !!this.table;
+        this.closeTable();
+        if (wasOpen) this.setStatus('The database changed: pick a table or a view in the side panel.', '');
     }
 
     reset() {
-        this.objects = [];
-        this.objectsDatabase = null;
-        this.objectsLoaded = false;
-        this.objectsLoading = false;
-        this.el.objectSearch.value = '';
         this.closeTable();
         this.discardDesigner();
         this.setStatus('', '');
@@ -495,7 +412,7 @@ class DataBrowserManager {
 
         this.el.tableTitle.textContent = meta ? `${meta.schema}.${meta.name}` : 'Pick a table or a view';
         this.el.tableMeta.textContent = meta
-            ? `${meta.type === 'view' ? 'View' : 'Table'} · ${meta.key && meta.key.length ? `Key: ${meta.key.join(', ')}` : 'No key'}`
+            ? `${meta.database && meta.database !== appState.currentDatabase ? meta.database + ' · ' : ''}${meta.type === 'view' ? 'View' : 'Table'} · ${meta.key && meta.key.length ? `Key: ${meta.key.join(', ')}` : 'No key'}`
             : '';
         this.el.readOnlyNotice.hidden = !meta || meta.editable !== false || !meta.readOnlyReason;
         this.el.readOnlyNotice.textContent = meta && meta.editable === false ? (meta.readOnlyReason || 'This object is read-only.') : '';
@@ -1199,6 +1116,32 @@ class DataBrowserManager {
     // shown in the preview dialog with Copy SQL and Open in query tab; there is
     // no Run button.
 
+    // The referenced tables offered by the foreign key editor come from the
+    // shared side panel's instance tree, which already lists the objects of
+    // the database the designer works on.
+    designerTables(database) {
+        const tree = window.instanceTree;
+        const objects = tree && tree.objects ? tree.objects.get(database) : null;
+        if (!Array.isArray(objects)) return [];
+        return objects
+            .filter(object => object.object_type === 'Table')
+            .map(object => ({ schema: object.schema_name || 'dbo', name: object.object_name }));
+    }
+
+    ensureDesignerTables(database) {
+        const tree = window.instanceTree;
+        if (!tree || !tree.objects) return;
+        if (!Array.isArray(tree.objects.get(database))) tree.refreshDatabase(database);
+    }
+
+    // The instance tree finished reading a database: the foreign key picker
+    // follows when it is the one the designer works on.
+    onInstanceObjects(database) {
+        if (this.designer && this.designer.database === database && this.designer.newForeignKeys.length > 0) {
+            this.renderDesignerForeignKeys();
+        }
+    }
+
     openDesignerNew() {
         const database = appState.currentDatabase || null;
         if (!database) { this.setStatus('Select a database in the toolbar first.', 'error'); return; }
@@ -1220,6 +1163,7 @@ class DataBrowserManager {
             generating: false,
             error: ''
         };
+        this.ensureDesignerTables(database);
         this.renderDesigner();
         this.el.designerModal.hidden = false;
         this.el.designerName.focus();
@@ -1284,6 +1228,7 @@ class DataBrowserManager {
             generating: false,
             error: ''
         };
+        this.ensureDesignerTables(message.database);
         this.renderDesigner();
         this.el.designerModal.hidden = false;
         this.setStatus('', '');
@@ -1663,7 +1608,7 @@ class DataBrowserManager {
             });
             container.appendChild(item);
         }
-        const tables = this.objects.filter(object => object.type === 'table');
+        const tables = this.designerTables(d.database);
         for (const fk of d.newForeignKeys) {
             const item = document.createElement('div');
             item.className = 'db-designer-item';
@@ -1937,13 +1882,6 @@ class DataBrowserManager {
 
     onError(message) {
         const action = message.action;
-        if (action === 'objects') {
-            this.objectsLoading = false;
-            this.objectsLoaded = false;
-            this.renderObjectList();
-            this.setStatus(message.message, 'error');
-            return;
-        }
         if (action === 'designerLoad') {
             if (this.designerLoadRequest && this.designerLoadRequest.requestId === message.requestId) {
                 this.designerLoadRequest = null;
@@ -2001,7 +1939,6 @@ class DataBrowserManager {
             this.offset = 0;
             this.active = null;
             this.selectedRows.clear();
-            this.renderObjectList();
             this.renderToolbar();
             this.renderGrid();
             this.setStatus(message.message, 'error');

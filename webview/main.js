@@ -386,10 +386,6 @@ class MessageHandler {
                 if (window.agentManager) window.agentManager.onOptionsResult(message);
                 break;
 
-            case 'dataBrowserObjects':
-                if (window.dataBrowserManager) window.dataBrowserManager.onObjects(message);
-                break;
-
             case 'dataBrowserTable':
                 if (window.dataBrowserManager) window.dataBrowserManager.onTable(message);
                 break;

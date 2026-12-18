@@ -114,15 +114,7 @@ function formatValue(value) {
     return String(value);
 }
 
-// === Reading: table list, metadata, pages ===================================
-
-const LIST_OBJECTS_SQL = `
-    SELECT s.name AS schema_name, o.name AS object_name, RTRIM(o.type) AS object_type
-    FROM sys.objects o
-    JOIN sys.schemas s ON s.schema_id = o.schema_id
-    WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0
-    ORDER BY CASE WHEN o.type = 'U' THEN 0 ELSE 1 END, s.name, o.name
-`;
+// === Reading: metadata, pages ===============================================
 
 const FIND_OBJECT_SQL = `
     SELECT o.object_id AS object_id, RTRIM(o.type) AS object_type
@@ -438,7 +430,7 @@ function buildChangeScript(meta, changes, { database = '', now = new Date() } = 
 
 module.exports = {
     PAGE_SIZE, MAX_PAGE_SIZE,
-    LIST_OBJECTS_SQL, FIND_OBJECT_SQL, OBJECT_COLUMNS_SQL, OBJECT_KEYS_SQL,
+    FIND_OBJECT_SQL, OBJECT_COLUMNS_SQL, OBJECT_KEYS_SQL,
     baseType, formatColumnType, columnEditable, isStringType, isSearchableColumn, readOnlyColumnReason,
     selectExpression, formatValue, tableRef, escapeLike, buildSearch, buildCountQuery, buildPageQuery, resolvePageSize,
     literalFromText, buildChangeScript, keyPredicate, GUARD_UPDATE, GUARD_DELETE
