@@ -13,9 +13,9 @@ suite('Management catalogue', () => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 36, P2: 58, P3: 30 });
-		assert.strictEqual(actions.length, 124);
-		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
+		assert.deepStrictEqual(byPriority, { P1: 37, P2: 59, P3: 30 });
+		assert.strictEqual(actions.length, 126);
+		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'availability', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
 	test('the inventory is complete, deadlocks, health, Query Store and index advice included', () => {
@@ -126,7 +126,7 @@ suite('Management catalogue', () => {
 
 	test('the actions Azure SQL Database cannot run are flagged, and the risky options are opt-in', () => {
 		const flagged = [...actionById.values()].filter(action => action.notOnAzureSql).map(action => action.id);
-		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S21', 'S18', 'S19', 'S20', 'S10', 'S12', 'S15', 'S17', 'S22', 'S23', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25', 'SEC18']);
+		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S21', 'S18', 'S19', 'S20', 'S10', 'S12', 'S15', 'S17', 'S22', 'S23', 'HA1', 'HA2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25', 'SEC18']);
 		for (const id of ['B7', 'B8']) {
 			const replace = actionById.get(id).params.find(param => param.name === 'replace');
 			assert.deepStrictEqual(replace.options, ['NO', 'YES'], id);
@@ -254,9 +254,9 @@ suite('Management views', () => {
 			assert.ok(groups.every(group => group.actions.length > 0), mode + ' has an empty group');
 		}
 		assert.deepStrictEqual(groupActions('object', MANAGEMENT_GROUPS, MANAGEMENT_CATEGORIES).map(group => group.id),
-			['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
+			['server', 'availability', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 		assert.deepStrictEqual(groupActions('anything else', MANAGEMENT_GROUPS, MANAGEMENT_CATEGORIES).map(group => group.id),
-			['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
+			['server', 'availability', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
 	test('by type the reports and the scripts are apart; by category what an action is for decides', () => {

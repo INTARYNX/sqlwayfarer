@@ -412,7 +412,7 @@ suite('Management reports', () => {
 	});
 
 	test('the reports of the instance catalog and msdb say so on Azure SQL Database, and run elsewhere', async () => {
-		for (const id of ['S2', 'S3', 'B9', 'B11']) {
+		for (const id of ['S2', 'S3', 'B9', 'B11', 'S22', 'HA1', 'HA2']) {
 			const azure = setup();
 			const original = azure.connection.executeQuery;
 			azure.connection.executeQuery = async (sql, params) => sql.includes("SERVERPROPERTY('EngineEdition')")

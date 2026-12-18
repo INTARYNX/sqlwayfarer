@@ -6,6 +6,7 @@ const { readRecentChanges, buildRecentChangesQuery } = require('./recentChanges'
 const { setFromHeader, planRestores, buildRestoreScript } = require('./backupPlanner');
 const diagnostics = require('./managementDiagnostics');
 const security = require('./managementSecurity');
+const availability = require('./managementAvailability');
 
 const {
     cleanRows,
@@ -26,7 +27,7 @@ const {
 // SERVERPROPERTY('EngineEdition') of Azure SQL Database.
 const AZURE_SQL_DATABASE = 5;
 // The reports that read sys.master_files or msdb.
-const INSTANCE_ONLY_REPORTS = new Set(['S2', 'S3', 'B9', 'B11', 'B21', 'B25', 'S22']);
+const INSTANCE_ONLY_REPORTS = new Set(['S2', 'S3', 'B9', 'B11', 'B21', 'B25', 'S22', 'HA1', 'HA2']);
 
 // === Backup folder (B21) ====================================================
 // The files of a folder, the way xp_dirtree lists them: a row per entry, depth first,
@@ -275,6 +276,7 @@ ORDER BY bs.backup_finish_date`;
         const p = params || {};
         if (diagnostics.DIAGNOSTIC_REPORTS.has(action)) return diagnostics.run(this, action, database, p);
         if (security.SECURITY_REPORTS.has(action)) return security.run(this, action, database, p);
+        if (availability.AVAILABILITY_REPORTS.has(action)) return availability.run(this, action, database, p);
         if (INSTANCE_ONLY_REPORTS.has(action)) await this.requireInstance(`Report ${action}`);
         switch (action) {
             // === Server =========================================================

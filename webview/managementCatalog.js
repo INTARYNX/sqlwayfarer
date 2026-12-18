@@ -80,6 +80,14 @@ const MANAGEMENT_GROUPS = [
         ]
     },
     {
+        id: 'availability',
+        label: 'High availability',
+        actions: [
+            { id: 'HA1', notOnAzureSql: true, label: 'Availability groups', kind: 'report', priority: 'P1', description: 'Always On dashboard: availability groups and their health, replicas with role, state and synchronization, database replicas with queues and lag, and listeners.' },
+            { id: 'HA2', notOnAzureSql: true, label: 'Log shipping', kind: 'report', priority: 'P2', description: 'Log shipping monitor: primary and secondary databases with their last backup, copy and restore, latency, thresholds and the recent monitor errors.' }
+        ]
+    },
+    {
         id: 'database',
         label: 'Database',
         actions: [
@@ -646,7 +654,7 @@ const MANAGEMENT_CATEGORIES = [
 
 const CATEGORY_MEMBERS = {
     config: ['S1', 'S5', 'S6', 'S9', 'S18', 'S19', 'S20', 'S22', 'S23', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
-    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S21', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'I11', 'M10'],
+    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S21', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'I11', 'M10', 'HA1', 'HA2'],
     backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21', 'B25'],
     maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'B26', 'B27', 'B28', 'V6', 'P7']
 };
