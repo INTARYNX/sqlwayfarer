@@ -526,3 +526,18 @@ suite('DataBrowserHandlers: table designer', () => {
 		assert.strictEqual(h.calls.length, 0, 'nothing runs');
 	});
 });
+
+suite('DataBrowserHandlers: the structure of the open table', () => {
+	test('an alias type says the arguments of its system type', async () => {
+		const columns = [
+			DEFAULT_COLUMNS[0],
+			{ name: 'Price', data_type: 'Price', base_type: 'decimal', max_length: 9, precision: 10, scale: 2, is_nullable: true, is_identity: false, is_computed: false }
+		];
+		const h = harness({ columns, pageRows: [{ c0: 1, c1: '10.50' }] });
+		await h.handler.handleOpen('Demo', 'dbo', 'People', 1);
+		const price = h.posts[0].meta.columns[1];
+		assert.strictEqual(price.type, 'price');
+		assert.strictEqual(price.storageType, 'decimal(10,2)');
+	});
+
+});

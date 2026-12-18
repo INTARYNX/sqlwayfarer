@@ -544,6 +544,73 @@ suite('e2e: the Data Browser tab', function () {
 		check.done();
 	});
 
+	test('light: typing a cell keeps it to its column type', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'light', { width: 1280, height: 860 });
+		await openTab(p);
+		await loadInstanceObjects(p, [instanceObject('Table', 'dbo', 'Typed')]);
+		const TYPED_META = {
+			database: 'Demo', schema: 'dbo', name: 'Typed', type: 'table',
+			columns: [
+				{ name: 'Id', type: 'int', baseType: 'int', nullable: false, identity: true, computed: false, editable: false, readOnlyReason: 'Identity column: assigned by the server.' },
+				{ name: 'Name', type: 'nvarchar(10)', baseType: 'nvarchar', nullable: true, identity: false, computed: false, editable: true, readOnlyReason: null },
+				{ name: 'Price', type: 'decimal(18,2)', baseType: 'decimal', nullable: true, identity: false, computed: false, editable: true, readOnlyReason: null },
+				{ name: 'Born', type: 'date', baseType: 'date', nullable: true, identity: false, computed: false, editable: true, readOnlyReason: null },
+				{ name: 'Ref', type: 'uniqueidentifier', baseType: 'uniqueidentifier', nullable: true, identity: false, computed: false, editable: true, readOnlyReason: null }
+			],
+			key: ['Id'], editable: true, readOnlyReason: null
+		};
+		const TYPED_ROWS = [{ id: 'r1', cells: ['1', 'Alpha', '10.50', '2000-01-01', null] }];
+		await clearSent(p);
+		await p.click('#instanceTree .instance-row[data-name="dbo.Typed"]');
+		const openReq = await waitSent(p, 'dataBrowserOpen');
+		await post(p, {
+			command: 'dataBrowserTable', requestId: openReq.requestId, database: 'Demo', schema: 'dbo', name: 'Typed',
+			meta: TYPED_META, rows: TYPED_ROWS, totalRows: 1, offset: 0, limit: 100, search: ''
+		});
+		await p.waitForSelector('#dbGridBody tr[data-row-id="r1"]');
+
+		// Decimal: letters are dropped and extra decimals are cut to the scale.
+		await p.dblclick('tr[data-row-id="r1"] td.db-cell[data-col-index="2"]');
+		const priceInput = await p.waitForSelector('#dbGridBody .db-cell-input');
+		check((await priceInput.getAttribute('inputmode')) === 'numeric', 'a decimal editor asks for a numeric keyboard');
+		await p.keyboard.type('1a2.345');
+		check((await priceInput.inputValue()) === '12.34', 'the decimal mask keeps the digits and two decimals');
+		await p.keyboard.press('Escape');
+
+		// Date: the digits become yyyy-mm-dd.
+		await p.click('tr[data-row-id="r1"] td.db-cell[data-col-index="3"]');
+		await p.keyboard.type('19991231');
+		const bornInput = await p.waitForSelector('#dbGridBody .db-cell-input');
+		check((await bornInput.inputValue()) === '1999-12-31', 'the date mask adds its dashes');
+		await p.keyboard.press('Enter');
+		check((await p.textContent('tr[data-row-id="r1"] td.db-cell[data-col-index="3"]')).trim() === '1999-12-31', 'the masked date is committed');
+
+		// GUID: the dashes come with the hex digits and only hex is kept.
+		await p.click('tr[data-row-id="r1"] td.db-cell[data-col-index="4"]');
+		await p.keyboard.type('a1b2c3d4e5f60718293a4b5c6d7e8f90');
+		const refInput = await p.waitForSelector('#dbGridBody .db-cell-input');
+		check((await refInput.inputValue()) === 'a1b2c3d4-e5f6-0718-293a-4b5c6d7e8f90', 'the GUID mask inserts its dashes');
+		await p.keyboard.press('Escape');
+
+		// A character the mask refuses does not even open the editor.
+		await p.click('tr[data-row-id="r1"] td.db-cell[data-col-index="2"]');
+		await p.keyboard.type('x');
+		await p.waitForTimeout(100);
+		check(await p.locator('#dbGridBody .db-cell-input').count() === 0, 'a letter does not open a decimal editor');
+		check((await p.textContent('tr[data-row-id="r1"] td.db-cell[data-col-index="2"]')).trim() === '10.50', 'the decimal value is untouched');
+
+		// Text: stop at the declared length.
+		await p.dblclick('tr[data-row-id="r1"] td.db-cell[data-col-index="1"]');
+		const nameInput = await p.waitForSelector('#dbGridBody .db-cell-input');
+		await p.keyboard.type('ABCDEFGHIJKLMNOP');
+		check((await nameInput.inputValue()) === 'ABCDEFGHIJ', 'a text cell stops at nvarchar(10)');
+		await p.keyboard.press('Escape');
+
+		assert.deepStrictEqual(p.errors, []);
+		check.done();
+	});
+
 	test('dark: pending changes are kept, and the side panel leads where it says', async () => {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 860 });

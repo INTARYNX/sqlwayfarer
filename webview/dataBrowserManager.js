@@ -32,6 +32,248 @@ const DB_DESIGNER_TYPE_DEFAULTS = {
 const DB_DESIGNER_INTEGER_TYPES = new Set(['bigint', 'int', 'smallint', 'tinyint']);
 const DB_DESIGNER_ACTIONS = ['NO ACTION', 'CASCADE', 'SET NULL', 'SET DEFAULT'];
 
+// === Input masks ============================================================
+// A cell is kept to the shape its SQL type accepts while it is typed: digits
+// for an integer, yyyy-mm-dd for a date, 0x hex for binary. The mask guides
+// the typing only; the extension validates the value again when the script is
+// generated (database/dataBrowser.js).
+
+const DB_INTEGER_DIGITS = { bigint: 19, int: 10, smallint: 5, tinyint: 3 };
+const DB_MONEY_SPECS = { money: { precision: 19, scale: 4 }, smallmoney: { precision: 10, scale: 4 } };
+const DB_NUMERIC_INPUTS = new Set(['integer', 'decimal', 'float', 'bit', 'date', 'time', 'datetime', 'datetimeoffset']);
+
+function dbColumnType(column) {
+    const text = String(column && (column.baseType || column.type) || '').trim().toLowerCase();
+    const match = /^[a-z_][a-z0-9_]*/.exec(text);
+    return match ? match[0] : text;
+}
+
+// The arguments of the type: 'decimal(18,2)' -> ['18', '2']. Read from the
+// system type when it is given: an alias type's name carries none.
+function dbTypeArguments(column) {
+    const match = /\(([^)]*)\)/.exec(String(column && (column.storageType || column.type) || ''));
+    return match ? match[1].split(',').map(part => part.trim()) : [];
+}
+
+function dbTypeNumber(column, index, fallback) {
+    const arg = dbTypeArguments(column)[index];
+    return arg !== undefined && /^\d+$/.test(arg) ? Number(arg) : fallback;
+}
+
+// What the cell of a column accepts while it is typed, or null for free text.
+function dbMaskForColumn(column) {
+    if (!column) return null;
+    const type = dbColumnType(column);
+    const declared = String(column.type || '');
+    if (DB_STRING_TYPES.has(type)) {
+        if (type === 'sysname') return { kind: 'text', maxLength: 128 };
+        if (type === 'text' || type === 'ntext') return null;
+        const arg = dbTypeArguments(column)[0];
+        if (arg === undefined || !/^\d+$/.test(arg)) return null;
+        return { kind: 'text', maxLength: Number(arg) };
+    }
+    if (Object.prototype.hasOwnProperty.call(DB_INTEGER_DIGITS, type)) {
+        return {
+            kind: 'integer',
+            signed: type !== 'tinyint',
+            maxDigits: DB_INTEGER_DIGITS[type],
+            hint: type === 'tinyint' ? '0 to 255' : type + ' whole number'
+        };
+    }
+    if (type === 'decimal' || type === 'numeric') {
+        const precision = dbTypeNumber(column, 0, 18);
+        const scale = dbTypeNumber(column, 1, 0);
+        return { kind: 'decimal', scale, intDigits: Math.max(0, precision - scale), hint: declared || type };
+    }
+    if (Object.prototype.hasOwnProperty.call(DB_MONEY_SPECS, type)) {
+        const spec = DB_MONEY_SPECS[type];
+        return { kind: 'decimal', scale: spec.scale, intDigits: spec.precision - spec.scale, hint: declared || type };
+    }
+    if (type === 'float' || type === 'real') return { kind: 'float', hint: 'A number, such as 12.5 or 1e-3' };
+    if (type === 'bit') return { kind: 'bit', hint: '0 or 1' };
+    if (type === 'date') return { kind: 'date', hint: 'yyyy-mm-dd' };
+    if (type === 'time') {
+        const scale = dbTypeNumber(column, 0, 7);
+        return { kind: 'time', scale, hint: 'hh:mm:ss' + (scale > 0 ? '.fff' : '') };
+    }
+    if (type === 'datetime' || type === 'datetime2' || type === 'smalldatetime') {
+        const scale = type === 'datetime' ? 3 : type === 'smalldatetime' ? 0 : dbTypeNumber(column, 0, 7);
+        return { kind: 'datetime', scale, hint: 'yyyy-mm-ddThh:mm:ss' + (scale > 0 ? '.fff' : '') };
+    }
+    if (type === 'datetimeoffset') {
+        const scale = dbTypeNumber(column, 0, 7);
+        return { kind: 'datetimeoffset', scale, hint: 'yyyy-mm-ddThh:mm:ss' + (scale > 0 ? '.fff' : '') + '+hh:mm' };
+    }
+    if (type === 'uniqueidentifier') return { kind: 'guid', hint: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx' };
+    if (type === 'binary' || type === 'varbinary' || type === 'image') {
+        let maxBytes = null;
+        if (type !== 'image') {
+            const arg = dbTypeArguments(column)[0];
+            if (arg !== undefined && /^\d+$/.test(arg)) maxBytes = Number(arg);
+        }
+        return { kind: 'hex', maxBytes, hint: maxBytes === null ? '0x hex digits' : '0x hex digits (up to ' + maxBytes + ' bytes)' };
+    }
+    return null;
+}
+
+function dbDateFromDigits(digits) {
+    let out = digits.slice(0, 4);
+    if (digits.length > 4) out += '-' + digits.slice(4, 6);
+    if (digits.length > 6) out += '-' + digits.slice(6, 8);
+    return out;
+}
+
+function dbDateTimeFromDigits(digits, scale) {
+    let out = dbDateFromDigits(digits);
+    if (digits.length > 8) out += 'T' + digits.slice(8, 10);
+    if (digits.length > 10) out += ':' + digits.slice(10, 12);
+    if (digits.length > 12) out += ':' + digits.slice(12, 14);
+    if (digits.length > 14) out += '.' + digits.slice(14, 14 + scale);
+    return out;
+}
+
+function dbDateTimeOffsetFromText(text, scale) {
+    const baseMax = 14 + scale;
+    let digits = '';
+    let offset = '';
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (digits.length >= 14 && (ch === '+' || ch === '-' || ch === 'Z' || ch === 'z')) {
+            offset = text.slice(i);
+            break;
+        }
+        if (digits.length >= baseMax) {
+            offset += ch;
+            continue;
+        }
+        if (ch >= '0' && ch <= '9') digits += ch;
+    }
+    let out = dbDateTimeFromDigits(digits, scale);
+    const trimmed = offset.trim();
+    if (/z/i.test(trimmed)) {
+        out += 'Z';
+    } else {
+        const sign = /[+-]/.exec(trimmed);
+        if (sign) {
+            const od = trimmed.slice(sign.index + 1).replace(/\D/g, '').slice(0, 4);
+            out += sign[0] + od.slice(0, 2);
+            if (od.length > 2) out += ':' + od.slice(2, 4);
+        }
+    }
+    return out;
+}
+
+// Keeps typed text to the mask: a character the mask rejects is dropped, and
+// the separators a date, a time or a GUID needs are inserted as digits come.
+function dbApplyMask(mask, value) {
+    const text = String(value == null ? '' : value);
+    if (!mask) return text;
+    switch (mask.kind) {
+        case 'text':
+            return mask.maxLength == null ? text : Array.from(text).slice(0, mask.maxLength).join('');
+        case 'integer': {
+            const negative = !!mask.signed && /^\s*-/.test(text);
+            const digits = text.replace(/\D/g, '').slice(0, mask.maxDigits);
+            return (negative ? '-' : '') + digits;
+        }
+        case 'decimal': {
+            const negative = /^\s*-/.test(text);
+            const body = text.replace(/^\s*-/, '');
+            const dot = body.indexOf('.');
+            const whole = (dot === -1 ? body : body.slice(0, dot)).replace(/\D/g, '').slice(0, mask.intDigits);
+            const hasDot = mask.scale > 0 && dot !== -1;
+            const fraction = hasDot ? body.slice(dot + 1).replace(/\D/g, '').slice(0, mask.scale) : '';
+            return (negative ? '-' : '') + whole + (hasDot ? '.' + fraction : '');
+        }
+        case 'float': {
+            const negative = /^\s*-/.test(text);
+            const body = text.replace(/^\s*-/, '');
+            const eIndex = body.search(/[eE]/);
+            const mantissaText = eIndex === -1 ? body : body.slice(0, eIndex);
+            let dot = false;
+            let mantissa = '';
+            for (const ch of mantissaText) {
+                if (ch >= '0' && ch <= '9') mantissa += ch;
+                else if (ch === '.' && !dot) { dot = true; mantissa += ch; }
+            }
+            let out = (negative ? '-' : '') + mantissa;
+            if (eIndex === -1) return out;
+            let sign = '';
+            let exponent = '';
+            for (const ch of body.slice(eIndex + 1)) {
+                if ((ch === '+' || ch === '-') && sign === '' && exponent === '') sign = ch;
+                else if (ch >= '0' && ch <= '9') exponent += ch;
+            }
+            return out + 'e' + sign + exponent;
+        }
+        case 'bit': {
+            const trimmed = text.trim();
+            if (/^true$/i.test(trimmed)) return '1';
+            if (/^false$/i.test(trimmed)) return '0';
+            const match = /^[01]/.exec(trimmed);
+            return match ? match[0] : '';
+        }
+        case 'date':
+            return dbDateFromDigits(text.replace(/\D/g, '').slice(0, 8));
+        case 'time': {
+            const digits = text.replace(/\D/g, '').slice(0, 6 + mask.scale);
+            let out = digits.slice(0, 2);
+            if (digits.length > 2) out += ':' + digits.slice(2, 4);
+            if (digits.length > 4) out += ':' + digits.slice(4, 6);
+            if (digits.length > 6) out += '.' + digits.slice(6, 6 + mask.scale);
+            return out;
+        }
+        case 'datetime':
+            return dbDateTimeFromDigits(text.replace(/\D/g, '').slice(0, 14 + mask.scale), mask.scale);
+        case 'datetimeoffset':
+            return dbDateTimeOffsetFromText(text, mask.scale);
+        case 'guid': {
+            const hex = text.replace(/[^0-9a-fA-F]/g, '').slice(0, 32);
+            let out = hex.slice(0, 8);
+            if (hex.length > 8) out += '-' + hex.slice(8, 12);
+            if (hex.length > 12) out += '-' + hex.slice(12, 16);
+            if (hex.length > 16) out += '-' + hex.slice(16, 20);
+            if (hex.length > 20) out += '-' + hex.slice(20, 32);
+            return out;
+        }
+        case 'hex': {
+            // A lone 0 may be the start of a typed "0x": left as it is.
+            if (text.trim() === '0') return '0';
+            const prefixed = /^\s*0[xX]/.test(text);
+            let digits = text.replace(/^\s*0[xX]/, '').replace(/[^0-9a-fA-F]/g, '');
+            if (mask.maxBytes != null) digits = digits.slice(0, mask.maxBytes * 2);
+            if (digits === '' && !prefixed) return '';
+            return '0x' + digits;
+        }
+        default:
+            return text;
+    }
+}
+
+// What is left of a text once the separators a mask inserts or moves are
+// taken out: what the user typed.
+function dbSignificant(mask, text) {
+    if (mask.kind === 'text') return text;
+    if (mask.kind === 'date' || mask.kind === 'time' || mask.kind === 'datetime' || mask.kind === 'datetimeoffset') {
+        return text.replace(/\D/g, '');
+    }
+    return text.replace(/[^0-9a-zA-Z]/g, '');
+}
+
+// What the field shows after an edit, and where the caret goes. `raw` and
+// `caret` are the field as the edit left it, `previous` what it showed before.
+// An insertion that would push characters already typed off the end of a full
+// field is refused.
+function dbMaskEdit(mask, raw, caret, previous) {
+    const tail = raw.slice(caret);
+    const value = dbApplyMask(mask, raw);
+    if (!dbSignificant(mask, value).endsWith(dbSignificant(mask, tail))) {
+        return { value: previous, caret: Math.max(0, previous.length - tail.length) };
+    }
+    if (!tail) return { value, caret: value.length };
+    return { value, caret: Math.min(value.length, dbApplyMask(mask, raw.slice(0, caret)).length) };
+}
+
 // The Data Browser tab: a spreadsheet-like view of one table or view. Rows
 // are read a page at a time and searched on the server; edits are staged in
 // the page (changed cells, rows marked for deletion, new rows) and never sent
@@ -793,13 +1035,38 @@ class DataBrowserManager {
             placeholder = value === null ? 'NULL' : '';
         }
 
+        const mask = dbMaskForColumn(column);
+        let startText = initialText !== undefined ? initialText : currentText;
+        if (mask && initialText !== undefined) {
+            startText = dbApplyMask(mask, startText);
+            // The first typed character is not accepted by the mask: stay on the grid.
+            if (startText === '') return;
+        }
+
         const input = document.createElement('input');
         input.type = 'text';
         input.className = 'db-cell-input';
         input.spellcheck = false;
         input.autocomplete = 'off';
-        input.value = initialText !== undefined ? initialText : currentText;
+        input.value = startText;
+        if (mask && mask.hint) {
+            input.title = 'Format: ' + mask.hint;
+            if (DB_NUMERIC_INPUTS.has(mask.kind)) input.inputMode = 'numeric';
+            if (!placeholder) placeholder = mask.hint;
+        }
         input.placeholder = placeholder;
+        if (mask) {
+            let accepted = input.value;
+            input.addEventListener('input', () => {
+                const raw = input.value;
+                const caret = input.selectionStart === null ? raw.length : input.selectionStart;
+                const next = dbMaskEdit(mask, raw, caret, accepted);
+                accepted = next.value;
+                if (next.value === raw) return;
+                input.value = next.value;
+                input.setSelectionRange(next.caret, next.caret);
+            });
+        }
         input.addEventListener('keydown', event => this.onEditorKeyDown(event));
         input.addEventListener('blur', () => {
             if (this.editor && this.editor.input === input) this.commitEdit();
@@ -1967,5 +2234,5 @@ class DataBrowserManager {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { DataBrowserManager, dbEscape };
+    module.exports = { DataBrowserManager, dbEscape, dbMaskForColumn, dbApplyMask, dbMaskEdit };
 }

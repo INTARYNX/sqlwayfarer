@@ -61,10 +61,14 @@ class DataBrowserHandlers {
         const cols = await this._connectionManager.executeQueryInDatabase(database, OBJECT_COLUMNS_SQL, { objectId });
         const columns = (cols.recordset || []).map(row => {
             const dataType = String(row.data_type || '');
+            const baseType = String(row.base_type || dataType).toLowerCase();
             const column = {
                 name: row.name,
                 type: formatColumnType(dataType, row.max_length, row.precision, row.scale),
-                baseType: String(row.base_type || dataType).toLowerCase(),
+                // The system type with its arguments: the declared type of an
+                // alias type (dbo.Price) does not say them.
+                storageType: formatColumnType(baseType, row.max_length, row.precision, row.scale),
+                baseType,
                 nullable: !!row.is_nullable,
                 identity: !!row.is_identity,
                 computed: !!row.is_computed
@@ -117,7 +121,7 @@ class DataBrowserHandlers {
         return {
             database: meta.database, schema: meta.schema, name: meta.name, type: meta.type,
             columns: meta.columns.map(column => ({
-                name: column.name, type: column.type, baseType: column.baseType,
+                name: column.name, type: column.type, storageType: column.storageType, baseType: column.baseType,
                 nullable: column.nullable, identity: column.identity, computed: column.computed,
                 editable: column.editable, readOnlyReason: column.readOnlyReason
             })),
