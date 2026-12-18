@@ -2,7 +2,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { prepareSqlcmd, preprocessSqlcmd } = require('../database/sqlcmd');
+const { prepareSqlcmd, preprocessSqlcmd, MAX_INCLUDE_BYTES } = require('../database/sqlcmd');
 
 function tempDir() {
 	return fs.mkdtempSync(path.join(os.tmpdir(), 'wayfarer-sqlcmd-'));
@@ -166,5 +166,97 @@ suite('SQLCMD preprocessing', () => {
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test(':on error applies to the batch it stands in, wherever it is written', async () => {
+		for (const script of [
+			':on error exit\nSELECT 1',
+			'\n:on error exit\nSELECT 1',
+			'-- a comment\n:on error exit\nSELECT 1',
+			'GO\n\n:on error exit\nSELECT 1',
+			'GO\n:on error exit\nSELECT 1'
+		]) {
+			const r = await prepareSqlcmd(script, {});
+			assert.strictEqual(r.ok, true, script);
+			assert.deepStrictEqual(r.batches.map(b => b.onError), ['exit'], script);
+		}
+	});
+
+	test(':on error still attaches to the batches that follow', async () => {
+		const r = await prepareSqlcmd('\n:on error exit\nSELECT 1\nGO\nSELECT 2', {});
+		assert.strictEqual(r.ok, true);
+		assert.deepStrictEqual(r.batches.map(b => b.onError), ['exit', 'exit']);
+	});
+
+	test(':on error written after the statements of a batch applies to the next ones', async () => {
+		const r = await prepareSqlcmd('SELECT 1\n:on error exit\nGO\nSELECT 2', {});
+		assert.strictEqual(r.ok, true);
+		assert.deepStrictEqual(r.batches.map(b => b.onError), ['ignore', 'exit']);
+	});
+
+	test(':r reads a file of the folder of the script', async () => {
+		const dir = tempDir();
+		try {
+			fs.writeFileSync(path.join(dir, 'child.sql'), 'SELECT 1', 'utf8');
+			const r = await prepareSqlcmd(':r child.sql', { baseDir: dir });
+			assert.strictEqual(r.ok, true);
+			assert.ok(r.text.includes('SELECT 1'));
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test(':r refuses a file outside the folder of the script', async () => {
+		const dir = tempDir();
+		const outside = tempDir();
+		try {
+			const secret = path.join(outside, 'secret.sql');
+			fs.writeFileSync(secret, 'SELECT 1', 'utf8');
+			const r = await prepareSqlcmd(`:r "${secret}"`, { baseDir: dir });
+			assert.strictEqual(r.ok, false);
+			assert.strictEqual(r.error.line, 1);
+			assert.ok(r.error.message.includes('must be inside the folder of the script or of a workspace folder'), r.error.message);
+			// A file of the folder above the script is refused as well.
+			fs.mkdirSync(path.join(dir, 'sub'));
+			fs.writeFileSync(path.join(dir, 'secret.sql'), 'SELECT 1', 'utf8');
+			const above = await prepareSqlcmd(':r ../secret.sql', { baseDir: path.join(dir, 'sub') });
+			assert.strictEqual(above.ok, false);
+			assert.ok(above.error.message.includes('must be inside the folder of the script'), above.error.message);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+			fs.rmSync(outside, { recursive: true, force: true });
+		}
+	});
+
+	test(':r reads a file of a workspace folder', async () => {
+		const dir = tempDir();
+		const workspace = tempDir();
+		try {
+			const shared = path.join(workspace, 'shared.sql');
+			fs.writeFileSync(shared, 'SELECT 1', 'utf8');
+			const r = await prepareSqlcmd(`:r "${shared}"`, { baseDir: dir, workspaceFolders: [workspace] });
+			assert.strictEqual(r.ok, true);
+			assert.ok(r.text.includes('SELECT 1'));
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+			fs.rmSync(workspace, { recursive: true, force: true });
+		}
+	});
+
+	test(':r refuses a file above the size cap', async () => {
+		const dir = tempDir();
+		try {
+			fs.writeFileSync(path.join(dir, 'big.sql'), 'x'.repeat(4096), 'utf8');
+			const r = await prepareSqlcmd(':r big.sql', { baseDir: dir, maxIncludeBytes: 1024 });
+			assert.strictEqual(r.ok, false);
+			assert.strictEqual(r.error.line, 1);
+			assert.ok(r.error.message.includes('is larger than'), r.error.message);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test('the size cap of an included file is 5 MB', () => {
+		assert.strictEqual(MAX_INCLUDE_BYTES, 5 * 1024 * 1024);
 	});
 });

@@ -19,7 +19,9 @@ const { splitBatches } = require('./sqlBatches');
 //   $(Name)                  - substitute a variable, case-insensitive
 //   :r <file>                - include a script file, relative to the script
 //                              that names it (or the workspace folder when
-//                              the script is an unsaved draft)
+//                              the script is an unsaved draft). Only a file
+//                              of the folder of the script, or of a
+//                              workspace folder, may be included.
 //   :on error exit|ignore    - stop the script after a failing batch, or keep
 //                              going (ignore is the default, as in sqlcmd)
 // Every other directive (:connect, :!!, :out, :xml, ...) is rejected with a
@@ -31,6 +33,9 @@ const { splitBatches } = require('./sqlBatches');
 const VARIABLE_RE = /\$\(([^()\s]+)\)/g;
 const DIRECTIVE_LINE_RE = /^[ \t]*:/;
 const MAX_INCLUDE_DEPTH = 16;
+// The size of a file :r may pull in: a script is not a way to read a whole
+// disk into a query.
+const MAX_INCLUDE_BYTES = 5 * 1024 * 1024;
 
 // === Directive arguments ===
 //
@@ -101,6 +106,42 @@ function substituteVariables(text, variables) {
     return missing === null ? { text: out } : { error: missing };
 }
 
+// === Included files ===
+//
+// :r may only read a file inside the folder of the script that names it, or
+// inside one of the workspace folders: a script never pulls in a file from
+// anywhere else on the disk. A file above the size cap is refused too.
+
+// A workspace folder is a path, or a VS Code folder ({ uri: { fsPath } }).
+function folderPath(folder) {
+    if (folder && typeof folder === 'object') return folder.uri ? folder.uri.fsPath : '';
+    return String(folder || '');
+}
+
+// True when the file is inside the folder.
+function isInsideFolder(folder, target) {
+    const relative = path.relative(folder, target);
+    if (relative === '' || path.isAbsolute(relative)) return false;
+    return relative !== '..' && !relative.startsWith('..' + path.sep);
+}
+
+// The size of a file, or null when it cannot be told.
+async function fileSize(file) {
+    try {
+        const stats = await fs.promises.stat(file);
+        return stats.size;
+    } catch {
+        return null;
+    }
+}
+
+// A size, as it is written.
+function formatSize(bytes) {
+    if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
+    if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+    return `${bytes} bytes`;
+}
+
 // === Script preprocessing ===
 //
 // Reads the script line by line, resolving directives and variables in order
@@ -111,12 +152,20 @@ function substituteVariables(text, variables) {
 async function preprocessSqlcmd(script, options = {}) {
     const readFile = options.readFile || (file => fs.promises.readFile(file, 'utf8'));
     const maxIncludeDepth = options.maxIncludeDepth || MAX_INCLUDE_DEPTH;
+    const maxIncludeBytes = options.maxIncludeBytes || MAX_INCLUDE_BYTES;
     const variables = new Map();
     const lines = [];
     const onErrorChanges = [];
     const sourcePath = options.sourcePath ? path.resolve(options.sourcePath) : null;
     const startDir = options.baseDir || (sourcePath ? path.dirname(sourcePath) : process.cwd());
     const startStack = sourcePath ? [sourcePath] : [];
+    // The workspace folders a script may pull a file from. The caller knows
+    // them (options.workspaceFolders); without them only the folder of the
+    // script itself is allowed.
+    const workspaceFolders = (options.workspaceFolders || [])
+        .map(folderPath)
+        .filter(Boolean)
+        .map(folder => path.resolve(folder));
 
     async function processText(text, file, currentDir, stack) {
         const clean = text.charAt(0) === '\uFEFF' ? text.slice(1) : text;
@@ -148,17 +197,31 @@ async function preprocessSqlcmd(script, options = {}) {
                     }
                     const target = expanded.text;
                     const resolved = path.isAbsolute(target) ? path.resolve(target) : path.resolve(currentDir, target);
+                    // Only the folder of the script that names the file, and
+                    // the workspace folders, may be read.
+                    if (!workspaceFolders.some(folder => isInsideFolder(folder, resolved)) && !isInsideFolder(currentDir, resolved)) {
+                        return directiveError(`The file for :r must be inside the folder of the script or of a workspace folder: '${target}'.`, lineNo, file);
+                    }
                     if (stack.includes(resolved)) {
                         return directiveError(`Circular :r include of '${target}'.`, lineNo, file);
                     }
                     if (stack.length >= maxIncludeDepth) {
                         return directiveError(`:r includes are nested more than ${maxIncludeDepth} levels deep.`, lineNo, file);
                     }
+                    // The size is checked before the file is read, so a huge
+                    // one is never pulled into the query.
+                    const size = options.readFile ? null : await fileSize(resolved);
+                    if (size !== null && size > maxIncludeBytes) {
+                        return directiveError(`The file for :r is larger than ${formatSize(maxIncludeBytes)}: '${target}'.`, lineNo, file);
+                    }
                     let content;
                     try {
                         content = await readFile(resolved);
                     } catch {
                         return directiveError(`Cannot open file for :r: '${target}'.`, lineNo, file);
+                    }
+                    if (Buffer.byteLength(String(content), 'utf8') > maxIncludeBytes) {
+                        return directiveError(`The file for :r is larger than ${formatSize(maxIncludeBytes)}: '${target}'.`, lineNo, file);
                     }
                     const nested = await processText(String(content), resolved, path.dirname(resolved), [...stack, resolved]);
                     if (!nested.ok) return nested;
@@ -199,17 +262,47 @@ async function preprocessSqlcmd(script, options = {}) {
 // each batch the :on error mode in force where it begins (ignore by default,
 // like SQLCMD itself and like the extension has always behaved).
 
+// The line of the first statement of a batch: the blank lines and the
+// comments in front of it are part of the batch, but a directive among them
+// still applies to it.
+function firstStatementLine(batch) {
+    const lines = String(batch.sql).split(/\r\n|\n|\r/);
+    let inComment = false;
+    for (let i = 0; i < lines.length; i++) {
+        let text = lines[i].trim();
+        if (inComment) {
+            const end = text.indexOf('*/');
+            if (end === -1) continue;
+            inComment = false;
+            text = text.slice(end + 2).trim();
+        }
+        if (text === '' || text.startsWith('--')) continue;
+        if (text.startsWith('/*')) {
+            const end = text.indexOf('*/', 2);
+            if (end === -1) { inComment = true; continue; }
+            text = text.slice(end + 2).trim();
+            if (text === '') continue;
+        }
+        return batch.startLine + i;
+    }
+    return batch.startLine;
+}
+
 async function prepareSqlcmd(script, options = {}) {
     const processed = await preprocessSqlcmd(script, options);
     if (!processed.ok) return processed;
     const batches = splitBatches(processed.text).map(batch => {
+        // The mode in force when the batch begins applies to it: the one of
+        // the batches before it, and the directives inside the batch, before
+        // its first statement.
+        const limit = firstStatementLine(batch);
         let onError = 'ignore';
         for (const change of processed.onErrorChanges) {
-            if (change.line <= batch.startLine) onError = change.mode;
+            if (change.line <= limit) onError = change.mode;
         }
         return { ...batch, onError };
     });
     return { ok: true, text: processed.text, batches, origins: processed.origins };
 }
 
-module.exports = { preprocessSqlcmd, prepareSqlcmd, substituteVariables, MAX_INCLUDE_DEPTH };
+module.exports = { preprocessSqlcmd, prepareSqlcmd, substituteVariables, MAX_INCLUDE_DEPTH, MAX_INCLUDE_BYTES };

@@ -844,7 +844,10 @@ class QueryHandlers {
         } else if (vscode.workspace && Array.isArray(vscode.workspace.workspaceFolders) && vscode.workspace.workspaceFolders.length > 0) {
             baseDir = vscode.workspace.workspaceFolders[0].uri.fsPath;
         }
-        return prepareSqlcmd(query, { baseDir, sourcePath });
+        const workspaceFolders = vscode.workspace && Array.isArray(vscode.workspace.workspaceFolders)
+            ? vscode.workspace.workspaceFolders.map(folder => folder.uri.fsPath)
+            : [];
+        return prepareSqlcmd(query, { baseDir, sourcePath, workspaceFolders });
     }
 
     _formatSqlcmdError(error) {
