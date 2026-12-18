@@ -4,11 +4,11 @@ const { planConnectionImport, toSavedConnection, mergeIntoExisting, groupPath, u
 const entry = (name, extra = {}) => Object.assign({ name, server: `${name.toLowerCase()}-sql`, port: '', group: '' }, extra);
 
 suite('connection import', () => {
-	test('an entry becomes a saved connection: Windows by default, no password, the group kept', () => {
+	test('an entry becomes a saved connection: Windows, encrypted, certificate trusted, no password, the group kept', () => {
 		const config = toSavedConnection(entry('ERP', { group: 'Production', port: '14330' }), 'ERP');
 		assert.deepStrictEqual(config, {
 			name: 'ERP', useConnectionString: false, authType: 'windows', server: 'erp-sql', port: '14330', database: '',
-			username: '', encrypt: false, trustServerCertificate: true, group: 'Production'
+			username: '', encrypt: true, trustServerCertificate: true, group: 'Production'
 		});
 		assert.ok(!('password' in config));
 	});
@@ -43,13 +43,20 @@ suite('connection import', () => {
 		assert.deepStrictEqual(planConnectionImport([], []), []);
 	});
 
-	test('a host that requires encryption starts encrypted with a valid certificate; any other starts as the form does', () => {
+	test('every imported connection starts encrypted with the certificate trusted, Azure included', () => {
 		const azure = toSavedConnection(entry('Az', { server: 'contoso.database.windows.net', authType: 'sql', username: 'u' }), 'Az');
-		assert.deepStrictEqual([azure.encrypt, azure.trustServerCertificate], [true, false]);
+		assert.deepStrictEqual([azure.encrypt, azure.trustServerCertificate], [true, true]);
 		const local = toSavedConnection(entry('L'), 'L');
-		assert.deepStrictEqual([local.encrypt, local.trustServerCertificate], [false, true]);
-		const said = toSavedConnection(entry('S', { server: 'x.database.windows.net', encrypt: false, trustServerCertificate: true }), 'S');
-		assert.deepStrictEqual([said.encrypt, said.trustServerCertificate], [false, true]);
+		assert.deepStrictEqual([local.encrypt, local.trustServerCertificate], [true, true]);
+		const legacy = toSavedConnection(entry('Old', { server: 'old-sql\\PROD' }), 'Old');
+		assert.deepStrictEqual([legacy.encrypt, legacy.trustServerCertificate], [true, true]);
+	});
+
+	test('an entry that says it is not encrypted, or does not trust the certificate, keeps it', () => {
+		const said = toSavedConnection(entry('S', { server: 'x.database.windows.net', encrypt: false, trustServerCertificate: false }), 'S');
+		assert.deepStrictEqual([said.encrypt, said.trustServerCertificate], [false, false]);
+		const trusted = toSavedConnection(entry('T', { encrypt: true, trustServerCertificate: true }), 'T');
+		assert.deepStrictEqual([trusted.encrypt, trusted.trustServerCertificate], [true, true]);
 	});
 
 	test('over a connection of the same name, what the entry does not say stays as the user saved it', () => {

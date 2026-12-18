@@ -55,6 +55,9 @@ suite('connection import into the real storage', () => {
 		const all = Object.fromEntries(reloaded.getSavedConnections().map(c => [c.name, c]));
 		assert.deepStrictEqual(Object.keys(all).sort(), ['Azure', 'ERP', 'Local dev', 'Paris', 'Sandbox']);
 		assert.strictEqual(all.Paris.group, 'Production/Europe');
+		// A value the entry carries survives the round trip; a missing one is the default.
+		assert.deepStrictEqual([all.ERP.encrypt, all.ERP.trustServerCertificate], [true, false]);
+		assert.deepStrictEqual([all['Local dev'].encrypt, all['Local dev'].trustServerCertificate], [false, true]);
 		assert.deepStrictEqual([all.ERP.server, all.ERP.port, all.ERP.authType, all.ERP.username, all.ERP.database], ['erp-sql\\PROD', '14330', 'sql', 'svc_read', 'Erp']);
 		assert.deepStrictEqual([...context._secrets.keys()].filter(k => k.startsWith('sqlwayfarer.password.')), [], 'no password is stored');
 	});

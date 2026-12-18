@@ -23,9 +23,6 @@ function groupPath(names) {
     return names.map(name => String(name).replace(/\//g, '∕')).join('/');
 }
 
-// Azure hosts only take encrypted connections, with a certificate that is valid.
-const AZURE_HOST = /\.(?:database\.windows\.net|database\.usgovcloudapi\.net|database\.chinacloudapi\.cn|database\.cloudapi\.de|sql\.azuresynapse\.net)$/i;
-
 // The name a saved connection gets. Two entries with one name (the same name
 // in two groups) are told apart by their group, then by a number.
 function uniqueNames(entries) {
@@ -44,7 +41,6 @@ function uniqueNames(entries) {
 
 // The saved-connection shape of an entry.
 function toSavedConnection(entry, name) {
-    const azure = AZURE_HOST.test(String(entry.server).split(/[\\,]/)[0]);
     const config = {
         name,
         useConnectionString: false,
@@ -53,9 +49,11 @@ function toSavedConnection(entry, name) {
         port: entry.port || '',
         database: entry.database || '',
         username: entry.authType === 'sql' ? entry.username || '' : '',
-        // Not said: what the form starts with, except for hosts that require encryption.
-        encrypt: entry.encrypt !== undefined ? entry.encrypt : entry.authType === 'entra' || azure,
-        trustServerCertificate: entry.trustServerCertificate !== undefined ? entry.trustServerCertificate : !azure
+        // Not said: encrypted, with the certificate trusted - what the form
+        // starts with, the way SSMS opens a new connection. What the entry says
+        // stays as it is.
+        encrypt: entry.encrypt !== undefined ? entry.encrypt : true,
+        trustServerCertificate: entry.trustServerCertificate !== undefined ? entry.trustServerCertificate : true
     };
     if (entry.group) config.group = entry.group;
     return config;

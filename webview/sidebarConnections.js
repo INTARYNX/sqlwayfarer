@@ -280,7 +280,9 @@ class SidebarConnections {
         e.passwordInput.value = '';
         e.passwordInput.placeholder = connection ? 'Leave empty to use the saved password' : 'Password';
         e.productionCheckbox.checked = connection ? !!connection.production : false;
-        e.encryptCheckbox.checked = connection ? !!connection.encrypt : false;
+        // A connection that does not say otherwise starts encrypted, with its
+        // certificate trusted: what SSMS opens for a new connection.
+        e.encryptCheckbox.checked = connection ? connection.encrypt !== false : true;
         e.trustCertCheckbox.checked = connection ? connection.trustServerCertificate !== false : true;
     }
 
