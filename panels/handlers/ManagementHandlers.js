@@ -492,7 +492,7 @@ class ManagementHandlers {
         }
 
         // Server-level scripts: no database context needed.
-        if (['S6', 'S11', 'S18', 'S19', 'S20', 'SEC2', 'SEC3', 'SEC4', 'SEC12'].includes(action)) {
+        if (['S6', 'S11', 'S18', 'S19', 'S20', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12'].includes(action)) {
             return { script: buildManagementScript(action, database, p), database: null };
         }
 

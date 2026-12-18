@@ -386,6 +386,42 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
             const server = literal(required(p.name, 'Linked server'));
             return warning('drops the linked server and its login mappings.', `EXEC master.dbo.sp_dropserver @server = ${server}, @droplogins = N'droplogins';`);
         }
+        case 'S23': {
+            const profile = required(p.profileName, 'Profile name');
+            const account = required(p.accountName, 'Account name');
+            const email = required(p.emailAddress, 'Email address');
+            if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error('Email address must look like name@example.com.');
+            const displayName = text(p.displayName) || account;
+            const mailServer = required(p.mailServer, 'Mail server');
+            const port = optionalInteger(p.port, 'Port', 1, 65535) || 25;
+            const username = text(p.username);
+            const defaultProfile = choice(p.useDefaultProfile, 'Default profile', ['NO', 'YES'], 'NO') === 'YES';
+            const lines = [
+                warning('configures Database Mail on the server (msdb); review and run with sysadmin rights.',
+                    "EXEC sp_configure 'show advanced options', 1;\nRECONFIGURE;\nEXEC sp_configure 'Database Mail XPs', 1;\nRECONFIGURE;"),
+                `EXEC msdb.dbo.sysmail_add_profile_sp @profile_name = ${literal(profile)}, @description = N'SQL Wayfarer';`
+            ];
+            const accountArgs = [
+                `@account_name = ${literal(account)}`,
+                `@email_address = ${literal(email)}`,
+                `@display_name = ${literal(displayName)}`,
+                `@mailserver_name = ${literal(mailServer)}`,
+                `@port = ${port}`
+            ];
+            if (username) {
+                accountArgs.push(`@username = ${literal(username)}`);
+                accountArgs.push("@password = N'<replace with the password>'");
+            }
+            lines.push(`EXEC msdb.dbo.sysmail_add_account_sp ${accountArgs.join(', ')};`);
+            lines.push(`EXEC msdb.dbo.sysmail_add_profileaccount_sp @profile_name = ${literal(profile)}, @account_name = ${literal(account)}, @sequence_number = 1;`);
+            if (defaultProfile) {
+                lines.push('-- Make the profile the default one for the public role.');
+                lines.push(`EXEC msdb.dbo.sysmail_add_principalprofile_sp @principal_name = N'public', @profile_name = ${literal(profile)}, @is_default = 1;`);
+            }
+            lines.push('-- Send a test message once you have replaced the password placeholder (if any):');
+            lines.push("EXEC msdb.dbo.sp_send_dbmail @profile_name = " + literal(profile) + ", @recipients = N'you@example.com', @subject = N'Database Mail test', @body = N'It works.';");
+            return lines.join('\n');
+        }
         case 'B26': {
             const db = databaseName(database);
             const kind = choice(p.kind, 'File kind', ['DATA', 'LOG'], 'DATA');

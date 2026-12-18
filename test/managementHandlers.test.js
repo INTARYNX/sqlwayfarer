@@ -49,6 +49,12 @@ function paramsFor(action) {
 		indexName: 'IX_Orders_Date',
 		statisticName: 'IX_Orders_Date',
 		samplePercent: '25',
+		profileName: 'Default Profile',
+		accountName: 'MailAccount',
+		emailAddress: 'sql@example.com',
+		displayName: 'SQL Server',
+		mailServer: 'smtp.example.com',
+		username: '',
 		logicalName: 'Demo_log',
 		targetSizeMb: '100',
 		targetPercent: '25',
@@ -428,6 +434,28 @@ suite('Management reports', () => {
 		assert.ok(!('truncated' in small.last().report.sections[0]));
 	});
 
+	test('S22 reads the Database Mail profiles, accounts, configuration and log from msdb', async () => {
+		const { handlers, last, connection } = setup();
+		const original = connection.executeQuery;
+		connection.executeQuery = async (sql, params) => {
+			if (sql.includes("name = 'Database Mail XPs'")) return { recordset: [{ xps_enabled: 1 }] };
+			if (sql.includes('FROM msdb.dbo.sysmail_profile p')) return { recordset: [{ profile_name: 'Default Profile', description: '', accounts: 'MailAccount' }] };
+			if (sql.includes('FROM msdb.dbo.sysmail_account a')) return { recordset: [{ account_name: 'MailAccount', email_address: 'sql@example.com', mail_server: 'smtp.example.com', port: 25 }] };
+			if (sql.includes('FROM msdb.dbo.sysmail_configuration')) return { recordset: [{ paramname: 'AccountRetryAttempts', paramvalue: '5' }] };
+			if (sql.includes('FROM msdb.dbo.sysmail_log l')) return { recordset: [{ event_type: 1, description: 'Started' }] };
+			return original(sql, params);
+		};
+		await handlers.handleReport('S22', null, {}, 1);
+		const report = last().report;
+		assert.ok(!last().error, last().error);
+		assert.deepStrictEqual(report.sections.map(part => part.title), ['Profiles', 'Accounts and mail servers', 'Configuration', 'Recent log']);
+		assert.strictEqual(report.sections[0].rows[0].profile_name, 'Default Profile');
+		assert.ok(report.note.includes('Database Mail XPs is enabled'));
+		assert.ok(report.note.includes('1 profile and 1 account'));
+		assert.ok(report.sql.includes('FROM msdb.dbo.sysmail_account a'));
+		assert.ok(connection.executed.every(query => query.database === null));
+	});
+
 	test('B9 reads backup metadata with bound parameters and formats the rows', async () => {
 		const { handlers, last, connection } = setup();
 		const path = "C:\\b\\it's.bak";
@@ -735,7 +763,7 @@ suite('Management scripts', () => {
 	});
 
 	test('database-naming and server scripts carry no USE database, database-scoped ones do', async () => {
-		const noUse = new Set(['S6', 'S11', 'S18', 'S19', 'S20', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'B28', 'M4', 'M6', 'M7', 'M8']);
+		const noUse = new Set(['S6', 'S11', 'S18', 'S19', 'S20', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'B28', 'M4', 'M6', 'M7', 'M8']);
 		for (const action of ACTIONS.filter(item => item.kind === 'script')) {
 			const { handlers, last } = setup();
 			await handlers.handleScript(action.id, 'Demo', paramsFor(action));
@@ -747,7 +775,7 @@ suite('Management scripts', () => {
 	});
 
 	test('server-wide scripts and the restores do not need a selected database', async () => {
-		const withoutDatabase = ['S6', 'S11', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B7', 'B8', 'B10', 'B15', 'M7'];
+		const withoutDatabase = ['S6', 'S11', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B7', 'B8', 'B10', 'B15', 'M7'];
 		for (const id of withoutDatabase) {
 			const { handlers, last } = setup();
 			await handlers.handleScript(id, null, paramsFor(BY_ID.get(id)));
@@ -840,6 +868,26 @@ suite('Management scripts', () => {
 		assert.ok(message.script.includes('-- SQL Wayfarer: full script of the database Demo'));
 		assert.ok(connection.batches.some(batch => String(batch).startsWith('USE [Demo];')));
 		assert.strictEqual(connection.releases, 1);
+	});
+
+	test('S23 scripts the Database Mail profile, its account and the XPs, without a database context', async () => {
+		const { handlers, last } = setup();
+		await handlers.handleScript('S23', null, paramsFor(BY_ID.get('S23')));
+		const message = last();
+		assert.ok(!message.error, message.message);
+		assert.ok(!('database' in message));
+		assert.ok(message.script.includes("EXEC sp_configure 'Database Mail XPs', 1;"));
+		assert.ok(message.script.includes("sysmail_add_profile_sp @profile_name = N'Default Profile'"));
+		assert.ok(message.script.includes("sysmail_add_account_sp @account_name = N'MailAccount', @email_address = N'sql@example.com', @display_name = N'SQL Server', @mailserver_name = N'smtp.example.com', @port = 25;"));
+		assert.ok(!message.script.includes('@username'));
+		assert.ok(!message.script.includes('principalprofile'));
+		const withLogin = setup();
+		await withLogin.handlers.handleScript('S23', null, { profileName: 'P', accountName: 'A', emailAddress: 'a@b.c', displayName: '', mailServer: 'smtp.x', port: '587', username: 'u', useDefaultProfile: 'YES' });
+		assert.ok(withLogin.last().script.includes("@username = N'u', @password = N'<replace with the password>'"));
+		assert.ok(withLogin.last().script.includes("sysmail_add_principalprofile_sp @principal_name = N'public', @profile_name = N'P', @is_default = 1;"));
+		const bad = setup();
+		await bad.handlers.handleScript('S23', null, { profileName: 'P', accountName: 'A', emailAddress: 'not-an-email', mailServer: 'smtp.x' });
+		assert.ok(/Email address must look like/.test(bad.last().message));
 	});
 
 	test('I5 builds the index from the sys.indexes metadata', async () => {

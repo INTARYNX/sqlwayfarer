@@ -26,7 +26,7 @@ const {
 // SERVERPROPERTY('EngineEdition') of Azure SQL Database.
 const AZURE_SQL_DATABASE = 5;
 // The reports that read sys.master_files or msdb.
-const INSTANCE_ONLY_REPORTS = new Set(['S2', 'S3', 'B9', 'B11', 'B21', 'B25']);
+const INSTANCE_ONLY_REPORTS = new Set(['S2', 'S3', 'B9', 'B11', 'B21', 'B25', 'S22']);
 
 // === Backup folder (B21) ====================================================
 // The files of a folder, the way xp_dirtree lists them: a row per entry, depth first,
@@ -467,6 +467,49 @@ FROM sys.servers WHERE is_linked = 1 ORDER BY name`;
                 return {
                     sections: [section('Linked servers', ['name', 'product', 'provider', 'data_source', 'catalog', 'collation_name', 'is_linked', 'is_data_access_enabled', 'is_collation_compatible'], rows)],
                     sql
+                };
+            }
+
+            // === Server: Database Mail (msdb) ===================================
+            case 'S22': {
+                const xpsSql = "SELECT CAST(value_in_use AS int) AS xps_enabled FROM sys.configurations WHERE name = 'Database Mail XPs'";
+                const profilesSql = `SELECT p.name AS profile_name, p.description,
+       ISNULL(STUFF((SELECT ', ' + a.name
+                     FROM msdb.dbo.sysmail_profileaccount pa
+                     JOIN msdb.dbo.sysmail_account a ON a.account_id = pa.account_id
+                     WHERE pa.profile_id = p.profile_id
+                     ORDER BY pa.sequence_number
+                     FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS accounts,
+       CONVERT(varchar(19), p.last_mod_datetime, 120) AS last_modified
+FROM msdb.dbo.sysmail_profile p
+ORDER BY p.name`;
+                const accountsSql = `SELECT a.name AS account_name, a.email_address, a.display_name, a.replyto_address,
+       s.servername AS mail_server, s.port, s.username, s.enable_ssl, s.use_default_credentials, s.timeout
+FROM msdb.dbo.sysmail_account a
+LEFT JOIN msdb.dbo.sysmail_server s ON s.account_id = a.account_id
+ORDER BY a.name, s.servername`;
+                const configurationSql = `SELECT paramname, paramvalue, description
+FROM msdb.dbo.sysmail_configuration
+ORDER BY paramname`;
+                const logSql = `SELECT TOP (50) CONVERT(varchar(19), l.log_date, 120) AS log_date, l.event_type, l.mailitem_id, l.account_id, l.description
+FROM msdb.dbo.sysmail_log l
+ORDER BY l.log_date DESC, l.log_id DESC`;
+                const xps = await this.rows(null, xpsSql);
+                const profiles = await this.rows(null, profilesSql);
+                const accounts = await this.rows(null, accountsSql);
+                const configuration = await this.rows(null, configurationSql);
+                const log = await this.rows(null, logSql);
+                const enabled = xps[0] && Number(xps[0].xps_enabled) === 1;
+                return {
+                    sections: [
+                        section('Profiles', ['profile_name', 'description', 'accounts', 'last_modified'], profiles),
+                        section('Accounts and mail servers', ['account_name', 'email_address', 'display_name', 'replyto_address', 'mail_server', 'port', 'username', 'enable_ssl', 'use_default_credentials', 'timeout'], accounts),
+                        section('Configuration', ['paramname', 'paramvalue', 'description'], configuration),
+                        section('Recent log', ['log_date', 'event_type', 'mailitem_id', 'account_id', 'description'], log)
+                    ],
+                    sql: [xpsSql, profilesSql, accountsSql, configurationSql, logSql].join(';\n') + ';',
+                    note: (enabled ? 'Database Mail XPs is enabled on this server.' : 'Database Mail XPs is disabled: "Script Database Mail profile" enables it in its script.')
+                        + (profiles.length ? ` ${profiles.length} profile${profiles.length === 1 ? '' : 's'} and ${accounts.length} account${accounts.length === 1 ? '' : 's'}.` : ' No profile is configured yet.')
                 };
             }
 

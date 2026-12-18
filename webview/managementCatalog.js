@@ -65,7 +65,18 @@ const MANAGEMENT_GROUPS = [
             ] },
             { id: 'S15', notOnAzureSql: true, label: 'File I/O latency', kind: 'report', priority: 'P1', description: 'Reads, writes and average latency of every database file since the restart.' },
             { id: 'S16', label: 'Memory', kind: 'report', priority: 'P2', description: 'Operating system and SQL Server memory, page life expectancy, memory grants and the largest memory clerks.' },
-            { id: 'S17', notOnAzureSql: true, label: 'tempdb usage', kind: 'report', priority: 'P2', description: 'Space by kind (user objects, internal objects, version store), tempdb files and the sessions that hold space.' }
+            { id: 'S17', notOnAzureSql: true, label: 'tempdb usage', kind: 'report', priority: 'P2', description: 'Space by kind (user objects, internal objects, version store), tempdb files and the sessions that hold space.' },
+            { id: 'S22', notOnAzureSql: true, label: 'Database Mail', kind: 'report', priority: 'P2', description: 'Profiles, accounts, SMTP servers, settings and the recent log of Database Mail (msdb).' },
+            { id: 'S23', notOnAzureSql: true, label: 'Script Database Mail profile', kind: 'script', priority: 'P3', description: 'Enable Database Mail XPs, add a profile and an SMTP account (optional authentication), link them and optionally make the profile the default.', params: [
+                { name: 'profileName', label: 'Profile name', placeholder: 'Default Profile', required: true },
+                { name: 'accountName', label: 'Account name', placeholder: 'MailAccount', required: true },
+                { name: 'emailAddress', label: 'Reply-to address', placeholder: 'sql@example.com', required: true },
+                { name: 'displayName', label: 'Display name', placeholder: 'SQL Server (optional)' },
+                { name: 'mailServer', label: 'SMTP server', placeholder: 'smtp.example.com', required: true },
+                { name: 'port', label: 'Port', placeholder: '25', value: '25' },
+                { name: 'username', label: 'Username (optional)', placeholder: '(anonymous SMTP)' },
+                { name: 'useDefaultProfile', label: 'Default profile', type: 'select', value: 'NO', options: ['NO', 'YES'] }
+            ] },
         ]
     },
     {
@@ -520,6 +531,7 @@ const PARAM_CONTROLS = {
     'SEC10.permission': { type: 'select', source: 'objectPermissions', value: 'SELECT' },
     'SEC10.target': { type: 'select', source: 'objects' },
     'SEC10.principal': { type: 'select', source: 'databasePrincipals' },
+    'S23.port': { type: 'number', min: 1, max: 65535, step: 1, value: '25' },
     'S18.name': { mask: 'identifier' },
     'S18.remoteUser': { required: true, when: { param: 'auth', equals: ['SQL'] } },
     'S19.name': { type: 'select', source: 'linkedServers' },
@@ -624,7 +636,7 @@ const MANAGEMENT_CATEGORIES = [
 ];
 
 const CATEGORY_MEMBERS = {
-    config: ['S1', 'S5', 'S6', 'S9', 'S18', 'S19', 'S20', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
+    config: ['S1', 'S5', 'S6', 'S9', 'S18', 'S19', 'S20', 'S22', 'S23', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
     monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S21', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
     backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21', 'B25'],
     maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'B26', 'B27', 'B28', 'V6', 'P7']
