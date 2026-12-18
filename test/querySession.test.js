@@ -25,6 +25,20 @@ suite('QuerySession', () => {
 		assert.strictEqual(connection.released, false);
 	});
 
+	test('closing discards the connection when it can, instead of pooling its session state', async () => {
+		const log = [];
+		const connection = fakeConnection(log);
+		connection.discard = () => log.push('discard');
+		const session = new QuerySession({ acquireConnection: async () => connection });
+		assert.strictEqual(session.isOpen(), false);
+		await session.get();
+		assert.strictEqual(session.isOpen(), true);
+		await session.dispose();
+		assert.deepStrictEqual(log, ['rollback', 'discard']);
+		assert.strictEqual(connection.released, false);
+		assert.strictEqual(session.isOpen(), false);
+	});
+
 	test('no session, no transaction', async () => {
 		const session = new QuerySession({ acquireConnection: async () => fakeConnection([]) });
 		assert.strictEqual(await session.transactionCount(), 0);

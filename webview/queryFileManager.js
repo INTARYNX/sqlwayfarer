@@ -280,6 +280,20 @@ class QueryFileManager {
 
     _showResults(tab) {
         this.queryManager.restoreResultsView(tab.results || null);
+        // The Run and Cancel buttons and the transaction bar are the tab's too.
+        if (typeof this.queryManager.onTabShown === 'function') this.queryManager.onTabShown();
+    }
+
+    // The list of the open queries, and its button, say what goes on in the
+    // tabs that are not on screen: a transaction must not be forgotten there.
+    showTabMarks() {
+        const elsewhere = this.tabs.some(t => t.id !== this.activeTabId && this._tabStatus(t.id) === 'transaction');
+        this.queryTabsCount.classList.toggle('has-transaction', elsewhere);
+        if (this.tabsDropdown.classList.contains('visible')) this.renderTabsDropdown();
+    }
+
+    _tabStatus(id) {
+        return typeof this.queryManager.tabStatus === 'function' ? this.queryManager.tabStatus(id) : '';
     }
 
     cycleTab(step) {
@@ -370,13 +384,27 @@ class QueryFileManager {
             vscode.postMessage({ command: 'confirmDiscardChanges', name: tab.fileName || tab.draftLabel });
             return;
         }
-        this._removeTab(id);
+        this._closeSessionThenRemove(id);
     }
 
     onDiscardConfirmed(message) {
         const id = this._pendingCloseTabId;
         this._pendingCloseTabId = null;
-        if (id && message.discard) this._removeTab(id);
+        if (id && message.discard) this._closeSessionThenRemove(id);
+    }
+
+    // A tab that runs a query or holds a transaction is closed only once the
+    // extension has asked what to do with it (see onCloseQueryTabConfirmed).
+    _closeSessionThenRemove(id) {
+        if (typeof this.queryManager.tabHoldsWork === 'function' && this.queryManager.tabHoldsWork(id)) {
+            vscode.postMessage({ command: 'confirmCloseQueryTab', tabId: id });
+            return;
+        }
+        this._removeTab(id);
+    }
+
+    onCloseQueryTabConfirmed(message) {
+        this._removeTab(message.tabId);
     }
 
     _removeTab(id) {
@@ -385,6 +413,7 @@ class QueryFileManager {
         // A Query graph opened from this tab belongs to it, not to the Query
         // app tab in general - it closes along with it.
         if (window.footprintManager) window.footprintManager.onQueryTabClosed(id);
+        if (typeof this.queryManager.forgetTab === 'function') this.queryManager.forgetTab(id);
 
         this.tabs.splice(index, 1);
         if (this.tabs.length === 0) this.tabs.push(this._makeDraftTab());
@@ -841,6 +870,7 @@ class QueryFileManager {
         const active = this._activeTab();
         return this.tabs.every(t => {
             if (t.fileName) return false;
+            if (typeof this.queryManager.tabHoldsWork === 'function' && this.queryManager.tabHoldsWork(t.id)) return false;
             const content = t === active ? this.queryManager.getEditorContent() : (t.content || '');
             return content.trim() === '';
         });
@@ -878,9 +908,11 @@ class QueryFileManager {
             tab.database = typeof d === 'object' && d.database ? d.database : null;
             recovered.push(tab);
         }
+        if (typeof this.queryManager.forgetTab === 'function') this.tabs.forEach(t => this.queryManager.forgetTab(t.id));
         this.tabs = recovered;
         this.activeTabId = this.tabs[0].id;
         this.queryManager.loadEditorContent(this.tabs[0].content);
+        if (typeof this.queryManager.onTabShown === 'function') this.queryManager.onTabShown();
         // The query comes back with its database: now if the list is there, else
         // as soon as it arrives (see onDatabasesLoaded).
         this._pendingTabDatabase = true;
@@ -904,9 +936,9 @@ class QueryFileManager {
         this.queryTabsCount.hidden = this.tabs.length < 2;
         this.queryTabsCount.textContent = String(this.tabs.length);
         this.stateDot.title = this.activeTabLabel.title = 'Purple: draft, not in a file - orange: file with unsaved changes - blue: saved file';
-        if (this.tabsDropdown.classList.contains('visible')) this.renderTabsDropdown();
         this._markOpenFiles();
         this.updateSaveButtonState();
+        this.showTabMarks();
     }
 
     // Disabled whenever the active tab has nothing worth writing: an empty
@@ -947,6 +979,7 @@ class QueryFileManager {
                 + `data-qtab-id="${tab.id}" role="menuitemradio" title="${this.escapeHtml(preview)}">`
                 + `<span class="query-state-dot" data-query-state="${state}"></span>`
                 + `<span class="qtab-name">${this.escapeHtml(label)}</span>`
+                + (this._tabStatus(tab.id) ? `<span class="qtab-status ${this._tabStatus(tab.id)}">${this._tabStatus(tab.id)}</span>` : '')
                 + (tab.database ? `<span class="qtab-db" title="Database this query runs on">${this.escapeHtml(tab.database)}</span>` : '')
                 + `<span class="qtab-close" data-qtab-close="${tab.id}">×</span>`
                 + '</div>';

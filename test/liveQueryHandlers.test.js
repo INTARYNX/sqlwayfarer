@@ -45,6 +45,46 @@ suite('live SQL Server: running a query from the editor', function () {
 		await manager.dispose();
 	});
 
+	test('each query tab is a session of its own, past the ten connections a pool has by default', async () => {
+		const runIn = async (tabId, sqlText) => {
+			await handlers.handleExecuteQuery(DB, sqlText, 1000, false, tabId);
+			const reply = posts.filter(p => p.tabId === tabId && (p.command === 'queryResult' || p.command === 'queryError')).pop();
+			assert.strictEqual(reply.command, 'queryResult', reply.message);
+			return reply.resultSets[0] && reply.resultSets[0].rows[0];
+		};
+		const spids = [];
+		for (let tabId = 1; tabId <= 12; tabId++) spids.push((await runIn(tabId, 'SELECT @@SPID AS spid')).spid);
+		assert.strictEqual(new Set(spids).size, 12);
+		// The Explorer still gets a connection.
+		await manager.executeQuery('SELECT 1 AS one');
+
+		await runIn(1, 'CREATE TABLE dbo.PerTab (id int)');
+		// The temporary table is created outside the transaction: inside, its
+		// uncommitted row would block whoever reads the catalogue of tempdb.
+		await runIn(1, 'CREATE TABLE #per_tab_marker (i int)');
+		await runIn(1, 'BEGIN TRAN; INSERT dbo.PerTab VALUES (1)');
+		assert.strictEqual((await runIn(2, 'SELECT @@TRANCOUNT AS n, OBJECT_ID(\'tempdb..#per_tab_marker\') AS marker')).n, 0);
+
+		// A long query in one tab does not make the others wait.
+		const slow = handlers.handleExecuteQuery(DB, 'WAITFOR DELAY \'00:00:20\'', 10, false, 3);
+		const startedAt = Date.now();
+		await runIn(2, 'SELECT 1 AS one');
+		assert.ok(Date.now() - startedAt < 10000);
+		handlers.handleCancelQuery(3);
+		await slow;
+
+		const markers = 'SELECT COUNT(*) AS n FROM tempdb.sys.tables WHERE name LIKE \'#per[_]tab[_]marker%\'';
+		assert.strictEqual((await runIn(2, markers)).n, 1);
+
+		// Closing the tab rolls its transaction back, and its connection is not
+		// handed to anyone with what it held.
+		await handlers.handleCloseTab(1);
+		assert.strictEqual((await runIn(2, 'SELECT COUNT(*) AS n FROM dbo.PerTab')).n, 0);
+		await new Promise(resolve => setTimeout(resolve, 1000));
+		assert.strictEqual((await runIn(2, markers)).n, 0);
+		await handlers.closeSession('rollback');
+	});
+
 	test('a CREATE PROCEDURE, VIEW, FUNCTION or TRIGGER runs as the first statement of its batch', async () => {
 		await run('CREATE TABLE dbo.T (id int)');
 		for (const create of [

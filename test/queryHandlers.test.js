@@ -765,6 +765,132 @@ suite('QueryHandlers.splitTopLevelStatements', () => {
 			assert.ok(log.indexOf('cancel') !== -1 && log.indexOf('cancel') < log.indexOf('count'), log.join());
 		});
 
+		// One fake connection per acquire, so that each tab's one can be told apart.
+		// A batch starting with WAITFOR only ends when it is cancelled.
+		function tabsManager() {
+			const connections = [];
+			const acquireConnection = async () => {
+				const connection = { batches: [], count: 0, released: false };
+				connection.createRequest = () => {
+					const request = new FakeRequest(() => {});
+					const finish = request.query.bind(request);
+					request.query = sql => {
+						connection.batches.push(sql);
+						if (/^BEGIN TRAN/.test(sql)) connection.count++;
+						if (!/^WAITFOR/.test(sql)) return finish(sql);
+						return new Promise(resolve => { request.cancel = () => resolve(); });
+					};
+					return request;
+				};
+				connection.transactionCount = async () => connection.count;
+				connection.endTransaction = async () => { connection.count = 0; };
+				connection.release = () => { connection.released = true; };
+				connections.push(connection);
+				return connection;
+			};
+			return { manager: { acquireConnection }, connections };
+		}
+		const pause = () => new Promise(resolve => setTimeout(resolve, 30));
+		const tabHandlers = () => {
+			const posts = [];
+			const { manager, connections } = tabsManager();
+			return { posts, connections, handlers: new QueryHandlers(m => posts.push(m), manager, makeState()) };
+		};
+
+		test('each query tab has its own session: a running query does not block the other tabs', async () => {
+			const { posts, connections, handlers } = tabHandlers();
+			const slow = handlers.handleExecuteQuery('MyDb', 'WAITFOR DELAY \'00:10\'', 10, false, 1);
+			await pause();
+			await handlers.handleExecuteQuery('MyDb', 'SELECT 2', 10, false, 2);
+			assert.strictEqual(connections.length, 2);
+			assert.deepStrictEqual(posts.filter(p => p.command === 'queryResult').map(p => p.tabId), [2]);
+			assert.ok(!posts.some(p => p.command === 'queryError'), 'the second tab is not refused');
+
+			handlers.handleCancelQuery(2); // the other tab: nothing to cancel there
+			await pause();
+			assert.ok(!posts.some(p => p.command === 'queryError'));
+			handlers.handleCancelQuery(1);
+			await slow;
+			const cancelled = posts.find(p => p.command === 'queryError');
+			assert.strictEqual(cancelled.tabId, 1);
+			assert.strictEqual(cancelled.cancelled, true);
+		});
+
+		test('a transaction belongs to the tab that opened it, and ends from there', async () => {
+			const { posts, connections, handlers } = tabHandlers();
+			await handlers.handleExecuteQuery('MyDb', 'BEGIN TRAN', 10, false, 1);
+			await handlers.handleExecuteQuery('MyDb', 'SELECT 1', 10, false, 2);
+			const states = () => posts.filter(p => p.command === 'transactionState').map(p => [p.tabId, p.count]);
+			assert.deepStrictEqual(states(), [[1, 1], [2, 0]]);
+			assert.strictEqual(await handlers.openTransactions(), 1);
+
+			await handlers.handleEndTransaction('rollback', 2);
+			assert.strictEqual(connections[0].count, 1, 'the other tab does not end it');
+			await handlers.handleEndTransaction('rollback', 1);
+			assert.strictEqual(connections[0].count, 0);
+		});
+
+		test('closing a tab rolls back and gives up its session only', async () => {
+			const { connections, handlers } = tabHandlers();
+			await handlers.handleExecuteQuery('MyDb', 'BEGIN TRAN', 10, false, 1);
+			await handlers.handleExecuteQuery('MyDb', 'BEGIN TRAN', 10, false, 2);
+			await handlers.handleCloseTab(1);
+			assert.deepStrictEqual(connections.map(c => [c.count, c.released]), [[0, true], [1, false]]);
+			await handlers.handleCloseTab(99); // never ran anything
+		});
+
+		test('closing a tab with a transaction asks first, and keeps it open without an answer', async () => {
+			const { posts, connections, handlers } = tabHandlers();
+			await handlers.handleExecuteQuery('MyDb', 'BEGIN TRAN', 10, false, 1);
+			const confirmed = () => posts.filter(p => p.command === 'closeQueryTabConfirmed');
+
+			handlers._askCloseTransaction = async () => undefined;
+			await handlers.handleConfirmCloseTab(1);
+			assert.strictEqual(confirmed().length, 0);
+			assert.strictEqual(connections[0].count, 1);
+
+			handlers._askCloseTransaction = async () => 'commit';
+			await handlers.handleConfirmCloseTab(1);
+			assert.deepStrictEqual(confirmed().map(p => p.tabId), [1]);
+			assert.strictEqual(connections[0].count, 0);
+		});
+
+		test('closing a tab that runs a query asks first, then cancels it', async () => {
+			const { posts, handlers } = tabHandlers();
+			const slow = handlers.handleExecuteQuery('MyDb', 'WAITFOR DELAY \'00:10\'', 10, false, 1);
+			await pause();
+			handlers._confirmCloseRunning = async () => false;
+			await handlers.handleConfirmCloseTab(1);
+			assert.ok(!posts.some(p => p.command === 'closeQueryTabConfirmed' || p.command === 'queryError'));
+
+			handlers._confirmCloseRunning = async () => true;
+			await handlers.handleConfirmCloseTab(1);
+			await slow;
+			assert.ok(posts.some(p => p.command === 'closeQueryTabConfirmed' && p.tabId === 1));
+		});
+
+		test('a statement of the instance tree runs outside the tabs, on a connection it gives back', async () => {
+			const { connections, handlers } = tabHandlers();
+			await handlers.handleExecuteQuery('MyDb', 'BEGIN TRAN', 10, false, 1);
+			await handlers.runStatement('MyDb', 'DROP TABLE dbo.T;');
+			assert.strictEqual(connections.length, 2);
+			assert.strictEqual(connections[1].released, true);
+			assert.ok(connections[1].batches.every(b => !/BEGIN TRAN/.test(b)));
+		});
+
+		test('the number of tabs that hold a connection is limited', async () => {
+			const { posts, connections, handlers } = tabHandlers();
+			for (let id = 1; id <= 24; id++) await handlers.handleExecuteQuery('MyDb', 'SELECT 1', 10, false, id);
+			await handlers.handleExecuteQuery('MyDb', 'SELECT 1', 10, false, 25);
+			assert.strictEqual(connections.length, 24);
+			const error = posts.filter(p => p.command === 'queryError').pop();
+			assert.strictEqual(error.tabId, 25);
+			assert.ok(/Close one of them/.test(error.message), error.message);
+			await handlers.handleCloseTab(3);
+			await handlers.handleExecuteQuery('MyDb', 'SELECT 1', 10, false, 25);
+			assert.strictEqual(connections.length, 25);
+		});
+
 		test('a new connection after a reconnect reports no transaction', async () => {
 			const log = [];
 			const posts = [];

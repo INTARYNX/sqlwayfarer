@@ -17,6 +17,9 @@ const QUERY_TIMEOUT_MS = 5 * 60 * 1000;
 // accumulates entirely in the extension host (and then in one postMessage to
 // the webview), risking an OOM that kills every open tab.
 const UNLIMITED_SAFETY_CAP = 200000;
+// Query tabs that may hold a connection at the same time. The pool is larger
+// (POOL_MAX of ConnectionManager), so the Explorer always finds one.
+const MAX_TAB_SESSIONS = 24;
 
 // SQL Server's showplan XML starts with <?xml version="1.0" encoding="utf-16"?>
 // and can carry a leading BOM. Both are meaningless once the driver has
@@ -134,16 +137,47 @@ class QueryHandlers {
         // True while the connection of this tab is marked as production.
         this._isProduction = isProduction;
         this._getConnectionIdentity = getConnectionIdentity;
-        // One connection for the whole panel: a transaction a script opens
-        // stays on it until it is committed or rolled back (see QuerySession).
-        this._session = new QuerySession(connectionManager);
-        this._currentRequest = null;
-        this._cancelReason = null;
-        // Set synchronously before the (now async) connection acquire, so a
-        // second call arriving during that brief await window is still
-        // rejected - _currentRequest alone can't guard that gap, since it's
-        // only set once a request actually exists, one batch in.
-        this._executing = false;
+        // One entry per query tab, see _tab().
+        this._tabs = new Map();
+    }
+
+    // The session and the run state of one query tab, created on first use. Each
+    // tab has its own connection, as a query window of SSMS does: a run does
+    // not block the other tabs, and a transaction stays on the tab that opened
+    // it until it is committed or rolled back (see QuerySession). A caller that
+    // names no tab gets tab 0 (the ids of the page start at 1).
+    _tab(tabId) {
+        const key = tabId ?? 0;
+        let tab = this._tabs.get(key);
+        if (!tab) {
+            tab = {
+                id: tabId ?? undefined,
+                session: new QuerySession(this._connectionManager),
+                request: null,
+                cancelReason: null,
+                // Set synchronously before the (async) connection acquire, so a
+                // second run of the tab arriving during that await is still
+                // rejected - `request` alone can't guard that gap.
+                executing: false,
+                closed: false
+            };
+            this._tabs.set(key, tab);
+        }
+        return tab;
+    }
+
+    // A message about one tab carries its id, so that the page shows it there.
+    _reply(tab, message) {
+        this._post(tab.id === undefined ? message : { ...message, tabId: tab.id });
+    }
+
+    // The connection of a tab, within the limit of MAX_TAB_SESSIONS.
+    async _connectionOf(tab) {
+        if (!tab.session.isOpen()
+            && [...this._tabs.values()].filter(t => t.session.isOpen()).length >= MAX_TAB_SESSIONS) {
+            throw new Error(`${MAX_TAB_SESSIONS} query tabs already hold a connection. Close one of them to run a query here.`);
+        }
+        return tab.session.get();
     }
 
     // Modal confirmation for destructive statements; overridable in tests.
@@ -173,27 +207,28 @@ class QueryHandlers {
     // the UI sees one continuous result - exactly as if GO were invisible to
     // it. A batch that errors does NOT stop the rest of the script (SSMS
     // itself doesn't either); only a user cancel or a timeout does.
-    async handleExecuteQuery(database, query, maxRows, actualPlan = false) {
+    async handleExecuteQuery(database, query, maxRows, actualPlan = false, tabId) {
+        const tab = this._tab(tabId);
         if (!database) {
-            this._post({ command: 'queryError', message: 'No database selected.' });
+            this._reply(tab, { command: 'queryError', message: 'No database selected.' });
             return;
         }
         if (!query || !query.trim()) {
-            this._post({ command: 'queryError', message: 'Query is empty.' });
+            this._reply(tab, { command: 'queryError', message: 'Query is empty.' });
             return;
         }
-        if (this._currentRequest || this._executing) {
-            this._post({ command: 'queryError', message: 'A query is already running. Cancel it first.' });
+        if (tab.executing) {
+            this._reply(tab, { command: 'queryError', message: 'A query is already running. Cancel it first.' });
             return;
         }
-        this._executing = true;
+        tab.executing = true;
 
         if (this._riskAnalyzer) {
             const production = this._isProduction();
             const risks = this._riskAnalyzer.analyze(query, { production });
             if (risks.length > 0 && !(await this._confirmRisks(risks, production))) {
-                this._executing = false;
-                this._post({
+                tab.executing = false;
+                this._reply(tab, {
                     command: 'queryError',
                     message: `Execution cancelled — potentially destructive statements:\n${risks.join('\n')}`,
                     cancelled: true
@@ -205,8 +240,8 @@ class QueryHandlers {
         const batches = splitBatches(query);
         if (batches.length === 0) {
             // The whole script was just GO line(s) with no actual SQL around them.
-            this._executing = false;
-            this._post({ command: 'queryError', message: 'Query is empty.' });
+            tab.executing = false;
+            this._reply(tab, { command: 'queryError', message: 'Query is empty.' });
             return;
         }
 
@@ -216,7 +251,7 @@ class QueryHandlers {
         const rowCap = Number(maxRows) === 0 ? UNLIMITED_SAFETY_CAP
             : Number(maxRows) > 0 ? Number(maxRows) : DEFAULT_MAX_ROWS;
         const startedAt = Date.now();
-        this._cancelReason = null;
+        tab.cancelReason = null;
 
         const resultSets = [];
         // Chronological record of everything the whole script produced - a grid
@@ -228,12 +263,14 @@ class QueryHandlers {
         const planXmls = [];
         const formattedErrors = [];
 
+        // The tab may have been closed while the confirmation was on screen.
+        if (tab.closed) return;
         let conn;
         try {
-            conn = await this._session.get();
+            conn = await this._connectionOf(tab);
         } catch (error) {
-            this._executing = false;
-            this._post({ command: 'queryError', message: error.message });
+            tab.executing = false;
+            this._reply(tab, { command: 'queryError', message: error.message });
             return;
         }
 
@@ -257,10 +294,10 @@ class QueryHandlers {
             batchLoop:
             for (const batch of batches) {
                 // A cancel can arrive while still acquiring the connection,
-                // before any batch - or any _currentRequest - exists yet;
+                // before any batch - or any request - exists yet;
                 // catch that here so the script never starts at all instead
                 // of silently ignoring it (see handleCancelQuery).
-                if (this._cancelReason) break batchLoop;
+                if (tab.cancelReason) break batchLoop;
                 for (let rep = 0; rep < batch.repeat; rep++) {
                     // The USE only needs to run once, to establish the
                     // database selected in the dropdown as the starting
@@ -268,11 +305,11 @@ class QueryHandlers {
                     // (whatever the script itself has done since) carries
                     // forward untouched, same as SSMS.
                     const errors = await this._executeOneBatch(
-                        conn, database, batch.sql, isFirstBatch, actualPlan, rowCap,
+                        tab, conn, database, batch.sql, isFirstBatch, actualPlan, rowCap,
                         resultSets, timeline, rowsAffected, planXmls
                     );
                     isFirstBatch = false;
-                    if (this._cancelReason) break batchLoop;
+                    if (tab.cancelReason) break batchLoop;
                     for (const err of errors) {
                         formattedErrors.push(this._formatSqlError(err, batch.startLine));
                     }
@@ -285,26 +322,26 @@ class QueryHandlers {
                 // Back off even after a failure or a cancel: the connection goes back to the session.
                 try { await conn.createRequest().batch('SET STATISTICS XML OFF'); } catch { /* the connection is gone */ }
             }
-            this._currentRequest = null;
-            this._executing = false;
+            tab.request = null;
+            tab.executing = false;
         }
-        await this._postTransactionState();
+        await this._postTransactionState(tab);
 
         const durationMs = Date.now() - startedAt;
 
-        if (this._cancelReason || formattedErrors.length > 0) {
+        if (tab.cancelReason || formattedErrors.length > 0) {
             let message;
-            if (this._cancelReason === 'timeout') {
+            if (tab.cancelReason === 'timeout') {
                 message = `Query timed out after ${QUERY_TIMEOUT_MS / 1000}s and was cancelled.`;
-            } else if (this._cancelReason === 'cancelled') {
+            } else if (tab.cancelReason === 'cancelled') {
                 message = 'Query cancelled.';
             } else {
                 // Same error can arrive as both an event and a rejection - dedupe on text.
                 message = [...new Set(formattedErrors)].join('\n');
             }
             await this._recordHistory(database, query, false, durationMs);
-            this._post({
-                command: 'queryError', message, durationMs, cancelled: this._cancelReason === 'cancelled',
+            this._reply(tab, {
+                command: 'queryError', message, durationMs, cancelled: tab.cancelReason === 'cancelled',
                 // Whatever the script produced before stopping/failing - lets the
                 // UI show the partial results instead of just the error.
                 resultSets: resultSets.length > 0 ? resultSets : undefined,
@@ -324,7 +361,7 @@ class QueryHandlers {
         }
 
         await this._recordHistory(database, query, true, durationMs);
-        this._post({
+        this._reply(tab, {
             command: 'queryResult',
             resultSets, rowsAffected, timeline, durationMs, maxRows: rowCap,
             planXmls: actualPlan ? planXmls : undefined
@@ -337,7 +374,7 @@ class QueryHandlers {
     // accumulators so multiple batches read as one continuous result in the
     // UI. Returns the batch's raw (unformatted) errors, if any - formatting
     // needs batch.startLine, which only the caller knows.
-    async _executeOneBatch(conn, database, batchSql, applyUsePrefix, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls) {
+    async _executeOneBatch(tab, conn, database, batchSql, applyUsePrefix, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls) {
         // The USE goes as a batch of its own: a batch that starts with
         // CREATE/ALTER PROCEDURE, VIEW, FUNCTION or TRIGGER must be the
         // first statement of its batch. The plan setting is the caller's:
@@ -346,7 +383,7 @@ class QueryHandlers {
         try {
             if (applyUsePrefix) await this._useDatabase(conn, database);
             // A cancel that came in meanwhile: the script never starts.
-            if (!this._cancelReason) errors.push(...await this._streamBatch(conn, batchSql, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls));
+            if (!tab.cancelReason) errors.push(...await this._streamBatch(tab, conn, batchSql, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls));
         } catch (error) {
             errors.push(error);
         }
@@ -354,9 +391,9 @@ class QueryHandlers {
     }
 
     // Streams one batch into the accumulators; returns its raw errors.
-    async _streamBatch(conn, batchSql, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls) {
+    async _streamBatch(tab, conn, batchSql, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls) {
         const request = conn.createRequest();
-        this._currentRequest = request;
+        tab.request = request;
         // Streaming keeps memory bounded: rows beyond the cap are counted but
         // discarded instead of accumulating in the extension host.
         request.stream = true;
@@ -403,7 +440,7 @@ class QueryHandlers {
         request.on('error', err => errors.push(err));
 
         const timeout = setTimeout(() => {
-            this._cancelReason = 'timeout';
+            tab.cancelReason = 'timeout';
             try { request.cancel(); } catch { /* request already finished */ }
         }, QUERY_TIMEOUT_MS);
 
@@ -420,8 +457,8 @@ class QueryHandlers {
         return errors;
     }
 
-    handleGetActualPlan(database, query, maxRows) {
-        return this.handleExecuteQuery(database, query, maxRows, true);
+    handleGetActualPlan(database, query, maxRows, tabId) {
+        return this.handleExecuteQuery(database, query, maxRows, true, tabId);
     }
 
     // SET SHOWPLAN_XML must be the only statement in its batch, and the batch
@@ -438,33 +475,34 @@ class QueryHandlers {
     // Estimated Execution Plan" on a multi-batch script - one plan per batch.
     // Only the first batch gets the USE prefix - same reasoning as
     // handleExecuteQuery: the user's own USE (if any) must carry forward.
-    async handleGetEstimatedPlan(database, query) {
+    async handleGetEstimatedPlan(database, query, tabId) {
+        const tab = this._tab(tabId);
         if (!database) {
-            this._post({ command: 'queryError', message: 'No database selected.' });
+            this._reply(tab, { command: 'queryError', message: 'No database selected.' });
             return;
         }
         if (!query || !query.trim()) {
-            this._post({ command: 'queryError', message: 'Query is empty.' });
+            this._reply(tab, { command: 'queryError', message: 'Query is empty.' });
             return;
         }
 
         const batches = splitBatches(query);
         if (batches.length === 0) {
-            this._post({ command: 'queryError', message: 'Query is empty.' });
+            this._reply(tab, { command: 'queryError', message: 'Query is empty.' });
             return;
         }
 
-        if (this._executing) {
-            this._post({ command: 'queryError', message: 'A query is already running. Cancel it first.' });
+        if (tab.executing) {
+            this._reply(tab, { command: 'queryError', message: 'A query is already running. Cancel it first.' });
             return;
         }
-        this._executing = true;
+        tab.executing = true;
         let conn;
         try {
-            conn = await this._session.get();
+            conn = await this._connectionOf(tab);
         } catch (error) {
-            this._executing = false;
-            this._post({ command: 'queryError', message: error.message });
+            tab.executing = false;
+            this._reply(tab, { command: 'queryError', message: error.message });
             return;
         }
 
@@ -517,7 +555,7 @@ class QueryHandlers {
                             // trusted any more, so it is dropped (the next query opens
                             // a fresh one) and the rest of the script is not planned on
                             // it. The error of the batch itself is kept as it is.
-                            await this._session.drop();
+                            await tab.session.drop();
                             connectionDropped = true;
                             if (!batchError) planErrors.push(this._formatSqlError(error, batch.startLine));
                         }
@@ -526,95 +564,161 @@ class QueryHandlers {
             }
 
             if (planXmls.length === 0) {
-                this._post({ command: 'queryError', message: planErrors.length ? planErrors.join('\n') : 'No execution plan was returned.' });
+                this._reply(tab, { command: 'queryError', message: planErrors.length ? planErrors.join('\n') : 'No execution plan was returned.' });
                 return;
             }
-            this._post({ command: 'planResult', planXmls, planErrors: planErrors.length > 0 ? planErrors : undefined });
+            this._reply(tab, { command: 'planResult', planXmls, planErrors: planErrors.length > 0 ? planErrors : undefined });
         } catch (error) {
-            this._post({ command: 'queryError', message: `Failed to get estimated plan: ${this._formatSqlError(error)}` });
+            this._reply(tab, { command: 'queryError', message: `Failed to get estimated plan: ${this._formatSqlError(error)}` });
         } finally {
-            this._executing = false;
+            tab.executing = false;
         }
     }
 
     // One statement the user has confirmed (Rename, Delete of the instance
-    // tree), on the panel's session, in the database it concerns.
+    // tree), on a connection of its own, in the database it concerns: never
+    // inside a transaction that a query tab has open.
     async runStatement(database, sqlText) {
-        if (this._executing) throw new Error('A query is running. Cancel it first.');
-        this._executing = true;
+        const conn = await this._connectionManager.acquireConnection();
         try {
-            const conn = await this._session.get();
             await conn.createRequest().batch(`USE ${bracketIdentifier(database)};\n${sqlText}`);
         } finally {
-            this._executing = false;
+            conn.release();
         }
-        await this._postTransactionState();
     }
 
-    // The transactions the panel's session has open, shown by the editor so
-    // that one left open by a script is never forgotten.
-    async _postTransactionState(error) {
-        const count = await this._session.transactionCount();
-        this._post({ command: 'transactionState', count, error });
+    // The transactions a tab's session has open, shown by the editor so that
+    // one left open by a script is never forgotten.
+    async _postTransactionState(tab, error) {
+        const count = await tab.session.transactionCount();
+        this._reply(tab, { command: 'transactionState', count, error });
         return count;
     }
 
-    async handleEndTransaction(action) {
+    async handleEndTransaction(action, tabId) {
         if (action !== 'commit' && action !== 'rollback') return;
-        if (this._executing) {
-            this._post({ command: 'transactionState', count: await this._session.transactionCount(), error: 'A query is running. Cancel it first.' });
+        const tab = this._tab(tabId);
+        if (tab.executing) {
+            await this._postTransactionState(tab, 'A query is running. Cancel it first.');
             return;
         }
         let error;
         try {
-            await this._session.end(action);
+            await tab.session.end(action);
         } catch (err) {
             error = err.message;
         }
-        await this._postTransactionState(error);
+        await this._postTransactionState(tab, error);
     }
 
-    // A query still running when the panel closes is cancelled first: the
-    // connection answers one request at a time, and asking it about its
+    _cancel(tab) {
+        // `executing` (not `request`) covers the whole run, including the
+        // moment the connection is still being acquired from the pool.
+        if (!tab.executing) return;
+        tab.cancelReason = 'cancelled';
+        if (tab.request) {
+            try { tab.request.cancel(); } catch { /* request already finished */ }
+        }
+    }
+
+    handleCancelQuery(tabId) {
+        const tab = this._tabs.get(tabId ?? 0);
+        if (tab) this._cancel(tab);
+    }
+
+    // A query still running when its tab or the panel closes is cancelled
+    // first: a connection answers one request at a time, and asking it about its
     // transaction in the middle of a run would break that run.
-    async _settle() {
-        if (!this._executing) return;
-        this.handleCancelQuery();
-        for (let i = 0; i < 100 && this._executing; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    async _settle(tabs = [...this._tabs.values()]) {
+        const running = () => tabs.filter(tab => tab.executing);
+        running().forEach(tab => this._cancel(tab));
+        for (let i = 0; i < 100 && running().length > 0; i++) await new Promise(resolve => setTimeout(resolve, 50));
     }
 
-    // Number of open transactions, for the confirmation when the panel closes.
+    // Modal questions of the closing of a tab; overridable in tests.
+    async _confirmCloseRunning() {
+        const answer = await vscode.window.showWarningMessage(
+            'A query is running in this tab.',
+            { modal: true, detail: 'Closing the tab cancels it.' },
+            'Cancel the query and close'
+        );
+        return answer !== undefined;
+    }
+
+    // 'commit', 'rollback', or undefined to keep the tab open.
+    async _askCloseTransaction() {
+        const answer = await vscode.window.showWarningMessage(
+            'A transaction is still open in this query tab.',
+            { modal: true, detail: 'Commit or roll it back to close the tab.' },
+            'Commit', 'Roll back'
+        );
+        if (answer === 'Commit') return 'commit';
+        return answer === 'Roll back' ? 'rollback' : undefined;
+    }
+
+    // The page asks before it closes a tab that runs a query or holds a
+    // transaction. Without an answer back, the tab stays open.
+    async handleConfirmCloseTab(tabId) {
+        const tab = this._tabs.get(tabId);
+        if (tab) {
+            if (tab.executing) {
+                if (!(await this._confirmCloseRunning())) return;
+                await this._settle([tab]);
+            }
+            if (await tab.session.transactionCount() > 0) {
+                const action = await this._askCloseTransaction();
+                if (!action) return;
+                try {
+                    await tab.session.end(action);
+                } catch (error) {
+                    await this._postTransactionState(tab, error.message);
+                    return;
+                }
+            }
+        }
+        this._post({ command: 'closeQueryTabConfirmed', tabId });
+    }
+
+    // The tab is gone: so is its session (whatever is open is rolled back).
+    async handleCloseTab(tabId) {
+        const tab = this._tabs.get(tabId);
+        if (!tab) return;
+        this._tabs.delete(tabId);
+        tab.closed = true;
+        this._cancel(tab);
+        await tab.session.dispose();
+    }
+
+    // Number of open transactions of all the tabs, for the confirmation when
+    // the panel closes.
     async openTransactions() {
         await this._settle();
-        return this._session.transactionCount();
+        let count = 0;
+        for (const tab of this._tabs.values()) count += await tab.session.transactionCount();
+        return count;
     }
 
     // The connection was replaced (reconnect): whatever was open on the old
     // one is gone with it.
     async resetSession() {
-        this._session.invalidate();
-        await this._postTransactionState();
+        if (this._tabs.size === 0) this._tab();
+        for (const tab of this._tabs.values()) {
+            tab.session.invalidate();
+            await this._postTransactionState(tab);
+        }
     }
 
-    // Commits or rolls back what is open, then closes the session.
+    // Commits or rolls back what is open in every tab, then closes the sessions.
     async closeSession(action) {
         await this._settle();
-        if (action === 'commit') {
-            try { await this._session.end('commit'); } catch { /* the rollback of dispose() follows */ }
+        for (const tab of this._tabs.values()) {
+            tab.closed = true;
+            if (action === 'commit') {
+                try { await tab.session.end('commit'); } catch { /* the rollback of dispose() follows */ }
+            }
+            await tab.session.dispose();
         }
-        await this._session.dispose();
-    }
-
-    handleCancelQuery() {
-        // _executing (not _currentRequest) covers the whole run, including
-        // the moment the connection is still being acquired from the pool -
-        // a real async step now that GO-batches share one pinned connection,
-        // not the synchronous createRequest() this used to race against.
-        if (!this._executing) return;
-        this._cancelReason = 'cancelled';
-        if (this._currentRequest) {
-            try { this._currentRequest.cancel(); } catch { /* request already finished */ }
-        }
+        this._tabs.clear();
     }
 
     async handleGetQueryHistory() {

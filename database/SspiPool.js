@@ -5,6 +5,7 @@ const { EventEmitter } = require('events');
 const readline = require('readline');
 const fs = require('fs');
 const crypto = require('crypto');
+const { POOL_MAX } = require('./poolLimits');
 
 // Windows integrated authentication.
 //
@@ -16,7 +17,7 @@ const crypto = require('crypto');
 // cancel() and the streaming events - so none of the callers has to know.
 
 // One physical connection each; a query holds one for its whole run.
-const MAX_SESSIONS = 8;
+const MAX_SESSIONS = POOL_MAX;
 const STDERR_TAIL = 2000;
 
 class SspiError extends Error {
@@ -465,8 +466,24 @@ class SspiPool {
             endTransaction: action => batch(action === 'commit'
                 ? 'WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION'
                 : 'IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION'),
-            release: () => pool._release(entry)
+            release: () => pool._release(entry),
+            discard: () => pool._discard(entry)
         };
+    }
+
+    // Closes a session for good instead of handing it to someone else: it may
+    // hold SET options or temporary tables.
+    async _discard(entry) {
+        if (entry.helper !== this._helper) return;
+        const index = this._sessions.indexOf(entry);
+        if (index === -1) return;
+        this._sessions.splice(index, 1);
+        try {
+            await entry.helper.request({ id: entry.helper.nextId(), op: 'close', session: entry.id }, () => {});
+        } catch { /* the helper is gone, and its sessions with it */ }
+        // Whoever was waiting for a session gets a new one in its place.
+        const waiter = this._waiters.shift();
+        if (waiter) this._checkout().then(waiter.resolve, waiter.reject);
     }
 
     async close() {

@@ -32,6 +32,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
 		case 'query':
 			query(message);
 			break;
+		case 'close':
+			send({ id, end: true });
+			break;
 	}
 });
 

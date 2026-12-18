@@ -5,6 +5,7 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 const { EntraTokenSource } = require('./entraToken');
 const { SspiPool } = require('./SspiPool');
 const { serverForDriver } = require('./serverAddress');
+const { POOL_MAX } = require('./poolLimits');
 
 class ConnectionManager {
     // How long the reset of the context of the pool may wait for a connection
@@ -66,7 +67,7 @@ class ConnectionManager {
         // large database, user queries); the application timeouts (5 min
         // cancellation in QueryHandlers, Cancel button of the indexing) remain
         // the real safeguards.
-        const config = { server: connectionConfig.server, options, requestTimeout: 300000 };
+        const config = { server: connectionConfig.server, options, requestTimeout: 300000, pool: { max: POOL_MAX } };
         // The Windows helper (SqlClient) takes SSMS's own forms of the address; the Node driver needs real host names.
         if (connectionConfig.authType !== 'windows') config.server = serverForDriver(connectionConfig.server);
         if (connectionConfig.port) config.port = Number(connectionConfig.port);
@@ -275,6 +276,11 @@ class ConnectionManager {
                 ? 'WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION'
                 : 'IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION'),
             release: () => pool.release(connection),
+            // Closes the connection for good: the pool drops it instead of
+            // handing its session state to someone else.
+            discard: () => {
+                try { connection.close(); } finally { pool.release(connection); }
+            },
             // The session tells the connection it cannot be trusted any more.
             markUntrusted: () => { trusted = false; },
             // And the connection is put back in a known state before it goes

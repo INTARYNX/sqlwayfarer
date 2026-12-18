@@ -46,7 +46,8 @@ class QueryManager {
         this.customSnippets = [];
         this.lastResultSets = [];
         this._gridState = [];
-        this.isRunning = false;
+        // What each query tab is doing, see _runState().
+        this._runStates = new Map();
         this.splitter = document.getElementById('querySplitter');
         this.autocomplete = new SqlAutocomplete(this.input);
         this.initEventListeners();
@@ -333,9 +334,65 @@ class QueryManager {
         return !!(window.schemaSourceManager && window.schemaSourceManager.active);
     }
 
+    // === One run state per query tab ===
+    //
+    // Each tab has its own session on the server: one can run while another is
+    // idle or holds a transaction. The buttons and the transaction bar show the
+    // state of the tab on screen.
+
+    _activeTabKey() {
+        return window.queryFileManager ? window.queryFileManager.activeTabId : null;
+    }
+
+    // The tab a message is about: the one it names, else the one on screen.
+    _tabKeyOf(message) {
+        return message && message.tabId != null ? message.tabId : this._activeTabKey();
+    }
+
+    _runState(key = this._activeTabKey()) {
+        let state = this._runStates.get(key);
+        if (!state) {
+            state = { running: false, showCancel: false, lineOffset: 0, transactions: 0, used: false };
+            this._runStates.set(key, state);
+        }
+        return state;
+    }
+
+    // True while the tab on screen waits for an answer.
+    get isRunning() {
+        return this._runState().running;
+    }
+
+    // Closing such a tab loses more than its text: the extension is asked first.
+    tabHoldsWork(tabId) {
+        const state = this._runStates.get(tabId);
+        return !!state && (state.running || state.transactions > 0);
+    }
+
+    tabStatus(tabId) {
+        const state = this._runStates.get(tabId);
+        if (!state) return '';
+        if (state.transactions > 0) return 'transaction';
+        return state.running ? 'running' : '';
+    }
+
+    // The tab is gone: the extension closes the session it had.
+    forgetTab(tabId) {
+        const state = this._runStates.get(tabId);
+        if (!state) return;
+        this._runStates.delete(tabId);
+        if (state.used) vscode.postMessage({ command: 'closeQueryTab', tabId });
+    }
+
+    // Another tab came on screen.
+    onTabShown() {
+        this._applyRunState();
+        this._showTransactionBar();
+    }
+
     // The target database changed: what can be run follows.
     refreshRunState() {
-        this.setRunning(this.isRunning, this.cancelBtn.style.display !== 'none');
+        this._applyRunState();
         if (this.targetDatabase() && /database to run on/.test(this.status.textContent)) this.setStatus('', '');
     }
 
@@ -459,8 +516,8 @@ class QueryManager {
             return;
         }
 
-        this._runLineOffset = offset;
-        this.runTabId = window.queryFileManager ? window.queryFileManager.activeTabId : null;
+        const tabId = this._activeTabKey();
+        Object.assign(this._runState(tabId), { lineOffset: offset, used: true });
         this.setRunning(true);
         this.setStatus((this.includeActualPlan ? 'Running with actual execution plan' : 'Running') + (isSelection ? ' (selection)...' : '...'), '');
         this.setResultsHtml('<p class="placeholder-text">Running query...</p>');
@@ -469,7 +526,8 @@ class QueryManager {
             command: this.includeActualPlan ? 'getActualPlan' : 'executeQuery',
             database,
             query,
-            maxRows: Number(this.maxRowsSelect.value)
+            maxRows: Number(this.maxRowsSelect.value),
+            tabId
         });
     }
 
@@ -497,13 +555,13 @@ class QueryManager {
             return;
         }
 
-        this._runLineOffset = offset;
-        this.runTabId = window.queryFileManager ? window.queryFileManager.activeTabId : null;
+        const tabId = this._activeTabKey();
+        Object.assign(this._runState(tabId), { lineOffset: offset, used: true });
         this.setRunning(true, false);
         this.setStatus('Generating estimated plan...', '');
         this.setResultsHtml('<p class="placeholder-text">Generating estimated plan...</p>');
 
-        vscode.postMessage({ command: 'getEstimatedPlan', database, query });
+        vscode.postMessage({ command: 'getEstimatedPlan', database, query, tabId });
     }
 
     // Formats the selection, or the whole script. Leaves the text alone when it
@@ -568,13 +626,19 @@ class QueryManager {
     cancelQuery() {
         if (!this.isRunning) return;
         this.setStatus('Cancelling...', '');
-        vscode.postMessage({ command: 'cancelQuery' });
+        vscode.postMessage({ command: 'cancelQuery', tabId: this._activeTabKey() });
     }
 
     // Toggle the Run/Cancel pair while a query (or plan request) is in flight.
     // showCancel is false for the estimated plan, which has nothing to cancel.
-    setRunning(running, showCancel = true) {
-        this.isRunning = running;
+    setRunning(running, showCancel = true, tabId = this._activeTabKey()) {
+        Object.assign(this._runState(tabId), { running, showCancel });
+        this._applyRunState();
+        this._showTabMarks();
+    }
+
+    _applyRunState() {
+        const { running, showCancel } = this._runState();
         const target = this.targetDatabase();
         this.runBtn.disabled = running || !target;
         this.estimatedPlanBtn.disabled = running || !target;
@@ -582,16 +646,31 @@ class QueryManager {
         this.cancelBtn.style.display = (running && showCancel) ? '' : 'none';
     }
 
+    // The list of the open queries marks the ones that run or hold a transaction.
+    _showTabMarks() {
+        const files = window.queryFileManager;
+        if (files && typeof files.showTabMarks === 'function') files.showTabMarks();
+    }
+
     endTransaction(action) {
-        vscode.postMessage({ command: 'endTransaction', action });
+        vscode.postMessage({ command: 'endTransaction', action, tabId: this._activeTabKey() });
     }
 
     // The bar exists only while a transaction is open on the tab's session.
     onTransactionState(message) {
-        const count = Number(message.count) || 0;
+        const key = this._tabKeyOf(message);
+        // The answer for a tab that has been closed meanwhile is for nothing.
+        if (!this._tabExists(key)) return;
+        this._runState(key).transactions = Number(message.count) || 0;
+        this._showTransactionBar();
+        this._showTabMarks();
+        if (message.error) this._inTab(key, () => { this.status.textContent = message.error; });
+    }
+
+    _showTransactionBar() {
+        const count = this._runState().transactions;
         this.transactionBar.hidden = count === 0;
         this.transactionText.textContent = count === 1 ? 'Transaction open' : `Transaction open (${count} levels)`;
-        if (message.error) this.status.textContent = message.error;
     }
 
     // JSON.stringify's own form for a Date: "2008-04-30T00:00:00.000Z".

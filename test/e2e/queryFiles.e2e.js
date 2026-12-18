@@ -135,10 +135,12 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		// A run started here, left for another tab, answers into its own tab.
 		await type(p, "select 'B'");
 		await p.click('#runQueryBtn');
+		// The extension names the tab of the run in its answer.
+		const tabB = await p.evaluate(() => window.__sent.filter(m => m.command === 'executeQuery').pop().tabId);
 		await p.evaluate(() => window.queryFileManager.switchTab(window.queryFileManager.tabs[0].id));
 		await p.waitForTimeout(100);
 		check((await grid()).includes('result-A') && (await status()) === statusA, 'back on the first tab: its result and its status');
-		await post({ command: 'queryResult', durationMs: 5, timeline: [], resultSets: [set('result-B')] });
+		await post({ command: 'queryResult', tabId: tabB, durationMs: 5, timeline: [], resultSets: [set('result-B')] });
 		check((await grid()).includes('result-A') && !(await grid()).includes('result-B'), 'the late answer did not land on the tab on screen');
 		await p.evaluate(() => window.queryFileManager.switchTab(window.queryFileManager.tabs[1].id));
 		await p.waitForTimeout(100);

@@ -2080,6 +2080,21 @@ body.vscode-high-contrast .qp-tt-header {
     color: var(--vscode-badge-foreground);
 }
 
+/* What goes on in a tab that is not on screen. */
+.query-tabs-dropdown-item .qtab-status {
+    font-size: 10px;
+    opacity: 0.8;
+}
+
+.query-tabs-dropdown-item .qtab-status.transaction,
+.qtab-count.has-transaction {
+    background: var(--vscode-charts-orange, #d18616);
+    color: var(--vscode-editor-background, #fff);
+    border-radius: 8px;
+    padding: 0 6px;
+    opacity: 1;
+}
+
 .query-tabs-dropdown-item .query-state-dot {
     margin-left: 0;
 }

@@ -5,6 +5,7 @@ const os = require('os');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { SspiPool, verifyHelperFile } = require('../database/SspiPool');
+const { POOL_MAX } = require('../database/poolLimits');
 
 const FAKE_HELPER = path.join(__dirname, 'fixtures', 'fakeSspiHelper.js');
 const fakeSpawn = (_helperPath, _args, options) => spawn(process.execPath, [FAKE_HELPER], options);
@@ -126,6 +127,17 @@ suite('SspiPool', () => {
 		pinned.release();
 	});
 
+	test('a discarded session is closed for good, not handed to the next caller', async () => {
+		pool = await connectedPool();
+		const pinned = await pool.acquireSession();
+		const before = (await pinned.createRequest().query('SESSION')).recordset[0].s;
+		await pinned.discard();
+		const next = await pool.acquireSession();
+		const after = (await next.createRequest().query('SESSION')).recordset[0].s;
+		assert.notStrictEqual(after, before);
+		next.release();
+	});
+
 	test('a crashed helper fails the running query, then is replaced', async () => {
 		pool = await connectedPool();
 		await assert.rejects(pool.request().query('DIE'), /stopped unexpectedly/);
@@ -136,7 +148,7 @@ suite('SspiPool', () => {
 	test('a crash releases the requests waiting for a session', async () => {
 		pool = await connectedPool();
 		const held = [];
-		for (let i = 0; i < 8; i++) held.push(await pool.acquireSession());
+		for (let i = 0; i < POOL_MAX; i++) held.push(await pool.acquireSession());
 		const waiting = pool.request().query('SELECT');
 		const dying = held[0].createRequest().query('DIE');
 		await assert.rejects(dying, /stopped unexpectedly/);

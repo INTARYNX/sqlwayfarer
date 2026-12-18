@@ -600,7 +600,9 @@ class SqlWayfarerPanel {
             case 'getObjectColumns':            await d.handleGetObjectColumns(message.database, message.objectName); break;
             case 'getObjectParameters':          await d.handleGetObjectParameters(message.database, message.objectName); break;
             case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); break;
-            case 'endTransaction':               await this._query.handleEndTransaction(message.action); break;
+            case 'endTransaction':               await this._query.handleEndTransaction(message.action, message.tabId); break;
+            case 'confirmCloseQueryTab':         await this._query.handleConfirmCloseTab(message.tabId); break;
+            case 'closeQueryTab':                await this._query.handleCloseTab(message.tabId); break;
             case 'getRecentChanges':             await this._recent.handleGetRecent(message.database, message.minutes, message.snapshot); break;
             case 'getRecentDefinition':          await this._recent.handleGetDefinition(message.database, message.schema, message.name); break;
             case 'getCompareSources':            await this._compare.handleGetSources(message.database); break;
@@ -654,10 +656,10 @@ class SqlWayfarerPanel {
             case 'confirmForceReindex':         await ix.handleConfirmForceReindex(message.database); break;
 
             // Query tool
-            case 'executeQuery':                await q.handleExecuteQuery(message.database, message.query, message.maxRows); break;
-            case 'getEstimatedPlan':            await q.handleGetEstimatedPlan(message.database, message.query); break;
-            case 'getActualPlan':               await q.handleGetActualPlan(message.database, message.query, message.maxRows); break;
-            case 'cancelQuery':                 q.handleCancelQuery(); break;
+            case 'executeQuery':                await q.handleExecuteQuery(message.database, message.query, message.maxRows, false, message.tabId); break;
+            case 'getEstimatedPlan':            await q.handleGetEstimatedPlan(message.database, message.query, message.tabId); break;
+            case 'getActualPlan':               await q.handleGetActualPlan(message.database, message.query, message.maxRows, message.tabId); break;
+            case 'cancelQuery':                 q.handleCancelQuery(message.tabId); break;
             case 'getQueryHistory':             await q.handleGetQueryHistory(); break;
             case 'clearQueryHistory':           await q.handleClearQueryHistory(); break;
 
@@ -817,7 +819,7 @@ class SqlWayfarerPanel {
             if (await this._query.openTransactions() > 0) {
                 const answer = await vscode.window.showWarningMessage(
                     `A transaction is still open on ${this._connectionManager.getServerName ? this._connectionManager.getServerName() : 'the server'}.`,
-                    { modal: true, detail: 'It is rolled back unless you commit it.' },
+                    { modal: true, detail: 'It is rolled back unless you commit it. With several query tabs, the choice applies to all of them.' },
                     'Commit', 'Roll back'
                 );
                 if (answer === 'Commit') action = 'commit';

@@ -324,6 +324,10 @@ class MessageHandler {
                 }
                 break;
 
+            case 'closeQueryTabConfirmed':
+                if (window.queryFileManager) window.queryFileManager.onCloseQueryTabConfirmed(message);
+                break;
+
             case 'transactionState':
                 if (this.queryManager) {
                     this.queryManager.onTransactionState(message);

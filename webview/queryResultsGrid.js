@@ -158,13 +158,17 @@ class QueryResultsMethods {
         if (scroll) { scroll.scrollTop = view.scrollTop; scroll.scrollLeft = view.scrollLeft; }
     }
 
-    // The answer of a run goes to the tab that ran it, which may no longer be
-    // the one on screen: it is drawn in that tab's own view, then the view on
-    // screen comes back.
-    _inRunTab(show) {
+    _tabExists(tabId) {
         const files = window.queryFileManager;
-        const owner = files && this.runTabId != null ? files.tabs.find(t => t.id === this.runTabId) : null;
-        if (!files || !owner || owner.id === files.activeTabId) { show(); return; }
+        return !files || tabId == null || !files.tabs || files.tabs.some(t => t.id === tabId);
+    }
+
+    // What concerns a tab is drawn in that tab's own view, then the view on
+    // screen comes back: it may no longer be the one that ran the query.
+    _inTab(tabId, show) {
+        const files = window.queryFileManager;
+        const owner = files && tabId != null && files.tabs ? files.tabs.find(t => t.id === tabId) : null;
+        if (!owner || owner.id === files.activeTabId) { show(); return; }
         const onScreen = this.captureResultsView();
         this.restoreResultsView(owner.results || null);
         try { show(); } finally {
@@ -173,10 +177,18 @@ class QueryResultsMethods {
         }
     }
 
-    onQueryResult(message) { this._inRunTab(() => this._showQueryResult(message)); }
+    // The answer of a run: the tab is idle again, and shows it. An answer for a
+    // tab that has been closed is dropped.
+    _onRunAnswer(message, show) {
+        const key = this._tabKeyOf(message);
+        if (!this._tabExists(key)) return;
+        this.setRunning(false, true, key);
+        this._inTab(key, show);
+    }
+
+    onQueryResult(message) { this._onRunAnswer(message, () => this._showQueryResult(message)); }
 
     _showQueryResult(message) {
-        this.setRunning(false);
         const resultSets = message.resultSets || [];
         this.lastResultSets = resultSets;
         const duration = this.formatDuration(message.durationMs);
@@ -209,10 +221,9 @@ class QueryResultsMethods {
     // Response to getEstimatedPlan: never produces result sets or messages,
     // just the plan(s) - reuses displayResultSets so the Execution Plan tab
     // is built the exact same way as for an actual-plan run.
-    onPlanResult(message) { this._inRunTab(() => this._showPlanResult(message)); }
+    onPlanResult(message) { this._onRunAnswer(message, () => this._showPlanResult(message)); }
 
     _showPlanResult(message) {
-        this.setRunning(false);
         const planXmls = message.planXmls || [];
         this.lastResultSets = [];
         if (planXmls.length === 0) {
@@ -244,13 +255,12 @@ class QueryResultsMethods {
 
     goToErrorLine(reportedLine) {
         if (typeof this.input.goToLine !== 'function') return;
-        this.input.goToLine(Number(reportedLine) + (this._runLineOffset || 0));
+        this.input.goToLine(Number(reportedLine) + this._runState().lineOffset);
     }
 
-    onQueryError(message) { this._inRunTab(() => this._showQueryError(message)); }
+    onQueryError(message) { this._onRunAnswer(message, () => this._showQueryError(message)); }
 
     _showQueryError(message) {
-        this.setRunning(false);
         const errorHtml = `<pre class="query-error-box">${QueryManager.linkErrorLines(message.message, t => this.escapeHtml(t))}</pre>`;
 
         if (Array.isArray(message.resultSets) && message.resultSets.length > 0) {
