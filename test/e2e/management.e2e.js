@@ -1,4 +1,4 @@
-const { loadPlaywright, openPage, checker } = require('./harness');
+const { loadPlaywright, openPage, checker, unfolding } = require('./harness');
 
 const playwright = loadPlaywright();
 
@@ -83,9 +83,50 @@ suite('e2e: the Management tab', function () {
 	suiteTeardown(async () => { if (browser) await browser.close(); });
 
 	for (const theme of ['dark', 'light']) {
+		test(theme + ': accordion: one group open and one action unfolded at a time', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			p.setDefaultTimeout(5000);
+			await p.evaluate(() => window.postMessage({ command: 'connectionStatus', success: true, message: 'ok' }, '*'));
+			await p.waitForTimeout(150);
+			await p.click('[data-tab=management]');
+			const open = () => p.locator('#managementCatalog .mgmt-group[open]').evaluateAll(list => list.map(item => item.dataset.group));
+			const unfolded = () => p.locator('#managementCatalog .mgmt-action.expanded').evaluateAll(list => list.map(item => item.dataset.action));
+			const buttons = () => p.locator('#managementCatalog .mgmt-run-btn:visible').count();
+			const title = group => '#managementCatalog .mgmt-group[data-group=' + group + '] > .mgmt-group-title';
+			const head = id => '#managementCatalog .mgmt-action[data-action=' + id + '] .mgmt-action-head';
+			const groups = await p.locator('#managementCatalog .mgmt-group').evaluateAll(list => list.map(item => item.dataset.group));
+
+			check((await open()).length === 0, theme + ': every group is folded at first');
+			const backup = await p.evaluate(() => window.managementManager.groups.find(group => group.definition.actions.includes('B4')).definition.id);
+			await p.click(title(groups[0]));
+			await p.click(title(backup));
+			check(JSON.stringify(await open()) === JSON.stringify([backup]), theme + ': opening a group closes the other');
+			check(await buttons() === 0, theme + ': the actions of an open group are one line each');
+			await p.click(head('B4'));
+			await p.click(head('B9'));
+			check(JSON.stringify(await unfolded()) === '["B9"]' && await buttons() === 1, theme + ': unfolding an action folds the other');
+			check(await p.getAttribute(head('B9'), 'aria-expanded') === 'true' && await p.getAttribute(head('B4'), 'aria-expanded') === 'false', theme + ': the state is announced');
+			await p.click(head('B9'));
+			check((await unfolded()).length === 0, theme + ': the head folds its action back');
+			await p.focus(head('B4'));
+			await p.keyboard.press('Enter');
+			check(JSON.stringify(await unfolded()) === '["B4"]', theme + ': Enter unfolds the focused action');
+
+			await p.fill('#managementFilter', 'backup');
+			check((await open()).length > 1, theme + ': a filter opens every group with a match');
+			await p.fill('#managementFilter', '');
+			check(JSON.stringify(await open()) === JSON.stringify([backup]), theme + ': clearing the filter goes back to the group of the unfolded action');
+			await p.click(title(backup));
+			check((await open()).length === 0, theme + ': the open group closes on its title');
+			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
 		test(theme + ': catalogue, filter, reports, links, MOVE restore and script', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
 			const clear = () => p.evaluate(() => { window.__sent.length = 0; });
@@ -110,13 +151,13 @@ suite('e2e: the Management tab', function () {
 			// Filter
 			await p.fill('#managementFilter', 'backup');
 			await p.waitForTimeout(80);
-			const filtered = await p.locator('.mgmt-action:visible').count();
+			const filtered = await p.locator('#managementCatalog .mgmt-action:not([hidden])').count();
 			check(filtered > 0 && filtered < 117, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 1, theme + ': B4 matches "backup"');
 			check((await p.locator('.mgmt-action[data-action=S1]:visible').count()) === 0, theme + ': S1 is filtered out');
 			await p.fill('#managementFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('.mgmt-action:visible').count()) === 117, theme + ': clearing the filter shows every action again');
+			check((await p.locator('#managementCatalog .mgmt-action:not([hidden])').count()) === 117, theme + ': clearing the filter shows every action again');
 
 			// S4 report
 			await clear();
@@ -217,7 +258,7 @@ suite('e2e: the Management tab', function () {
 
 		test(theme + ': parameter controls, server lists, file picker and validation', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
 			const clear = () => p.evaluate(() => { window.__sent.length = 0; });
@@ -255,13 +296,13 @@ suite('e2e: the Management tab', function () {
 				}
 				await post({ command: 'managementOptionsResult', requestId: request.requestId, database: request.database, results });
 			};
-			// The lists of an action are read when the action comes on screen: scroll to it, answer what was asked.
+			// The lists of an action are read when it is unfolded: unfold it, answer what was asked.
 			const answerAll = async () => {
 				for (const request of (await sent()).filter(m => m.command === 'managementOptions')) await answerOptions(request);
 			};
 			const reveal = async (...ids) => {
 				for (const id of ids) {
-					await p.locator('.mgmt-action[data-action=' + id + ']').scrollIntoViewIfNeeded();
+					await p.evaluate(x => window.managementManager.reveal(x), id);
 					await p.waitForTimeout(150);
 				}
 				await answerAll();
@@ -272,8 +313,7 @@ suite('e2e: the Management tab', function () {
 			await p.click('[data-tab=management]');
 			await p.waitForTimeout(200);
 			const opened = (await sent()).filter(m => m.command === 'managementOptions');
-			check(opened.length > 0 && opened.every(m => m.database === 'Demo'), theme + ': opening the tab reads the lists of the actions on screen, for the selected database');
-			check(!opened.some(m => m.requests.some(r => r.kind === 'views' || r.kind === 'procedures')), theme + ': the lists of the actions that are not on screen are not read');
+			check(!opened.some(m => m.requests.some(r => r.kind !== 'engine')), theme + ': opening the tab reads no list: every action is folded');
 			await reveal('S6', 'T1', 'B4', 'B7', 'B9', 'B15', 'B18', 'B2', 'SEC9', 'SEC13', 'B10', 'I5');
 			check(await p.locator('.mgmt-action[data-action=S4] [data-param=top]').getAttribute('data-mask') === 'integer', theme + ': S4 top is a masked integer field');
 			check(await p.locator('.mgmt-action[data-action=S4] [data-param=top]').getAttribute('inputmode') === 'numeric', theme + ': S4 top asks for the numeric keyboard');
@@ -323,22 +363,27 @@ suite('e2e: the Management tab', function () {
 			}
 			check((await p.locator('.mgmt-action[data-action=I5] select[data-param=indexName] option').allTextContents()).includes('IX_Orders_Date'), theme + ': the index list is filled for the table');
 
+			const listRequests = (await sent()).filter(m => m.command === 'managementOptions');
+			check(listRequests.length > 0 && listRequests.every(m => m.database === 'Demo'), theme + ': unfolding an action reads its lists for the selected database');
+
 			// Azure SQL Database cannot run backups, attach / detach or sp_configure: the actions are greyed out, the others stay.
-			await post({ command: 'managementOptionsResult', requestId: opened[0].requestId, database: 'Demo', results: { 'engine||': { engineEdition: 5 } } });
+			await post({ command: 'managementOptionsResult', requestId: listRequests[0].requestId, database: 'Demo', results: { 'engine||': { engineEdition: 5 } } });
 			check(await p.isDisabled('.mgmt-action[data-action=B4] .mgmt-run-btn'), theme + ': Azure SQL Database: the backup action is disabled');
 			check(await p.isVisible('.mgmt-action[data-action=B4] .mgmt-action-unavailable'), theme + ': Azure SQL Database: the reason is written under it');
 			check(await p.isEnabled('.mgmt-action[data-action=S4] .mgmt-run-btn'), theme + ': Azure SQL Database: a report it can run stays available');
-			await post({ command: 'managementOptionsResult', requestId: opened[0].requestId, database: 'Demo', results: { 'engine||': { engineEdition: 3 } } });
+			await post({ command: 'managementOptionsResult', requestId: listRequests[0].requestId, database: 'Demo', results: { 'engine||': { engineEdition: 3 } } });
 			check(await p.isEnabled('.mgmt-action[data-action=B4] .mgmt-run-btn'), theme + ': another engine: the backup action is available again');
 			check(await p.isHidden('.mgmt-action[data-action=B4] .mgmt-action-unavailable'), theme + ': another engine: the reason is gone');
 
 			// Alignment: every control is 24px high, two short ones share a row, a wide one takes the row,
 			// and the button closes the form on the right edge of the fields.
 			const box = selector => p.locator(selector).evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, height: r.height }; });
+			await p.evaluate(() => window.managementManager.reveal('B2'));
 			const b2Option = await box('.mgmt-action[data-action=B2] [data-param=option]');
 			const b2Value = await box('.mgmt-action[data-action=B2] [data-param=value]');
 			check(Math.abs(b2Option.top - b2Value.top) < 1 && b2Option.left < b2Value.left, theme + ': B2: the two short selects share a row');
 			check(Math.abs(b2Option.height - 24) < 1 && Math.abs(b2Value.height - 24) < 1, theme + ': B2: the selects are 24px high');
+			await p.evaluate(() => window.managementManager.reveal('B7'));
 			const b7Target = await box('.mgmt-action[data-action=B7] [data-param=target]');
 			const b7Path = await box('.mgmt-action[data-action=B7] input[data-param=path]');
 			const b7Browse = await box('.mgmt-action[data-action=B7] .mgmt-browse-btn');
@@ -434,7 +479,7 @@ suite('e2e: the Management tab', function () {
 
 		test(theme + ': activity monitor (live): curves, processes, kill, pause, stop', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
 			const samples = () => p.evaluate(() => window.__sent.filter(m => m.command === 'managementActivitySample'));
@@ -537,7 +582,7 @@ suite('e2e: the Management tab', function () {
 
 		test(theme + ': report grid: sort, filter, copy, CSV, refresh', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const reportRequests = () => p.evaluate(() => window.__sent.filter(m => m.command === 'managementReport'));
 			await post({ command: 'connectionStatus', success: true, message: 'ok' });
@@ -604,7 +649,7 @@ suite('e2e: the Management tab', function () {
 
 		test(theme + ': views: by object, by category, by type, and the kind filter', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			await post({ command: 'connectionStatus', success: true, message: 'ok' });
 			await post({ command: 'databasesLoaded', databases: ['Demo'], currentDatabase: 'Demo' });
@@ -634,12 +679,12 @@ suite('e2e: the Management tab', function () {
 			check(await titles() === JSON.stringify(['Reports', 'Live', 'Scripts']), theme + ': by type: Reports, Live and Scripts');
 			check((await p.locator('.mgmt-group[data-group=report] .mgmt-action[data-kind=script]').count()) === 0, theme + ': by type: no script under Reports');
 			await p.selectOption('#managementKindFilter', 'live');
-			check(await titles() === JSON.stringify(['Live']) && (await p.locator('.mgmt-action:visible').count()) === 1, theme + ': Show: Live leaves the real-time monitor alone');
+			check(await titles() === JSON.stringify(['Live']) && (await p.locator('#managementCatalog .mgmt-action:not([hidden])').count()) === 1, theme + ': Show: Live leaves the real-time monitor alone');
 			await p.selectOption('#managementKindFilter', 'script');
 			check(await titles() === JSON.stringify(['Scripts']), theme + ': Show: Scripts hides the Reports group');
-			check((await p.locator('.mgmt-action[data-kind=report]:visible').count()) === 0, theme + ': Show: Scripts hides every report');
+			check((await p.locator('#managementCatalog .mgmt-action[data-kind=report]:not([hidden])').count()) === 0, theme + ': Show: Scripts hides every report');
 			const badge = await p.locator('.mgmt-group[data-group=script] .mgmt-group-count').textContent();
-			check(Number(badge) === (await p.locator('.mgmt-group[data-group=script] .mgmt-action:visible').count()), theme + ': the count of a group follows what is shown (' + badge + ')');
+			check(Number(badge) === (await p.locator('.mgmt-group[data-group=script] .mgmt-action:not([hidden])').count()), theme + ': the count of a group follows what is shown (' + badge + ')');
 			await p.click('.mgmt-segment-btn[data-group=category]');
 			const scriptCategories = await titles();
 			check(!scriptCategories.includes('Monitoring & performance') && scriptCategories.includes('Backup & restore'), theme + ': the kind filter holds in another view: no script under Monitoring');

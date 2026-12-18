@@ -336,12 +336,12 @@ class ManagementManager {
         this.paths = null;
         this.fileRequestId = 0;
         this.engineEdition = null;
-        // The actions on screen: only their option lists are read from the server.
-        this.visibleActions = new Set();
+        // The accordion: the group that is open and the action that is unfolded.
+        this.openedGroup = null;
+        this.expandedAction = null;
 
         this.monitor = this.el.monitor ? new ActivityMonitor(this) : null;
         this.buildCatalog();
-        this.observeRows();
         this.el.filter.addEventListener('input', () => {
             this.filter = this.el.filter.value.trim().toLowerCase();
             this.applyFilter();
@@ -362,11 +362,32 @@ class ManagementManager {
                 return;
             }
             const button = event.target.closest('.mgmt-run-btn');
-            if (button) this.run(button.dataset.action);
+            if (button) {
+                this.run(button.dataset.action);
+                return;
+            }
+            const title = event.target.closest('.mgmt-group-title');
+            if (title) {
+                // The accordion decides what opens, not the native toggle.
+                event.preventDefault();
+                this.toggleGroup(title.parentElement);
+                return;
+            }
+            // A folded action unfolds from anywhere on it; an unfolded one folds from its head only.
+            const row = event.target.closest('.mgmt-action');
+            if (row && (!row.classList.contains('expanded') || event.target.closest('.mgmt-action-head'))) {
+                this.toggleAction(row.dataset.action);
+            }
         });
         this.el.catalog.addEventListener('input', event => this.onParamChanged(event));
         this.el.catalog.addEventListener('change', event => this.onParamChanged(event));
         this.el.catalog.addEventListener('keydown', event => {
+            const head = event.target.closest('.mgmt-action-head');
+            if (head && (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+                this.toggleAction(head.closest('.mgmt-action').dataset.action);
+                return;
+            }
             if (event.key !== 'Enter') return;
             const input = event.target.closest('input[data-param], select[data-param]');
             if (!input) return;
@@ -437,7 +458,7 @@ class ManagementManager {
         row.dataset.search = `${group.label} ${category ? category.label : ''} ${action.kind} ${action.id} ${action.label} ${action.description || ''}`.toLowerCase();
         const kindLabel = { report: 'Report', live: 'Live', script: 'Script' }[action.kind] || 'Script';
         row.innerHTML = `
-            <div class="mgmt-action-head">
+            <div class="mgmt-action-head" role="button" tabindex="0" aria-expanded="false">
                 <span class="mgmt-code">${escapeHtml(action.id)}</span>
                 <span class="mgmt-label">${escapeHtml(action.label)}</span>
                 <span class="mgmt-kind mgmt-kind-${action.kind}">${kindLabel}</span>
@@ -477,7 +498,6 @@ class ManagementManager {
             if (!grouping.actions.length) continue;
             const details = document.createElement('details');
             details.className = 'mgmt-group';
-            details.open = true;
             details.dataset.group = grouping.id;
             const summary = document.createElement('summary');
             summary.className = 'mgmt-group-title';
@@ -496,6 +516,8 @@ class ManagementManager {
             this.el.catalog.appendChild(details);
             this.groups.push({ definition: grouping, element: details, count });
         }
+        const holder = this.groups.find(group => group.definition.actions.includes(this.expandedAction));
+        this.openedGroup = holder ? holder.definition.id : null;
         this.applyFilter();
     }
 
@@ -510,25 +532,63 @@ class ManagementManager {
         this.renderGroups();
     }
 
-    // A catalogue of ~90 actions has ~25 option lists; a database has thousands of objects. The lists
-    // of an action are read when the action comes on screen (a group opened, a filter typed, a scroll).
-    observeRows() {
-        if (typeof IntersectionObserver !== 'function') {
-            for (const actionId of this.rows.keys()) this.visibleActions.add(actionId);
+    // === Accordion ==========================================================
+    // One group open and one action unfolded at a time. A filter is the exception
+    // for the groups: every group with a match is open, so no result stays hidden.
+
+    openGroup(groupId) {
+        this.openedGroup = groupId;
+        for (const group of this.groups) {
+            const opened = group.definition.id === groupId;
+            group.element.open = this.filter ? opened || group.element.open : opened;
+        }
+    }
+
+    toggleGroup(element) {
+        if (this.filter) {
+            element.open = !element.open;
             return;
         }
-        const observer = new IntersectionObserver(entries => {
-            for (const entry of entries) {
-                const actionId = entry.target.dataset.action;
-                if (entry.isIntersecting) {
-                    this.visibleActions.add(actionId);
-                    this.ensureActionOptions(actionId);
-                } else {
-                    this.visibleActions.delete(actionId);
-                }
-            }
-        }, { rootMargin: '200px' });
-        for (const row of this.rows.values()) observer.observe(row);
+        const opening = !element.open;
+        this.openGroup(opening ? element.dataset.group : null);
+        // Closing the group above can push the one just opened out of sight.
+        if (opening) element.scrollIntoView({ block: 'nearest' });
+    }
+
+    // Unfolds the form of one action, or folds the one that is open (null). A catalogue of
+    // ~90 actions has ~25 option lists and a database has thousands of objects: the lists of
+    // an action are only read when it is unfolded.
+    setExpanded(actionId) {
+        const mark = (id, expanded) => {
+            const row = this.rows.get(id);
+            if (!row) return;
+            row.classList.toggle('expanded', expanded);
+            const head = row.querySelector('.mgmt-action-head');
+            if (head) head.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        };
+        if (this.expandedAction && this.expandedAction !== actionId) mark(this.expandedAction, false);
+        this.expandedAction = actionId;
+        if (!actionId) return;
+        mark(actionId, true);
+        this.ensureActionOptions(actionId);
+    }
+
+    toggleAction(actionId) {
+        if (this.expandedAction === actionId) {
+            this.setExpanded(null);
+            return;
+        }
+        this.reveal(actionId);
+    }
+
+    // Shows one action: its group open, its form unfolded, scrolled into view.
+    reveal(actionId) {
+        const row = this.rows.get(actionId);
+        if (!row) return;
+        const holder = this.groups.find(group => group.element.contains(row));
+        if (holder) this.openGroup(holder.definition.id);
+        this.setExpanded(actionId);
+        row.scrollIntoView({ block: 'nearest' });
     }
 
     // === Parameter controls ================================================
@@ -947,6 +1007,8 @@ class ManagementManager {
     showActionError(actionId, problem) {
         const row = this.rows.get(actionId);
         if (!row) return;
+        // An error is never left inside a folded action.
+        if (this.expandedAction !== actionId) this.reveal(actionId);
         const message = typeof problem === 'string' ? problem : problem.message;
         const names = typeof problem === 'string' ? [] : (problem.names || []);
         const error = row.querySelector('.mgmt-action-error');
@@ -1054,7 +1116,7 @@ class ManagementManager {
             }
             group.count.textContent = String(visible);
             group.element.hidden = visible === 0;
-            if (this.filter && visible > 0) group.element.open = true;
+            group.element.open = this.filter ? visible > 0 : group.definition.id === this.openedGroup;
         }
     }
 
@@ -1466,14 +1528,11 @@ class ManagementManager {
             this.el.filter.value = '';
             this.applyFilter();
         }
-        for (const group of this.groups) {
-            if (group.element.contains(row)) group.element.open = true;
-        }
+        this.reveal('B8');
         const dataField = row.querySelector('[data-param="logicalData"]');
         const logField = row.querySelector('[data-param="logicalLog"]');
         if (dataField && data) dataField.value = data.logical_name;
         if (logField && log) logField.value = log.logical_name;
-        row.scrollIntoView({ block: 'nearest' });
         row.classList.add('flash');
         setTimeout(() => row.classList.remove('flash'), 1200);
         this.setNote(`Logical names copied to B8 (MOVE restore): ${data ? data.logical_name : ''}${log ? `, ${log.logical_name}` : ''}.`, 'success');
@@ -1491,14 +1550,14 @@ class ManagementManager {
         this.ensureOptions();
     }
 
-    // Reads the lists of the actions on screen (see observeRows) for the selected database.
+    // Reads the lists of the unfolded action (see setExpanded) for the selected database.
     ensureOptions() {
         const database = appState.currentDatabase || null;
         const changed = this.optionsDatabase !== database;
         this.optionsDatabase = database;
         this.requestOptions([{ key: this.optionKey('engine', null, ''), kind: 'engine', tableName: null }]);
         if (changed) this.refreshAllOptionFields();
-        for (const actionId of this.visibleActions) this.ensureActionOptions(actionId);
+        if (this.expandedAction) this.ensureActionOptions(this.expandedAction);
     }
 
     updateDatabaseLabel() {

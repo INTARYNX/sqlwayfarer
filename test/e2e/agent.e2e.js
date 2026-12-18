@@ -1,4 +1,4 @@
-const { loadPlaywright, openPage, checker } = require('./harness');
+const { loadPlaywright, openPage, checker, unfolding } = require('./harness');
 
 const playwright = loadPlaywright();
 
@@ -56,7 +56,7 @@ suite('e2e: the Agent tab', function () {
 	for (const theme of ['dark', 'light']) {
 		test(theme + ': catalogue, views, filter, option lists and parameter controls', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
 			const clear = () => p.evaluate(() => { window.__sent.length = 0; });
@@ -73,7 +73,7 @@ suite('e2e: the Agent tab', function () {
 			};
 			const reveal = async (...ids) => {
 				for (const id of ids) {
-					await p.locator('#agentTab .mgmt-action[data-action=' + id + ']').scrollIntoViewIfNeeded();
+					await p.evaluate(x => window.agentManager.reveal(x), id);
 					await p.waitForTimeout(150);
 				}
 				await answerAll();
@@ -101,13 +101,13 @@ suite('e2e: the Agent tab', function () {
 			// Filter
 			await p.fill('#agentFilter', 'proxy');
 			await p.waitForTimeout(80);
-			const filtered = await p.locator('#agentCatalog .mgmt-action:visible').count();
+			const filtered = await p.locator('#agentCatalog .mgmt-action:not([hidden])').count();
 			check(filtered > 0 && filtered < 70, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('#agentTab .mgmt-action[data-action=PRX3]:visible').count()) === 1, theme + ': PRX3 matches "proxy"');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1]:visible').count()) === 0, theme + ': SVC1 is filtered out');
 			await p.fill('#agentFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('#agentCatalog .mgmt-action:visible').count()) === 70, theme + ': clearing the filter shows every action again');
+			check((await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 70, theme + ': clearing the filter shows every action again');
 
 			// Views: by object (default).
 			const titles = async () => JSON.stringify(await p.locator('#agentCatalog .mgmt-group:visible .mgmt-group-title > span:first-child').allTextContents());
@@ -135,11 +135,11 @@ suite('e2e: the Agent tab', function () {
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=report] .mgmt-action[data-kind=script]').count()) === 0, theme + ': by type: no script under Reports');
 			await p.selectOption('#agentKindFilter', 'script');
 			await p.waitForTimeout(80);
-			check(await titles() === JSON.stringify(['Scripts']) && (await p.locator('#agentCatalog .mgmt-action:visible').count()) === 50, theme + ': Show: Scripts leaves the 50 scripts');
-			check((await p.locator('#agentCatalog .mgmt-action[data-kind=report]:visible').count()) === 0, theme + ': Show: Scripts hides every report');
+			check(await titles() === JSON.stringify(['Scripts']) && (await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 50, theme + ': Show: Scripts leaves the 50 scripts');
+			check((await p.locator('#agentCatalog .mgmt-action[data-kind=report]:not([hidden])').count()) === 0, theme + ': Show: Scripts hides every report');
 			await p.selectOption('#agentKindFilter', 'report');
 			await p.waitForTimeout(80);
-			check(await titles() === JSON.stringify(['Reports']) && (await p.locator('#agentCatalog .mgmt-action:visible').count()) === 20, theme + ': Show: Reports leaves the 20 reports');
+			check(await titles() === JSON.stringify(['Reports']) && (await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 20, theme + ': Show: Reports leaves the 20 reports');
 			await p.selectOption('#agentKindFilter', 'all');
 			await p.waitForTimeout(80);
 			await p.click('#agentTab .mgmt-segment-btn[data-group=object]');
@@ -227,7 +227,7 @@ suite('e2e: the Agent tab', function () {
 
 		test(theme + ': reports, scripts, textarea, validation and engine blocking', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
 			const clear = () => p.evaluate(() => { window.__sent.length = 0; });
@@ -246,7 +246,7 @@ suite('e2e: the Agent tab', function () {
 			};
 			const reveal = async (...ids) => {
 				for (const id of ids) {
-					await p.locator('#agentTab .mgmt-action[data-action=' + id + ']').scrollIntoViewIfNeeded();
+					await p.evaluate(x => window.agentManager.reveal(x), id);
 					await p.waitForTimeout(150);
 				}
 				await answerAll();
@@ -425,7 +425,7 @@ suite('e2e: the Agent tab', function () {
 	// grouping click in one tab must never move the buttons or the catalogue of the other.
 	test('the grouping of one tab never changes the other tab', async () => {
 		const check = checker();
-		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 900 });
+		const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 900 }));
 		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(80); };
 		const pressed = (tab, group) => p.getAttribute(tab + ' .mgmt-segment-btn[data-group=' + group + ']', 'aria-pressed');
 		const titles = tab => p.locator(tab + ' .mgmt-group-title > span:first-child').allTextContents();
@@ -471,7 +471,7 @@ suite('e2e: the Agent tab', function () {
 	for (const theme of ['dark', 'light']) {
 		test(theme + ': the tab opens on the jobs overview, with badges, job links and the way back', async () => {
 			const check = checker();
-			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 });
+			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 900 }));
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
 			const clear = () => p.evaluate(() => { window.__sent.length = 0; });

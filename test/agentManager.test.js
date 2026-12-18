@@ -509,6 +509,7 @@ suite('Agent job links and badges', () => {
 		fake.filter = '';
 		fake.kindFilter = 'all';
 		fake.calls = [];
+		fake.reveal = id => fake.calls.push(['reveal', id]);
 		fake.clearActionError = id => fake.calls.push(['clear', id]);
 		fake.applyConditions = id => fake.calls.push(['conditions', id]);
 		fake.refreshDependentOptions = (id, name) => fake.calls.push(['dependents', id, name]);
@@ -526,6 +527,7 @@ suite('Agent job links and badges', () => {
 			assert.ok(select.options.some(option => option.value === 'Nightly load'));
 			assert.deepStrictEqual(fake.calls[fake.calls.length - 1], ['run', 'JOB4', 'Nightly load']);
 			assert.ok(fake.calls.some(call => call[0] === 'dependents' && call[2] === 'jobName'));
+			assert.ok(fake.calls.some(call => call[0] === 'reveal' && call[1] === 'JOB4'), 'the action is unfolded');
 			const again = fakeForm('JOB4', ['Nightly load']);
 			again.fake.openAction('JOB4', { jobName: 'Nightly load' });
 			assert.strictEqual(again.select.options.length, 1, 'a job already in the list is not added twice');

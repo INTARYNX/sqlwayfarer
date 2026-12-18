@@ -350,10 +350,7 @@ class AgentManager extends AgentBaseManager {
             if (this.el.kindFilter) this.el.kindFilter.value = 'all';
             this.applyFilter();
         }
-        for (const group of this.groups) {
-            if (group.element.contains(row)) group.element.open = true;
-        }
-        row.scrollIntoView({ block: 'nearest' });
+        this.reveal(actionId);
         this.run(actionId);
     }
 

@@ -4933,7 +4933,6 @@ table.fp-cols .fp-center { text-align: center; }
 .mgmt-group-title {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     padding: 5px 10px;
     font-size: 12px;
@@ -4943,6 +4942,24 @@ table.fp-cols .fp-center { text-align: center; }
 }
 
 .mgmt-group-title:hover { background: var(--vscode-list-hoverBackground); }
+.mgmt-group-title > span:first-of-type { flex: 1 1 auto; min-width: 0; }
+
+/* The chevron of the accordion: points right when folded, down when open. */
+.mgmt-group-title::before,
+.mgmt-action-head::before {
+    content: '';
+    flex: 0 0 auto;
+    align-self: center;
+    width: 4px;
+    height: 4px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    opacity: 0.7;
+}
+
+.mgmt-group[open] > .mgmt-group-title::before,
+.mgmt-action.expanded > .mgmt-action-head::before { transform: rotate(45deg); }
 
 .mgmt-group-count {
     padding: 0 6px;
@@ -4960,9 +4977,15 @@ table.fp-cols .fp-center { text-align: center; }
 }
 
 .mgmt-action {
-    padding: 5px 10px 7px 22px;
+    padding: 4px 10px 4px 18px;
     border-left: 2px solid transparent;
 }
+
+/* A folded action is its head line only. */
+.mgmt-action:not(.expanded) { cursor: pointer; }
+.mgmt-action:not(.expanded) > :not(.mgmt-action-head) { display: none; }
+.mgmt-action.expanded { padding-bottom: 8px; }
+.mgmt-action:not(.expanded) .mgmt-label { font-weight: normal; }
 
 .mgmt-action:hover { background: var(--vscode-list-hoverBackground); }
 
@@ -4988,6 +5011,7 @@ table.fp-cols .fp-center { text-align: center; }
     align-items: baseline;
     flex-wrap: wrap;
     gap: 2px 6px;
+    cursor: pointer;
 }
 
 .mgmt-code {

@@ -96,6 +96,25 @@ const sent = page => page.evaluate(() => window.__sent);
 const clearSent = page => page.evaluate(() => { window.__sent.length = 0; });
 const commands = async page => (await sent(page)).map(m => m.command);
 
+// The Management and Agent catalogues are an accordion: an action is unfolded
+// before the page is asked about, or driven through, a selector that aims at it.
+function unfolding(page) {
+	page.setDefaultTimeout(5000);
+	for (const name of ['click', 'fill', 'selectOption', 'isVisible', 'isHidden']) {
+		const original = page[name].bind(page);
+		page[name] = async (selector, ...rest) => {
+			const target = /\.mgmt-action\[data-action=(\w+)\][ \[]/.exec(selector);
+			if (target) {
+				await page.evaluate(([manager, id]) => {
+					if (window[manager].expandedAction !== id) window[manager].reveal(id);
+				}, [selector.includes('#agent') ? 'agentManager' : 'managementManager', target[1]]);
+			}
+			return original(selector, ...rest);
+		};
+	}
+	return page;
+}
+
 // A named check that does not stop the test: every failure is reported at the end.
 function checker() {
 	const failures = [];
@@ -107,4 +126,4 @@ function checker() {
 	return check;
 }
 
-module.exports = { themes, loadPlaywright, buildPage, openPage, post, sent, clearSent, commands, checker, root, placeholderFiles, tmpPath };
+module.exports = { themes, loadPlaywright, buildPage, openPage, post, sent, clearSent, commands, checker, root, placeholderFiles, tmpPath, unfolding };
