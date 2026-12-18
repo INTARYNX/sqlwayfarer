@@ -8,6 +8,15 @@
 const DEFAULT_BACKGROUND = '#1e1e1e';
 const PADDING = 32;
 
+// The limits of the PNG raster: a canvas bigger than this is not allocated by
+// the browser, and the export comes back empty (no data URL at all).
+const PNG_MAX_WIDTH = 4096;
+const PNG_MAX_HEIGHT = 4096;
+
+// Below this scale the picture is too small to be of any use: the export is
+// refused with a message that says why, instead of a useless image.
+const PNG_MIN_SCALE = 0.1;
+
 function escapeXml(value) {
     return String(value == null ? '' : value)
         .replace(/&/g, '&amp;')
@@ -214,15 +223,66 @@ function svg(cy, options = {}) {
     return buildSvg(describe(cy), options);
 }
 
+// The box of what the renderer will draw: the very call the canvas renderer
+// makes, so the size of the raster is known before it is asked for.
+function boundingBoxOf(cy) {
+    try {
+        const elements = cy && typeof cy.mutableElements === 'function'
+            ? cy.mutableElements()
+            : (cy && typeof cy.elements === 'function' ? cy.elements() : null);
+        if (!elements || typeof elements.boundingBox !== 'function') return null;
+        const box = elements.boundingBox();
+        if (!box) return null;
+        return { w: num(box.w, 0), h: num(box.h, 0) };
+    } catch {
+        return null;
+    }
+}
+
+// The pixel ratio of the screen the diagram is drawn on: the canvas of the
+// export is multiplied by it.
+function pixelRatioOf(cy) {
+    try {
+        const view = cy && typeof cy.window === 'function' ? cy.window() : null;
+        const ratio = (view && view.devicePixelRatio) || (typeof window !== 'undefined' ? window.devicePixelRatio : 1);
+        return num(ratio, 1) || 1;
+    } catch {
+        return 1;
+    }
+}
+
+// The scale that keeps the raster inside the limits: the box of the graph,
+// scaled (and multiplied by the pixel ratio of the screen), must not exceed
+// them. Pure, so it can be unit-tested without a diagram.
+function scaleFor(boundingBox, requestedScale, limits = {}) {
+    const maxWidth = num(limits.maxWidth, PNG_MAX_WIDTH) || PNG_MAX_WIDTH;
+    const maxHeight = num(limits.maxHeight, PNG_MAX_HEIGHT) || PNG_MAX_HEIGHT;
+    const ratio = num(limits.pixelRatio, 1) || 1;
+    const wanted = num(requestedScale, 2) || 2;
+    const width = num(boundingBox && boundingBox.w, 0);
+    const height = num(boundingBox && boundingBox.h, 0);
+    if (!(width > 0) || !(height > 0)) return wanted;
+    return Math.min(wanted, maxWidth / (width * ratio), maxHeight / (height * ratio));
+}
+
 function png(cy, options = {}) {
     if (!cy || typeof cy.png !== 'function') throw new Error('The diagram renderer is not available.');
+    const limits = {
+        maxWidth: num(options.maxWidth, PNG_MAX_WIDTH) || PNG_MAX_WIDTH,
+        maxHeight: num(options.maxHeight, PNG_MAX_HEIGHT) || PNG_MAX_HEIGHT,
+        pixelRatio: pixelRatioOf(cy)
+    };
+    // The renderer applies the scale itself and ignores the limits when a
+    // scale is given, so the scale is what keeps the raster small enough.
+    const scale = scaleFor(boundingBoxOf(cy), options.scale, limits);
+    if (scale < PNG_MIN_SCALE) {
+        throw new Error(`The diagram is too large to be rendered as PNG (it would need a scale of ${scale.toFixed(2)}). Export it as SVG instead.`);
+    }
     const dataUrl = cy.png({
         full: true,
-        scale: options.scale || 2,
+        scale,
         bg: options.background || DEFAULT_BACKGROUND,
-        output: 'base64uri',
-        maxWidth: options.maxWidth || 4096,
-        maxHeight: options.maxHeight || 4096
+        output: 'base64uri'
     });
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
         throw new Error('The diagram could not be rendered as PNG.');
@@ -230,7 +290,7 @@ function png(cy, options = {}) {
     return dataUrl;
 }
 
-const GraphExport = { DEFAULT_BACKGROUND, escapeXml, describe, buildSvg, svg, png };
+const GraphExport = { DEFAULT_BACKGROUND, escapeXml, describe, buildSvg, svg, png, scaleFor, boundingBoxOf };
 
 if (typeof window !== 'undefined') window.GraphExport = GraphExport;
 
