@@ -317,6 +317,9 @@ class ManagementManager {
         this.activeAction = null;
         this.report = null;
         this.reportDatabase = null;
+        // The database the report on screen was asked for: an answer for
+        // another one is not ours.
+        this.requestedDatabase = null;
         this.requestId = 0;
         // Sort and filter of each section of the report on screen, kept while it is refreshed.
         this.view = new Map();
@@ -1184,6 +1187,7 @@ class ManagementManager {
             if (this.monitor) this.monitor.stop();
             this.requestId += 1;
             this.reportInFlight = true;
+            this.requestedDatabase = appState.currentDatabase || null;
             if (!silent) {
                 this.el.title.textContent = `${action.id} — ${action.label}`;
                 this.el.body.innerHTML = '<p class="management-empty">Running the read-only report…</p>';
@@ -1193,7 +1197,7 @@ class ManagementManager {
             vscode.postMessage({
                 command: this.commands.report,
                 action: actionId,
-                database: appState.currentDatabase || null,
+                database: this.requestedDatabase,
                 params,
                 requestId: this.requestId
             });
@@ -1210,8 +1214,32 @@ class ManagementManager {
 
     // === Answers ============================================================
 
+    // Two databases are the same when they are the same name, or when both
+    // are empty (no database is selected).
+    sameDatabase(a, b) {
+        const left = a == null ? null : String(a);
+        const right = b == null ? null : String(b);
+        return left === right;
+    }
+
+    // The answer of a report: true when it was shown, false when it was
+    // dropped (another request, or a database that is not the one on screen).
     onReportResult(message) {
-        if (message.requestId !== undefined && message.requestId !== this.requestId) return;
+        if (message.requestId !== undefined && message.requestId !== this.requestId) return false;
+        // The report on screen must be the report of the database on screen:
+        // the selection changed while it was running, so the answer is stale
+        // and is not shown.
+        const current = appState.currentDatabase || null;
+        if (current != null && this.requestedDatabase != null && !this.sameDatabase(current, this.requestedDatabase)) {
+            this.reportInFlight = false;
+            this.setNote('The database changed while the report was running: it was not shown.', '');
+            this.el.body.innerHTML = '<p class="management-empty">The report was not run on the selected database.</p>';
+            return false;
+        }
+        // The answer names another database than the one that was asked for:
+        // it is not the answer of this request. An answer that names no
+        // database (the Agent tab) is taken as it is.
+        if (message.database != null && this.requestedDatabase != null && !this.sameDatabase(message.database, this.requestedDatabase)) return false;
         this.reportInFlight = false;
         if (message.action !== this.viewAction) {
             this.view = new Map();
@@ -1225,11 +1253,12 @@ class ManagementManager {
             this.report = null;
             this.setNote(message.error, 'error');
             this.el.body.innerHTML = `<p class="management-error">${escapeHtml(message.error)}</p>`;
-            return;
+            return true;
         }
         this.report = message.report || null;
         this.reportDatabase = message.database || null;
         this.renderReport();
+        return true;
     }
 
     onError(message) {
@@ -1576,8 +1605,12 @@ class ManagementManager {
     }
 
     reset() {
+        // A new connection: the answers of the previous one are not ours.
+        this.requestId += 1;
+        this.reportInFlight = false;
         this.report = null;
         this.reportDatabase = null;
+        this.requestedDatabase = null;
         this.activeAction = null;
         for (const [actionId, row] of this.rows) {
             row.classList.remove('active');

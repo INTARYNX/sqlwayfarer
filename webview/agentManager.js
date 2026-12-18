@@ -367,8 +367,8 @@ class AgentManager extends AgentBaseManager {
     }
 
     onReportResult(message) {
-        super.onReportResult(message);
-        if (message.requestId !== undefined && message.requestId !== this.requestId) return;
+        // The answer the base class dropped is not shown here either.
+        if (!super.onReportResult(message)) return;
         this.shownAction = message.error ? null : message.action;
         this.updateBack();
     }
