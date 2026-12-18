@@ -32,6 +32,9 @@ webview-build/**
 # the repository and must never be published
 .worktrees/**
 
+# Documents of the repository, not of the extension
+docs/**
+
 # Scratch/dev files that don't belong in the published package
 fix_sqlerrm.sql
 large_db_test.sql
