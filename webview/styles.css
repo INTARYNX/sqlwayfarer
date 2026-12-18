@@ -2663,7 +2663,10 @@ body.vscode-high-contrast .qp-tt-header {
     user-select: none;
 }
 
-.result-set-table-wrap td.rs-selected {
+/* The frozen columns have a background of their own: the selection keeps
+   it on them too (the rule below is more specific than the frozen one). */
+.result-set-table-wrap td.rs-selected,
+.result-set-table-wrap td.rs-selected.rs-frozen {
     background: var(--vscode-editor-selectionBackground);
 }
 
