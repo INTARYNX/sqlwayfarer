@@ -4,6 +4,55 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.32] - 2026-12-18
+
+### Added
+
+- **A Management tab that reads the instance and writes the scripts you would have written.** The reports of an instance were scattered: a query here, a script there, a screenshot to remember. There is a tab for them now, in nine groups - server, high availability, database, table, view, procedure, index, security, maintenance - and 126 actions in all: 52 read-only reports, a live activity monitor and 73 scripts. A report is a query the tab runs and shows; a script is the T-SQL you asked for, written to a new query tab, where you read it before you run it. Nothing is ever run from the tab itself.
+- **The reports of the Management tab can be sorted, filtered, copied and exported.** The grid of a report is a grid: the columns are sorted, the rows are filtered, a selection is copied, and the whole thing goes to a CSV.
+- **An Agent tab for SQL Server Agent.** Jobs, steps, schedules, the activity monitor, the operators, the alerts, the proxies, the credentials, the error logs, the multi-server administration: 20 reports and 50 scripts, in the same shape as the Management tab.
+- **A Data Browser that edits the rows without touching the table.** The rows of a table or a view are read, searched on the server, and edited; the changes are staged in the pane and the SQL is written for you - the `DELETE` without `WHERE`, the `UPDATE` that touches one row, the `INSERT` that takes the defaults of the columns. Nothing is written until you run the script yourself.
+- **A table designer that writes SQL only.** A new table, or an existing one: columns, keys, indexes, foreign keys and CHECK constraints, with the script at the end. The dependencies of a column that changes are dropped before the change and created again after it, in a transaction.
+- **A CSV or a TXT file imported into a table.** The columns of the file are mapped to the columns of the table, and the `INSERT` script is generated.
+- **The restore planner: the chains a folder of backups allows.** Point it at a folder: it reads the headers of the files and tells you which chains they allow - full, then differential, then the log backups without a gap - and writes the `RESTORE` script of the chain you pick.
+- **An opt-in SQLCMD mode in the Query tab.** `:setvar`, `$(var)`, `:r` to include a file of the script or of a workspace folder, and `:on error` to stop at the first batch that fails. Off by default, the directives go to the server untouched.
+- **The result grid freezes and hides columns, counts what is selected and opens the cell.** The columns of a wide result are frozen on the left and the ones you do not need are hidden; a selection is added up (sum, average, count); the cell under the cursor opens in a little viewer.
+- **Two execution plans compared side by side.** The plan of a query and the plan of another one, next to each other, with what changed between them.
+- **The execution plans can be saved and opened.** A `.sqlplan` file is written to disk and read back, the way SSMS does it.
+- **The diagrams export as SVG or PNG.** The dependency graph, the query graph and the schema, as a vector or as a picture.
+- **The comparison knows the synonyms, the sequences and the user types.** They were compared as names only; they are compared as objects now, and a type that a column still uses is left out of the script with the columns that hold it.
+- **The table designer writes the CHECK constraints.** They are read, they are kept, and they are created again with the table.
+- **The query is formatted, the session is set up, and the connection can be a string.** The formatter is the one of SSMS (keyword case, tabs, lines between the queries); the session takes the isolation level and the statistics options; a connection can be written as a connection string instead of being filled field by field.
+- **The whole database can be scripted.** Every schema, type, table, key, index, constraint, module, synonym and sequence, as re-entrant T-SQL.
+- **The Management tab reads the data classification, the Database Mail, the full-text indexes, the availability groups and the log shipping.** With the script that goes with each of them.
+
+### Fixed
+
+- **The top bar no longer overlaps with wider fonts.** The bar was one line, but the actions of the right covered the tabs when the font of the system was wider than the one of Windows (the fonts of Linux): the tabs give way first, and the name of the query is cut with an ellipsis.
+- **Each query tab has its own session.** The session of a tab was the session of the panel: two tabs shared the same transaction, and a `BEGIN TRAN` of one tab was committed by another.
+- **Reconnecting no longer hangs while a query holds a connection.** The connection waited for the query that held it, and the wait had no end.
+- **A restored history entry comes back on its database.** The history was restored in the database of the tab that was open, and not in the one it was run on.
+- **The catalogue reads the type of a sequence.** The column did not exist: the sequences were never listed, and the report of the catalogue was empty.
+- **The job history purge passes its date as a variable.** `EXEC` takes a constant or a variable, and the date was neither: the script failed on the spot.
+- **The orphan users report compares the names in the collation of the database.** The server and the database can have different collations, and the comparison of the two failed on every user whose name was not in the collation of the server.
+- **The create database script bounds the size of the files.** A size of more than 2 TB is not an `int`, and the server refused the script.
+- **The classification writes the rank as an identifier.** `RANK = 'HIGH'` was a string, and the server wants the name itself.
+- **A connection without a certificate policy takes the defaults of the form.** A connection string that said nothing about the certificate was read as if it said nothing about the encryption either: it now starts encrypted, with the certificate trusted, the way the form does.
+- **The Azure hosts are validated, not trusted.** Their certificate is signed by a public authority, and the connection now checks it.
+- **The SQLCMD mode follows the batch it stands in.** `:on error exit` written after the statements of a batch applied to the batch that follows, and to the one after that: it applies to the batch that begins after it, wherever it is written.
+- **`:r` reads only the files of the script and of the workspace.** A script could pull in any file of the disk; it now reads the folder of the script that names it, and the folders of the workspace, and nothing else. A file of more than 5 MB is refused.
+- **A plan file is measured before it is read.** A file of several gigabytes filled the memory of the extension host before the limit was checked; it is refused at 64 MB.
+- **The target of a synonym is bracketed.** A name with a space or a reserved word was written as it was read, and the server refused it.
+- **The designer drops and recreates what depends on a column that changes.** An index, a foreign key or a primary key that uses the column was in the way of the `ALTER COLUMN`, and the script stopped in the middle: they are dropped before the change and created again after it.
+- **The data browser keeps the fraction a date and time type can hold.** A `datetime` with more than three decimals was refused by the server, and a `smalldatetime` kept a fraction it does not have.
+- **The data browser neutralizes the name in the comment of the script.** A name may hold a line break, which ended the comment and turned the rest of the name into a statement.
+- **The restore plan says when the chain of the logs breaks.** A full backup and no log backup that connects to it: the plan said nothing about the log backups that cannot be applied.
+- **The PNG export scales itself to the size of the diagram.** The limit of the picture was never applied, and a big diagram came back empty; it is scaled to fit now, and a diagram too big to be drawn says so.
+- **An export answer reaches the tab that asked for it.** Two tabs exporting at the same time: the answer of one was shown in the other, with its note.
+- **A report answer of another database is dropped.** The answer of a report that ran before the database was changed was written on the screen, and served to the actions of the report.
+- **The selection shows on the frozen columns.** The frozen columns have a background of their own, and it covered the selection.
+- **The toolbar no longer covers the tabs.** The actions of the right were drawn over the tabs when the bar was full: the click on the Management tab went to an icon instead.
+
 ## [0.99.31] - 2026-12-16
 
 ### Added
