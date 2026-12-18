@@ -138,8 +138,8 @@ suite('e2e: the Management tab', function () {
 
 			await p.click('[data-tab=management]');
 			check(await p.isVisible('#managementTab') && !(await p.isVisible('#queryTab')), theme + ': the Management tab opens');
-			check((await p.locator('#managementCatalog .mgmt-group').count()) === 8, theme + ': eight groups of the inventory');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 117, theme + ': 117 actions');
+			check((await p.locator('#managementCatalog .mgmt-group').count()) === 9, theme + ': nine groups of the inventory');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 126, theme + ': 126 actions');
 			check((await p.locator('#managementDatabase').textContent()).includes('Demo'), theme + ': the selected database is shown');
 			const notice = await p.locator('.management-notice').textContent();
 			check(notice.includes('read-only') && notice.includes('nothing is executed'), theme + ': the notice says nothing runs from here');
@@ -152,12 +152,12 @@ suite('e2e: the Management tab', function () {
 			await p.fill('#managementFilter', 'backup');
 			await p.waitForTimeout(80);
 			const filtered = await p.locator('#managementCatalog .mgmt-action:not([hidden])').count();
-			check(filtered > 0 && filtered < 117, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check(filtered > 0 && filtered < 126, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 1, theme + ': B4 matches "backup"');
 			check((await p.locator('.mgmt-action[data-action=S1]:visible').count()) === 0, theme + ': S1 is filtered out');
 			await p.fill('#managementFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('#managementCatalog .mgmt-action:not([hidden])').count()) === 117, theme + ': clearing the filter shows every action again');
+			check((await p.locator('#managementCatalog .mgmt-action:not([hidden])').count()) === 126, theme + ': clearing the filter shows every action again');
 
 			// S4 report
 			await clear();
@@ -659,7 +659,7 @@ suite('e2e: the Management tab', function () {
 			const pressed = group => p.getAttribute('.mgmt-segment-btn[data-group=' + group + ']', 'aria-pressed');
 
 			// By object (the default).
-			check(await titles() === JSON.stringify(['Server', 'Database', 'Table', 'View', 'Procedure / Function / Trigger', 'Index', 'Security', 'Maintenance']), theme + ': by object: the groups of the inventory');
+			check(await titles() === JSON.stringify(['Server', 'High availability', 'Database', 'Table', 'View', 'Procedure / Function / Trigger', 'Index', 'Security', 'Maintenance']), theme + ': by object: the groups of the inventory');
 			check(await mode() === 'object' && await pressed('object') === 'true', theme + ': by object is the default view');
 			check(await p.isHidden('.mgmt-action[data-action=B4] .mgmt-origin'), theme + ': by object: the origin of an action is not repeated');
 			await p.fill('.mgmt-action[data-action=B4] [data-param=path]', 'D:\\Keep\\Demo.bak');
@@ -670,7 +670,7 @@ suite('e2e: the Management tab', function () {
 			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
 			check((await p.locator('.mgmt-group[data-group=backup] .mgmt-action[data-action=B4]').count()) === 1, theme + ': by category: B4 is under Backup & restore');
 			check((await p.locator('.mgmt-group[data-group=config] .mgmt-action[data-action=S6]').count()) === 1, theme + ': by category: S6 is under Configuration');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 117, theme + ': by category: every action is there once (117)');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === 126, theme + ': by category: every action is there once (126)');
 			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-origin').textContent()).includes('Database'), theme + ': by category: an action says which object it belongs to');
 			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Keep\\Demo.bak', theme + ': what was typed in a field survives the change of view');
 
@@ -702,7 +702,7 @@ suite('e2e: the Management tab', function () {
 
 			// Back to the objects.
 			await p.click('.mgmt-segment-btn[data-group=object]');
-			check(await mode() === 'object' && (await p.locator('#managementCatalog .mgmt-group').count()) === 8, theme + ': back by object: the eight groups');
+			check(await mode() === 'object' && (await p.locator('#managementCatalog .mgmt-group').count()) === 9, theme + ': back by object: the nine groups');
 			check(p.errors.length === 0, theme + ': no page error in the views (' + p.errors.join(' | ') + ')');
 			await p.close();
 			check.done();
