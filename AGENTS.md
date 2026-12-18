@@ -1,0 +1,129 @@
+# AGENTS.md
+
+Working notes for AI agents (and humans) working on this repository.
+
+## What this is
+
+**SQL Wayfarer** — a VS Code extension for SQL Server and Azure SQL: a schema
+Explorer, an object inspector (structure, dependency tree, dependency graph,
+code, comments), a query editor with execution plans, a data dictionary
+exporter, and a write-footprint tracer.
+
+- Extension host code: `extension.js`, `panels/`, `database/`, `storage/`
+- Webview (browser side): `webview/` — plain `<script>` tags, **no bundler**
+  except CodeMirror (`webview-build/`, bundled by webpack into `dist/webview/`)
+- Tests: `test/*.test.js` (mocha TDD style: `suite()` / `test()`), run by
+  `@vscode/test-cli` (`vscode-test`), which launches a real VS Code
+
+## Commands
+
+```bash
+npm run build      # webpack -> dist/extension.js (+ dist/webview/sqlEditor.js)
+npm run lint       # eslint
+npm test           # vscode-test (downloads VS Code on first run)
+npm run package    # build + vsce package -> .vsix
+```
+
+`npm run test:unit` runs the same tests without VS Code (the six that need the
+`vscode` module are skipped). `npm run test:e2e` renders the real pages
+(`webview/index.html`, `sidebar.html`) in headless Chromium through Playwright
+(`test/e2e/`; run `npm run build` first, and `npx playwright install chromium`
+once); it skips itself when Playwright is missing.
+
+What the suites guard, beyond the unit tests of each module:
+
+- `test/autocompleteFuzz.test.js`: every caret position of a varied SQL corpus,
+  with every setting - no exception, every suggestion insertable, performance.
+- `test/indexNeverAuto.test.js`: the dependency index is only built from the
+  explicit "Build index" / Force reindex actions (static guard on the call sites).
+- `test/webviewProtocol.test.js`: every message has a handler on the other side;
+  every page placeholder is filled in by its provider.
+
+`npm test` needs a desktop session (it opens an Electron window). It works
+here, but it takes ~1 min on the first run (VS Code download).
+
+## Conventions
+
+- **Comments in English**, in every file.
+- Source files: 4-space indentation. **Test files: tab indentation.**
+- The webview files share one global scope (classic `<script>` tags), so a
+  class declared in `webview/foo.js` is reachable from `webview/main.js`
+  without an import. A file that also has to be unit-tested adds the
+  `if (typeof module !== 'undefined' && module.exports)` guard at the bottom
+  (see `webview/sqlAutocomplete.js`).
+- The `CHANGELOG.md` entry and the version bump (`package.json` +
+  `version.json`) belong to a **separate "Release X.Y.Z" commit**, not to the
+  feature commit.
+- **Small commits.** One subject per commit, and a commit that touches ten
+  files for ten unrelated reasons is ten commits.
+- `database/IndexServices.js` caches one index **per database** under
+  `~/.vscode/sqlwayfarer/indexes/<server>/<database>.json`. The `<server>`
+  segment is the server string of the *connection* (e.g. `localhost`), not
+  `@@SERVERNAME`. Bump `INDEX_FORMAT_VERSION` only when the shape of an index
+  entry changes — it invalidates every cached index on every user's machine.
+- `.vscode/launch.json` and `.vscode/tasks.json` are **tracked** (the rest of
+  `.vscode/` is ignored, so each developer's personal settings stay private).
+  They are the only way to run the extension from the sources: F5 starts an
+  Extension Host on `dist/extension.js`, which is built, not in git. A
+  `git clean -xdf` wipes everything *ignored* — a local-only launch.json
+  disappeared that way once, and F5 then silently did nothing. The build runs
+  as a `preLaunchTask`, so a missing `dist/` is never a blocker.
+
+## Local environment
+
+**A local SQL Server is installed and running** — use it to check behaviour
+against a real server instead of guessing. The instance, the account and the
+databases of this workstation are written down in `AGENTS.local.md`, which is
+ignored by git and never published.
+
+```bash
+sqlcmd -S localhost -E -q "SELECT @@SERVERNAME, SUSER_SNAME()"   # Windows auth
+```
+
+The databases of a Microsoft sample (`AdventureWorks`) are enough to try most
+of the extension.
+
+Two gotchas:
+
+- **Node's `mssql` driver cannot use Windows authentication.** It speaks
+  NTLM with an explicit password, not the OS token (`sqlcmd -E` works because
+  it uses SSPI). To drive the server from Node, create a temporary SQL login
+  (`CREATE LOGIN ... WITH PASSWORD=...`) and drop it afterwards. The
+  extension's own saved connections carry a password in the VS Code secret
+  storage, which cannot be read from outside VS Code. (The extension itself
+  gets integrated authentication from `helper/SqlWayfarerSspi.exe`, see
+  `database/SspiPool.js`; run `npm run build:helper` once before F5.)
+- **Scratch databases are fine.** Creating a database to test a scenario is
+  expected in a local instance; drop it when done (`ALTER DATABASE ... SET
+  SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ...`).
+
+### Live tests
+
+A test that needs a real server is **opt-in**: it reads the JSON connection
+of the server from the `SQLWAYFARER_TEST_SQL` environment variable and skips
+itself when the variable is absent, so `npm test` stays green everywhere.
+
+```bash
+# PowerShell
+$env:SQLWAYFARER_TEST_SQL = '{"server":"localhost","user":"me","password":"...","database":"master","options":{"trustServerCertificate":true,"encrypt":false}}'
+npm test
+```
+
+A SQL login is required (see the `mssql` gotcha above). The live suite
+creates its own scratch database and drops it in its teardown.
+
+### A database of the size of a real legacy one
+
+`test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch
+server (700 tables, ~1600 procedures, 200 views, 150 triggers, 180 functions;
+deterministic) and `test/tools/measureLegacyDatabase.js` times the index build,
+the Explorer, the autocompletion and the update of the index after one
+procedure changed. Both read the connection from `SQLWAYFARER_TEST_SQL`. They
+are tools, not tests: `npm test` does not run them.
+
+### Reference data for cross-database work
+
+`AdventureWorks` is a good cross-database target: a view created in another
+database can select from `AdventureWorks.Person.Person`, which is exactly the
+scenario the Explorer has to resolve (the DMV then reports the dependency as
+`AdventureWorks.Person.Person`).

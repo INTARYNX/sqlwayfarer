@@ -42,5 +42,6 @@ bak/
 # Scratch SQL workspace used to exercise the extension against AdventureWorks
 sqldemo/
 
-# Local-only agent instructions, kept out of version control from now on
-AGENTS.md
+# The instance, the account and the databases of this workstation: local
+# notes for the agent, kept out of version control
+AGENTS.local.md
