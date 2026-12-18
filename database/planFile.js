@@ -14,6 +14,11 @@
 // file gives the plans back separately.
 
 const MAX_PLAN_FILE_CHARS = 20000000;
+// The size of a plan file in bytes, checked before the file is read: the
+// limit in characters is only checked once the file is in memory, and a file
+// of several gigabytes would fill the heap of the extension host. A big plan
+// XML is a few megabytes, so 64 MB leaves room for every real plan.
+const MAX_PLAN_FILE_BYTES = 64 * 1024 * 1024;
 
 // SQL Server's showplan XML starts with <?xml version="1.0" encoding="utf-16"?>
 // and can carry a leading BOM. Both are meaningless once the file is decoded
@@ -81,6 +86,7 @@ function parsePlanFile(text) {
 
 module.exports = {
     MAX_PLAN_FILE_CHARS,
+    MAX_PLAN_FILE_BYTES,
     sanitizePlanXml,
     decodePlanBuffer,
     combinePlans,

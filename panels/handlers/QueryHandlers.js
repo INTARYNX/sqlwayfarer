@@ -5,7 +5,7 @@ const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
 const { bracketIdentifier } = require('../../database/sqlIdentifier');
-const { decodePlanBuffer, parsePlanFile } = require('../../database/planFile');
+const { decodePlanBuffer, parsePlanFile, MAX_PLAN_FILE_BYTES } = require('../../database/planFile');
 const { describeColumn } = require('../../database/columnTypes');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
 const { splitBatches } = require('../../database/sqlBatches');
@@ -653,6 +653,12 @@ class QueryHandlers {
             if (!picked || picked.length === 0) {
                 this._reply(tab, { ...answer, success: false, cancelled: true });
                 return;
+            }
+            // The size is checked before the file is read: reading a file of
+            // several gigabytes would kill the extension host.
+            const stat = await fs.stat(picked[0].fsPath);
+            if (stat.size > MAX_PLAN_FILE_BYTES) {
+                throw new Error(`The plan file is too large: ${Math.round(stat.size / 1048576)} MB, the limit is ${MAX_PLAN_FILE_BYTES / 1048576} MB.`);
             }
             const bytes = await fs.readFile(picked[0].fsPath);
             const planXmls = parsePlanFile(decodePlanBuffer(bytes));
