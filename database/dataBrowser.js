@@ -347,6 +347,13 @@ function keyPredicate(meta, keyTexts, columnOf) {
     }).join(' AND ');
 }
 
+// The name of the object in a comment: a name may hold a line break (legal in
+// SQL Server), which would end the comment and turn the rest of the name into
+// a statement. The control characters are replaced by a space.
+function commentName(name) {
+    return String(name == null ? '' : name).replace(/[\u0000-\u001f\u007f]/g, ' ');
+}
+
 function guardStatement(code, message) {
     return `IF @@ROWCOUNT <> 1 THROW ${code}, N'${escapeLiteral(message)}', 1;`;
 }
@@ -426,8 +433,8 @@ function buildChangeScript(meta, changes, { database = '', now = new Date() } = 
     const total = summary.deletes + summary.updates + summary.inserts;
     const indent = text => text.split('\n').map(line => (line ? '    ' + line : line)).join('\n');
     const header = [
-        `-- SQL Wayfarer: Data Browser changes to ${meta.schema}.${meta.name}`,
-        `-- ${database ? `Database: ${database}   ` : ''}Generated: ${stamp}`,
+        `-- SQL Wayfarer: Data Browser changes to ${commentName(meta.schema)}.${commentName(meta.name)}`,
+        `-- ${database ? `Database: ${commentName(database)}   ` : ''}Generated: ${stamp}`,
         `-- ${summary.updates} update(s), ${summary.inserts} insert(s), ${summary.deletes} delete(s)`,
         'BEGIN TRY',
         '    BEGIN TRANSACTION;',

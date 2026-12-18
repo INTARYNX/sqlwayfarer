@@ -219,6 +219,13 @@ suite('dataBrowser: buildChangeScript', () => {
 		assert.throws(() => db.buildChangeScript(meta({ key: [] }), { deletes: [{ key: {} }] }), /has no key/);
 	});
 
+	test('a name with a control character cannot break the header comment', () => {
+		const odd = meta({ schema: 'dbo', name: 'Peo\r\nple' });
+		const { script } = db.buildChangeScript(odd, { deletes: [{ key: { Id: '1' } }] }, { database: 'De\r\nmo', now: NOW });
+		assert.match(script, /^-- SQL Wayfarer: Data Browser changes to dbo\.Peo  ple\n/);
+		assert.match(script, /^-- Database: De  mo   Generated: /m);
+	});
+
 	test('a table name with a bracket is quoted safely', () => {
 		const odd = meta({ schema: 'my schema', name: 'Odd]Name' });
 		const { script } = db.buildChangeScript(odd, { deletes: [{ key: { Id: '1' } }] }, { now: NOW });
