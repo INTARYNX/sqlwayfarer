@@ -24,6 +24,8 @@ const { SyntaxChecker } = require('../database/SyntaxChecker');
 const { connectionIdentity, connectionTarget } = require('../database/connectionIdentity');
 const { readIconSprite } = require('./iconSprite');
 const { readAutocompleteSettings } = require('./autocompleteSettings');
+const { readFormatSettings } = require('./formatSettings');
+const { readSessionOptions } = require('../database/sessionOptions');
 const SyntaxHandlers = require('./handlers/SyntaxHandlers');
 const { isConnectionLostMessage } = require('../database/connectionLoss');
 
@@ -156,7 +158,7 @@ class SqlWayfarerPanel {
         this._idx = new IndexHandlers(post, this._indexService, this._dependencyService, getDb);
         const riskParser = new BabelfishSqlParser();
         riskParser.setEnabled(true);
-        this._query = new QueryHandlers(post, this._connectionManager, context.globalState, new QueryRiskAnalyzer(riskParser), getConnectionIdentity, () => this._isProduction(), context.workspaceState);
+        this._query = new QueryHandlers(post, this._connectionManager, context.globalState, new QueryRiskAnalyzer(riskParser), getConnectionIdentity, () => this._isProduction(), context.workspaceState, () => readSessionOptions(vscode.workspace.getConfiguration('sqlwayfarer.query')));
         this._queryFiles = new QueryFileHandlers(post, context.globalState, getConnectionIdentity, context.workspaceState);
         this._export = new ExportHandlers(post, this._dataDictionaryService);
         this._script = new ScriptHandlers(post, new ScriptGeneratorService(this._schemaRouter, this._databaseService));
@@ -514,6 +516,11 @@ class SqlWayfarerPanel {
         this.post({ command: 'autocompleteSettings', settings: readAutocompleteSettings(vscode.workspace.getConfiguration('sqlwayfarer.autocomplete')) });
     }
 
+    // The query editor's formatter follows the sqlwayfarer.format.* settings, live.
+    _postFormatSettings() {
+        this.post({ command: 'formatSettings', settings: readFormatSettings(vscode.workspace.getConfiguration('sqlwayfarer.format')) });
+    }
+
     _postDiagnosticsSettings() {
         const syntax = vscode.workspace.getConfiguration('sqlwayfarer.diagnostics').get('syntax', false) === true;
         // Off: the connection of the check is closed, not kept for nothing.
@@ -526,6 +533,7 @@ class SqlWayfarerPanel {
         this._disposables.push(vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('sqlwayfarer.autocomplete')) this._postAutocompleteSettings();
             if (event.affectsConfiguration('sqlwayfarer.diagnostics')) this._postDiagnosticsSettings();
+            if (event.affectsConfiguration('sqlwayfarer.format')) this._postFormatSettings();
         }));
         this._panel.webview.onDidReceiveMessage(
             async message => {
@@ -599,7 +607,8 @@ class SqlWayfarerPanel {
             case 'getTableSampleData':          await d.handleGetTableSampleData(message.database, message.tableName, message.limit); break;
             case 'getObjectColumns':            await d.handleGetObjectColumns(message.database, message.objectName); break;
             case 'getObjectParameters':          await d.handleGetObjectParameters(message.database, message.objectName); break;
-            case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); break;
+            case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); this._postFormatSettings(); break;
+            case 'getFormatSettings':            this._postFormatSettings(); break;
             case 'endTransaction':               await this._query.handleEndTransaction(message.action, message.tabId); break;
             case 'confirmCloseQueryTab':         await this._query.handleConfirmCloseTab(message.tabId); break;
             case 'closeQueryTab':                await this._query.handleCloseTab(message.tabId); break;

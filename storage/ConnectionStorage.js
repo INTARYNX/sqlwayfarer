@@ -1,6 +1,7 @@
 'use strict';
 
 const CONNECTIONS_KEY = 'sqlwayfarer.connections';
+const { normalizeConnectionConfig } = require('../database/connectionString');
 
 // Passwords are stored in VS Code secrets API; only non-sensitive config goes in the connections map.
 // The secret storage is shared by every window of VS Code: a change is read from it before it is
@@ -74,7 +75,8 @@ class ConnectionStorage {
 
     async _saveConnection(connectionConfig, originalName) {
         try {
-            const { name, password } = connectionConfig;
+            const normalizedConfig = normalizeConnectionConfig(connectionConfig);
+            const { name, password } = normalizedConfig;
             if (!name) throw new Error('Connection name is required');
 
             const isRename = !!originalName && originalName !== name;
@@ -95,7 +97,7 @@ class ConnectionStorage {
                 await this._context.secrets.store(`sqlwayfarer.password.${name}`, secretToStore);
             }
 
-            this._savedConnections.set(name, { ...connectionConfig, password: undefined });
+            this._savedConnections.set(name, { ...normalizedConfig, password: undefined });
 
             if (isRename) {
                 await this._context.secrets.delete(`sqlwayfarer.password.${originalName}`);
@@ -128,7 +130,8 @@ class ConnectionStorage {
         const failed = [];
         for (const config of configs) {
             if (!config || !config.name) { failed.push((config && config.name) || ''); continue; }
-            this._savedConnections.set(config.name, { ...config, password: undefined });
+            const normalized = normalizeConnectionConfig(config);
+            this._savedConnections.set(normalized.name, { ...normalized, password: undefined });
             saved.push(config.name);
         }
         try {

@@ -60,7 +60,11 @@ class SidebarConnections {
             passwordInput: byId('passwordInput'),
             productionCheckbox: byId('productionCheckbox'),
             encryptCheckbox: byId('encryptCheckbox'),
-            trustCertCheckbox: byId('trustCertCheckbox')
+            trustCertCheckbox: byId('trustCertCheckbox'),
+            useConnectionStringCheckbox: byId('useConnectionStringCheckbox'),
+            connectionStringField: byId('connectionStringField'),
+            connectionStringInput: byId('connectionStringInput'),
+            manualConnectionFields: byId('manualConnectionFields')
         };
     }
 
@@ -73,6 +77,7 @@ class SidebarConnections {
         e.saveAndOpenBtn.addEventListener('click', () => this.save(true));
         e.testBtn.addEventListener('click', () => this.test());
         e.authTypeSelect.addEventListener('change', () => this.applyAuthType());
+        e.useConnectionStringCheckbox.addEventListener('change', () => this.applyConnectionMode());
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape' && !e.formView.hidden) this.closeForm();
         });
@@ -256,7 +261,7 @@ class SidebarConnections {
         this.showFormStatus('', '');
         e.listView.hidden = true;
         e.formView.hidden = false;
-        (connection ? e.serverInput : e.nameInput).focus();
+        (connection ? (connection.useConnectionString ? e.connectionStringInput : e.serverInput) : e.nameInput).focus();
     }
 
     closeForm() {
@@ -284,6 +289,18 @@ class SidebarConnections {
         // certificate trusted: what SSMS opens for a new connection.
         e.encryptCheckbox.checked = connection ? connection.encrypt !== false : true;
         e.trustCertCheckbox.checked = connection ? connection.trustServerCertificate !== false : true;
+        e.useConnectionStringCheckbox.checked = connection ? !!connection.useConnectionString : false;
+        e.connectionStringInput.value = connection && connection.useConnectionString
+            ? (connection.connectionString || connection.server || '') : '';
+        this.applyConnectionMode();
+    }
+
+    // The connection string replaces the individual fields; the group and the production flag stay.
+    applyConnectionMode() {
+        const e = this.elements;
+        const useString = e.useConnectionStringCheckbox.checked;
+        e.manualConnectionFields.hidden = useString;
+        e.connectionStringField.hidden = !useString;
     }
 
     // Windows and Entra ID have no login or password to type; Azure SQL only
@@ -299,6 +316,14 @@ class SidebarConnections {
 
     buildConnectionConfig() {
         const e = this.elements;
+        if (e.useConnectionStringCheckbox.checked) {
+            return {
+                useConnectionString: true,
+                connectionString: e.connectionStringInput.value.trim(),
+                group: e.groupInput.value.trim().replace(/\s*\/\s*/g, '/').replace(/^\/+|\/+$/g, ''),
+                production: e.productionCheckbox.checked
+            };
+        }
         const config = {
             useConnectionString: false,
             authType: e.authTypeSelect.value,
@@ -327,7 +352,12 @@ class SidebarConnections {
             this.showFormStatus('Please enter a connection name.', 'error');
             return;
         }
-        if (!this.elements.serverInput.value.trim()) {
+        if (this.elements.useConnectionStringCheckbox.checked) {
+            if (!this.elements.connectionStringInput.value.trim()) {
+                this.showFormStatus('Please paste a connection string.', 'error');
+                return;
+            }
+        } else if (!this.elements.serverInput.value.trim()) {
             this.showFormStatus('Please enter a server.', 'error');
             return;
         }

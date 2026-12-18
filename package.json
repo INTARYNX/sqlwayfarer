@@ -241,6 +241,49 @@
           "order": 16,
           "description": "Show a details line under the suggestions (full type, nullability, primary key, foreign key...)."
         },
+        "sqlwayfarer.format.keywordCase": {
+          "type": "string",
+          "default": "upper",
+          "enum": ["upper", "lower"],
+          "enumDescriptions": ["SELECT, FROM, WHERE", "select, from, where"],
+          "description": "Case of the SQL keywords when the query is formatted."
+        },
+        "sqlwayfarer.format.tabWidth": {
+          "type": "integer",
+          "default": 4,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Spaces of indentation per level when the query is formatted."
+        },
+        "sqlwayfarer.format.useTabs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Indent formatted SQL with tab characters instead of spaces."
+        },
+        "sqlwayfarer.format.linesBetweenQueries": {
+          "type": "integer",
+          "default": 1,
+          "minimum": 0,
+          "maximum": 5,
+          "description": "Blank lines inserted between statements when the query is formatted."
+        },
+        "sqlwayfarer.query.isolationLevel": {
+          "type": "string",
+          "default": "serverDefault",
+          "enum": ["serverDefault", "readUncommitted", "readCommitted", "repeatableRead", "serializable", "snapshot"],
+          "enumDescriptions": ["Keep the server default.", "READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE", "SNAPSHOT"],
+          "description": "Transaction isolation level set (SET TRANSACTION ISOLATION LEVEL) on each new query tab session."
+        },
+        "sqlwayfarer.query.statisticsIo": {
+          "type": "boolean",
+          "default": false,
+          "description": "Turn SET STATISTICS IO ON in each new query tab session."
+        },
+        "sqlwayfarer.query.statisticsTime": {
+          "type": "boolean",
+          "default": false,
+          "description": "Turn SET STATISTICS TIME ON in each new query tab session."
+        },
         "sqlwayfarer.index.persist": {
           "type": "boolean",
           "default": true,

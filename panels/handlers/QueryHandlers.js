@@ -8,6 +8,7 @@ const { splitBatches } = require('../../database/sqlBatches');
 const { QuerySession } = require('../../database/QuerySession');
 const { schemaChangeScope } = require('../../database/schemaChange');
 const { readMigrating } = require('../../storage/migrateState');
+const { buildSessionSetSql } = require('../../database/sessionOptions');
 
 const HISTORY_KEY = 'sqlwayfarer.queryHistory';
 const HISTORY_LIMIT = 50;
@@ -128,7 +129,8 @@ function splitTopLevelStatements(sql) {
 }
 
 class QueryHandlers {
-    constructor(postMessage, connectionManager, state, riskAnalyzer = null, getConnectionIdentity = () => null, isProduction = () => false, legacyState = null) {
+    constructor(postMessage, connectionManager, state, riskAnalyzer = null, getConnectionIdentity = () => null, isProduction = () => false, legacyState = null, getSessionOptions = () => ({})) {
+        this._getSessionOptions = getSessionOptions;
         this._post = postMessage;
         this._connectionManager = connectionManager;
         this._state = state;
@@ -178,7 +180,18 @@ class QueryHandlers {
             && [...this._tabs.values()].filter(t => t.session.isOpen()).length >= MAX_TAB_SESSIONS) {
             throw new Error(`${MAX_TAB_SESSIONS} query tabs already hold a connection. Close one of them to run a query here.`);
         }
-        return tab.session.get();
+        const conn = await tab.session.get();
+        // The session's SET options follow the sqlwayfarer.query.* settings. They are sent
+        // once per physical connection (a reconnected session gets them again), before
+        // anything runs on it.
+        if (tab.sessionConnection !== conn) {
+            tab.sessionConnection = conn;
+            const sql = buildSessionSetSql(this._getSessionOptions());
+            if (sql) {
+                try { await conn.createRequest().batch(sql); } catch { /* the query itself reports the connection error */ }
+            }
+        }
+        return conn;
     }
 
     // Modal confirmation for destructive statements; overridable in tests.

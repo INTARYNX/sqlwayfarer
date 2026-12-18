@@ -30,9 +30,10 @@ function formatSqlScript(text, options = {}) {
         try {
             out.push(format(source, {
                 language: 'tsql',
-                tabWidth: options.tabWidth || 4,
-                keywordCase: options.keywordCase || 'upper',
-                linesBetweenQueries: 1
+                tabWidth: Number.isInteger(options.tabWidth) && options.tabWidth > 0 ? options.tabWidth : 4,
+                keywordCase: options.keywordCase === 'lower' ? 'lower' : 'upper',
+                useTabs: options.useTabs === true,
+                linesBetweenQueries: Number.isInteger(options.linesBetweenQueries) && options.linesBetweenQueries >= 0 ? options.linesBetweenQueries : 1
             }));
             return true;
         } catch {

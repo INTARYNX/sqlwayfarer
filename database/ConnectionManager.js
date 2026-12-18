@@ -5,6 +5,7 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 const { EntraTokenSource } = require('./entraToken');
 const { SspiPool } = require('./SspiPool');
 const { serverForDriver } = require('./serverAddress');
+const { parseConnectionString } = require('./connectionString');
 const { POOL_MAX } = require('./poolLimits');
 
 class ConnectionManager {
@@ -52,50 +53,67 @@ class ConnectionManager {
     // string - a password containing ';' or '=' would otherwise inject
     // connection parameters.
     async buildConnectionConfig(connectionConfig) {
-        const isEntra = connectionConfig.authType === 'entra';
-        const isWindows = connectionConfig.authType === 'windows';
-        let password = connectionConfig.password;
-        if (!isEntra && !isWindows && !password && connectionConfig.name) {
-            password = await this._connectionStorage.getConnectionPassword(connectionConfig.name);
-            if (connectionConfig.isLoadedConnection && !password) {
+        const effective = ConnectionManager.effectiveConnectionConfig(connectionConfig);
+        const isEntra = effective.authType === 'entra';
+        const isWindows = effective.authType === 'windows';
+        let password = effective.password;
+        if (!isEntra && !isWindows && !password && effective.name) {
+            password = await this._connectionStorage.getConnectionPassword(effective.name);
+            if (effective.isLoadedConnection && !password) {
                 throw new Error('Password not found in secure storage');
             }
         }
 
         const options = {};
-        if (connectionConfig.encrypt !== undefined) options.encrypt = connectionConfig.encrypt;
-        if (connectionConfig.trustServerCertificate !== undefined) options.trustServerCertificate = connectionConfig.trustServerCertificate;
+        if (effective.encrypt !== undefined) options.encrypt = effective.encrypt;
+        if (effective.trustServerCertificate !== undefined) options.trustServerCertificate = effective.trustServerCertificate;
 
         // The 15s mssql/tedious default kills the long queries (indexing a
         // large database, user queries); the application timeouts (5 min
         // cancellation in QueryHandlers, Cancel button of the indexing) remain
         // the real safeguards.
-        const config = { server: connectionConfig.server, options, requestTimeout: 300000, pool: { max: POOL_MAX } };
+        const config = { server: effective.server, options, requestTimeout: 300000, pool: { max: POOL_MAX } };
         // The Windows helper (SqlClient) takes SSMS's own forms of the address; the Node driver needs real host names.
-        if (connectionConfig.authType !== 'windows') config.server = serverForDriver(connectionConfig.server);
-        if (connectionConfig.port) config.port = Number(connectionConfig.port);
-        if (connectionConfig.database) config.database = connectionConfig.database;
+        if (effective.authType !== 'windows') config.server = serverForDriver(effective.server);
+        if (effective.port) config.port = Number(effective.port);
+        if (effective.database) config.database = effective.database;
         if (isEntra) {
             await this._applyEntraAuthentication(config, options);
         } else if (isWindows) {
             // The OS token is used: no login, no password.
             config.integratedSecurity = true;
-        } else if (connectionConfig.username && password) {
+        } else if (effective.username && password) {
             // 'DOMAIN\user' must become { domain, user }: tedious only switches
             // to NTLM (Windows account) when config.domain is set, the way the
             // mssql connection string parser did before the move to the native
             // object.
-            const domainUser = /^(.*)\\(.*)$/.exec(connectionConfig.username);
+            const domainUser = /^(.*)\\(.*)$/.exec(effective.username);
             if (domainUser && domainUser[1]) {
                 config.domain = domainUser[1];
                 config.user = domainUser[2];
             } else {
-                config.user = connectionConfig.username;
+                config.user = effective.username;
             }
             config.password = password;
         }
 
         return config;
+    }
+
+    // A connection entered as an ADO.NET connection string is parsed into the same fields the form uses.
+    static effectiveConnectionConfig(connectionConfig) {
+        if (!connectionConfig || !connectionConfig.useConnectionString) return connectionConfig;
+        const parsed = parseConnectionString(connectionConfig.connectionString || connectionConfig.server || '');
+        const merged = { ...connectionConfig, ...parsed };
+        // Values explicitly stored alongside the string win only when the string does not give them.
+        if (parsed.server === undefined) merged.server = connectionConfig.server || '';
+        if (parsed.port === undefined && connectionConfig.port) merged.port = connectionConfig.port;
+        if (parsed.database === undefined) merged.database = connectionConfig.database || '';
+        if (parsed.username === undefined) merged.username = connectionConfig.username || '';
+        if (parsed.password === undefined) merged.password = connectionConfig.password || '';
+        if (parsed.encrypt === undefined) merged.encrypt = connectionConfig.encrypt;
+        if (parsed.trustServerCertificate === undefined) merged.trustServerCertificate = connectionConfig.trustServerCertificate;
+        return merged;
     }
 
     // Azure SQL only accepts encrypted connections.

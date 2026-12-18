@@ -120,6 +120,10 @@ class MessageHandler {
                 if (this.queryManager) this.queryManager.setSyntaxEnabled(message.syntax);
                 break;
 
+            case 'formatSettings':
+                if (this.queryManager) this.queryManager.setFormatSettings(message.settings);
+                break;
+
             case 'syntaxResult':
                 if (this.queryManager) this.queryManager.onSyntaxResult(message);
                 break;

@@ -31,6 +31,17 @@ suite('formatSqlScript', () => {
 		assert.strictEqual(formatSqlScript('select from where ((('), null);
 	});
 
+
+	test('honours the style options: lowercase keywords, tab width, tabs and line breaks', () => {
+		const lower = formatSqlScript('SELECT a, b FROM t WHERE a = 1', { keywordCase: 'lower' });
+		assert.ok(lower.startsWith('select') && lower.includes('from') && lower.includes('where'));
+		const tabs = formatSqlScript('SELECT a, b FROM t WHERE a = 1', { useTabs: true, tabWidth: 2, linesBetweenQueries: 2 });
+		assert.ok(tabs.includes('\t'));
+		assert.ok(tabs.includes('a,\n\t'));
+		const spaced = formatSqlScript('SELECT 1; SELECT 2;', { linesBetweenQueries: 3 });
+		assert.ok(spaced.includes('\n\n\n'));
+	});
+
 	test('a blank script is returned unchanged', () => {
 		assert.strictEqual(formatSqlScript('  \n'), '  \n');
 	});

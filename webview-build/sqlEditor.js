@@ -308,13 +308,13 @@ function attach(container, options = {}) {
 
     // Formats the selection, or the whole script without one: one change, so
     // one undo step. Returns false when the text cannot be parsed (nothing is touched).
-    container.formatSql = () => {
+    container.formatSql = (options = {}) => {
         const sel = view.state.selection.main;
         const whole = sel.empty;
         const from = whole ? 0 : sel.from;
         const to = whole ? view.state.doc.length : sel.to;
         const original = view.state.sliceDoc(from, to);
-        const formatted = formatSqlScript(original);
+        const formatted = formatSqlScript(original, options);
         if (formatted === null) return false;
         if (formatted !== original) view.dispatch({ changes: { from, to, insert: formatted }, userEvent: 'input.format' });
         return true;

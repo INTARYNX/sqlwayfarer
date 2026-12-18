@@ -37,6 +37,15 @@
                 <label for="connectionNameInput">Name</label>
                 <input type="text" id="connectionNameInput" class="sb-input" placeholder="My SQL Server">
             </div>
+            <div class="sb-field">
+                <label><input type="checkbox" id="useConnectionStringCheckbox"> Use a connection string</label>
+                <div class="sb-hint">Paste an ADO.NET / SSMS connection string (Server=…;Database=…;User Id=…). A password stays in VS Code's secret storage, not in the saved connection.</div>
+            </div>
+            <div class="sb-field" id="connectionStringField" hidden>
+                <label for="connectionStringInput">Connection string</label>
+                <textarea id="connectionStringInput" class="sb-input" rows="4" placeholder="Server=localhost;Database=master;Integrated Security=True" spellcheck="false"></textarea>
+            </div>
+            <div id="manualConnectionFields">
             <div class="sb-field-row">
                 <div class="sb-field">
                     <label for="serverInput">Server</label>
@@ -85,6 +94,8 @@
             <div class="sb-checks">
                 <label><input type="checkbox" id="encryptCheckbox"> Encrypt</label>
                 <label><input type="checkbox" id="trustCertCheckbox" checked> Trust server certificate</label>
+            </div>
+
             </div>
 
             <div id="connectionFormStatus" class="sb-status"></div>

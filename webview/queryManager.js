@@ -42,6 +42,8 @@ class QueryManager {
         this.transactionBar = document.getElementById('queryTransaction');
         this.transactionText = document.getElementById('queryTransactionText');
         this.resultsContainer = document.getElementById('queryResultsContainer');
+        this.formatSettings = { keywordCase: 'upper', tabWidth: 4, useTabs: false, linesBetweenQueries: 1 };
+        vscode.postMessage({ command: 'getFormatSettings' });
         this.history = [];
         this.customSnippets = [];
         this.lastResultSets = [];
@@ -616,9 +618,20 @@ class QueryManager {
         this.input.setDiagnostics(message.diagnostics || []);
     }
 
+    // The sqlwayfarer.format.* settings arrive from the extension, live.
+    setFormatSettings(settings) {
+        const s = settings || {};
+        this.formatSettings = {
+            keywordCase: s.keywordCase === 'lower' ? 'lower' : 'upper',
+            tabWidth: Number.isInteger(s.tabWidth) && s.tabWidth > 0 ? s.tabWidth : 4,
+            useTabs: s.useTabs === true,
+            linesBetweenQueries: Number.isInteger(s.linesBetweenQueries) && s.linesBetweenQueries >= 0 ? s.linesBetweenQueries : 1
+        };
+    }
+
     formatQuery() {
         if (typeof this.input.formatSql !== 'function') return;
-        if (this.input.formatSql()) { this.setStatus('Formatted.', 'success'); this.scheduleSyntaxCheck(); }
+        if (this.input.formatSql(this.formatSettings)) { this.setStatus('Formatted.', 'success'); this.scheduleSyntaxCheck(); }
         else this.setStatus('Could not format: the SQL could not be parsed. The text is unchanged.', 'error');
         this.input.focus();
     }
