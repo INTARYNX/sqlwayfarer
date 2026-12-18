@@ -301,12 +301,27 @@ function diffModels(reference, current) {
     }
 
     const typeKey = type => `${lower(`${type.schema}.${type.name}`)}|${type.kind}`;
+
+// The columns that use a user-defined type: SQL Server refuses to drop a type
+// that is still in use, so the change has to say which columns hold it. The
+// script leaves the columns it drops out of the way itself.
+function columnsUsingType(model, schema, name) {
+    const target = lower(`${schema}.${name}`);
+    const out = [];
+    for (const table of Object.values((model && model.tables) || {})) {
+        for (const column of table.columns || []) {
+            if (lower(String(column.type || '').replace(/[[\]]/g, '')) !== target) continue;
+            out.push(`${table.schema}.${table.name}.${column.name}`);
+        }
+    }
+    return out;
+}
     const userTypes = pair(Object.values(reference.userTypes || {}), Object.values(current.userTypes || {}), typeKey);
-    for (const type of userTypes.removed) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'removed', reference: type, ops: [{ op: 'dropUserType', userType: type, risk: RISK.CAUTION }] });
+    for (const type of userTypes.removed) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'removed', reference: type, usedBy: columnsUsingType(reference, type.schema, type.name), ops: [{ op: 'dropUserType', userType: type, risk: RISK.CAUTION }] });
     for (const type of userTypes.added) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'added', current: type, ops: [{ op: 'createUserType', userType: type, risk: RISK.SAFE }] });
     for (const [before, after] of userTypes.both) {
         if (userTypeSignature(before) !== userTypeSignature(after)) {
-            changes.push({ kind: 'userType', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, ops: [{ op: 'alterUserType', from: before, to: after, risk: RISK.CAUTION }] });
+            changes.push({ kind: 'userType', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, usedBy: columnsUsingType(reference, before.schema, before.name), ops: [{ op: 'alterUserType', from: before, to: after, risk: RISK.CAUTION }] });
         }
     }
 

@@ -29,6 +29,9 @@ const PHASE = {
     SCHEMA: 0,
     USER_TYPE: 1, SYNONYM: 2, SEQUENCE: 3,
     DROP_FOREIGN_KEY: 10, DROP_CHECK: 11, DROP_KEY: 12, DROP_INDEX: 13, DROP_DEFAULT: 14,
+    // A type that is changed is dropped and created again after the columns
+    // that used it are gone, and before the tables that use the new one.
+    USER_TYPE_ALTER: 19.5,
     TABLE: 20,
     KEY: 30,
     INDEX: 40,
@@ -433,7 +436,15 @@ function buildMigrationScript(diff, options = {}) {
         if (op.risk === 'manual') { skipped.push({ change: changeId(change), op: op.op, label, reason: 'It cannot be done in place: it needs the column to be rebuilt by hand.' }); return; }
         if (op.risk === 'destructive' && !allowDestructive) { skipped.push({ change: changeId(change), op: op.op, label, reason: 'It loses data, and destructive changes were not asked for.' }); return; }
         steps.push({ phase, change: changeId(change), risk: op.risk, label, batches: [].concat(batches) });
+        if (op.op === 'dropColumn' && op.column) droppedColumns.add(`${String(change.name)}.${String(op.column.name)}`.toLowerCase());
     };
+
+    // A change that is left out, with the reason why it is not in the script.
+    const skip = (change, op, label, reason) => { skipped.push({ change: changeId(change), op: op.op, label, reason }); };
+
+    // The columns the script really drops: a type whose columns are gone can
+    // be dropped, one that is still used cannot.
+    const droppedColumns = new Set();
 
     const picked = diff.changes.filter(change => !selected || selected.has(changeId(change)));
     const moduleChanges = [];
@@ -450,7 +461,7 @@ function buildMigrationScript(diff, options = {}) {
         } else if (change.kind === 'sequence') {
             sequenceSteps(change, add);
         } else if (change.kind === 'userType') {
-            userTypeSteps(change, add);
+            userTypeSteps(change, add, skip, droppedColumns);
         } else {
             moduleChanges.push(change);
         }
@@ -542,10 +553,25 @@ function sequenceSteps(change, add) {
     else add(PHASE.SEQUENCE, change, change.ops[0], sql.alterSequence(change.reference, change.current), `alter sequence ${change.name}`);
 }
 
-function userTypeSteps(change, add) {
+function userTypeSteps(change, add, skip, droppedColumns) {
+    // A type that a column still uses cannot be dropped: the server refuses it
+    // ("Cannot drop type ... because it is being referenced by table ...").
+    // The change is then left out, with the columns that hold it, instead of
+    // stopping the script on the first step of the migration. The columns the
+    // script drops itself are not in the way any more.
+    const dropped = droppedColumns || new Set();
+    const usedBy = (change.usedBy || []).filter(name => !dropped.has(String(name).toLowerCase()));
+    const inUse = usedBy.length
+        ? `A column still uses this type (${usedBy.join(', ')}): SQL Server cannot drop a type that is in use. The column has to be rebuilt by hand first.`
+        : '';
     if (change.status === 'added') add(PHASE.USER_TYPE, change, change.ops[0], sql.addUserType(change.current), `create type ${change.name}`);
-    else if (change.status === 'removed') add(PHASE.DROP_USER_TYPE, change, change.ops[0], sql.dropUserType(change.reference), `drop type ${change.name}`);
-    else add(PHASE.USER_TYPE, change, change.ops[0], [sql.dropUserType(change.reference), sql.addUserType(change.current)], `alter type ${change.name}`);
+    else if (change.status === 'removed') {
+        if (inUse) { skip(change, change.ops[0], `drop type ${change.name}`, inUse); return; }
+        add(PHASE.DROP_USER_TYPE, change, change.ops[0], sql.dropUserType(change.reference), `drop type ${change.name}`);
+    } else {
+        if (inUse) { skip(change, change.ops[0], `alter type ${change.name}`, inUse); return; }
+        add(PHASE.USER_TYPE_ALTER, change, change.ops[0], [sql.dropUserType(change.reference), sql.addUserType(change.current)], `alter type ${change.name}`);
+    }
 }
 
 // The steps of the operations of one table.

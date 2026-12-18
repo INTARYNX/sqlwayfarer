@@ -353,4 +353,25 @@ suite('migrationScript: synonyms, sequences and user-defined types', () => {
 		const dropOrder = script({ userTypes: [code], tables: [table('T')] }, {});
 		assert.ok(at(dropOrder, 'DROP TABLE [dbo].[T]') < at(dropOrder, 'DROP TYPE [dbo].[Code]'));
 	});
+
+	test('a type a column still uses is left out: the server cannot drop it', () => {
+		const code = alias('Code');
+		const used = script(
+			{ userTypes: [code], tables: [table('T', { columns: [column('id', { type: '[dbo].[Code]' })] })] },
+			{ userTypes: [alias('Code', 'varchar(20)')], tables: [table('T', { columns: [column('id', { type: '[dbo].[Code]' })] })] }
+		);
+		assert.ok(!used.script.includes('DROP TYPE [dbo].[Code];'), 'the type is not dropped');
+		assert.strictEqual(used.skipped.length, 1);
+		assert.ok(used.skipped[0].label.includes('alter type dbo.Code'));
+		assert.ok(used.skipped[0].reason.includes('dbo.T.id'), 'the column that holds it is named');
+
+		// The column the script drops is not there any more: the type can go.
+		const dropped = script(
+			{ userTypes: [code], tables: [table('T', { columns: [column('id', { type: '[dbo].[Code]' })] })] },
+			{ userTypes: [alias('Code', 'varchar(20)')], tables: [table('T', { columns: [column('other', { type: 'int' })] })] },
+			{ allowDestructive: true }
+		);
+		assert.ok(dropped.script.includes('DROP TYPE [dbo].[Code];'), 'the type is dropped once its column is gone');
+		assert.ok(at(dropped, 'DROP COLUMN [id]') < at(dropped, 'DROP TYPE [dbo].[Code]'), 'the column goes before the type');
+	});
 });
