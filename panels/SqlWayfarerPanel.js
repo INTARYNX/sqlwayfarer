@@ -735,6 +735,8 @@ class SqlWayfarerPanel {
             case 'exportJson':                  await this._export.handleExportJson(message.json, message.defaultName); break;
             case 'exportResultFile':            await this._export.handleExportResultFile(message.content, message.defaultName, message.format, message.extension, message.bom); break;
             case 'exportGraphImage':            await this._export.handleExportGraph(message.data, message.defaultName, message.format, message.encoding); break;
+            case 'savePlanFile':                await this._export.handleSavePlan(message.planXmls, message.defaultName, message.tabId); break;
+            case 'openPlanFile':                await q.handleOpenPlanFile(message.tabId); break;
 
             default:
                 console.warn(`Unknown command: ${message.command}`);

@@ -137,6 +137,7 @@ class QueryResultsMethods {
             gridState: this._gridState,
             activeResultIndex: this.activeResultIndex,
             planAnalysis: this._planAnalysis,
+            planXmls: this._planXmls,
             planOpsState: this._planOpsState,
             planSubtab: this._planSubtab,
             // Only set between a plan being drawn and the Diagram sub-tab
@@ -160,6 +161,7 @@ class QueryResultsMethods {
             this._gridState = [];
             this.activeResultIndex = 0;
             this._planAnalysis = null;
+            this._planXmls = null;
             this._planOpsState = null;
             this._planSubtab = 'topops';
             this._pendingPlanXmls = null;
@@ -171,6 +173,7 @@ class QueryResultsMethods {
         this._gridState = view.gridState;
         this.activeResultIndex = view.activeResultIndex;
         this._planAnalysis = view.planAnalysis;
+        this._planXmls = view.planXmls || null;
         this._planOpsState = view.planOpsState;
         this._planSubtab = view.planSubtab;
         this._pendingPlanXmls = view.pendingPlanXmls;
@@ -321,6 +324,7 @@ class QueryResultsMethods {
         // the view that actually answers "what's slow here", filterable and
         // sorted by cost - the diagram stays one click away for the layout itself.
         this._planAnalysis = hasPlan ? QueryPlanAnalyzer.analyze(planXmls) : null;
+        this._planXmls = hasPlan ? planXmls : null;
         this._planOpsState = { sortCol: 'costPercent', sortDir: -1, filterText: '' };
         this._planSubtab = 'topops';
 
@@ -473,6 +477,8 @@ class QueryResultsMethods {
         return '<div class="plan-subtabs" role="tablist">'
             + `<button type="button" class="plan-subtab${topopsVisible ? ' active' : ''}" data-plan-subtab="topops" role="tab">Top Operations</button>`
             + `<button type="button" class="plan-subtab${topopsVisible ? '' : ' active'}" data-plan-subtab="diagram" role="tab">Diagram</button>`
+            + '<span class="plan-tab-spacer"></span>'
+            + '<button type="button" class="plan-tool-btn" data-plan-file="save" title="Save these execution plan(s) as a .sqlplan file"><i class="codicon codicon-save"></i> Save .sqlplan</button>'
             + '</div>'
             + `<div class="plan-subpane" data-plan-subpane="topops"${topopsVisible ? '' : ' style="display:none;"'}>`
             + (analysis && analysis.rows.length > 0
@@ -590,6 +596,73 @@ class QueryResultsMethods {
         pane.querySelectorAll('.plan-subtab').forEach(btn => btn.classList.toggle('active', btn.dataset.planSubtab === name));
         pane.querySelectorAll('.plan-subpane').forEach(sub => { sub.style.display = sub.dataset.planSubpane === name ? '' : 'none'; });
         if (name === 'diagram') this.renderPendingPlanIfVisible();
+    }
+
+    // === Saving and opening .sqlplan files ===
+    //
+    // The plan XMLs stay on the tab's view (see captureResultsView) so Save
+    // works after the diagram has rendered and across tab switches. The
+    // extension owns both dialogs and the file: save sends the XML strings
+    // and gets planFileSaved back, open reads a file and sends planFileOpened.
+
+    currentPlanXmls() {
+        return Array.isArray(this._planXmls) ? this._planXmls : [];
+    }
+
+    _planDefaultName() {
+        const files = window.queryFileManager;
+        const tab = files && files.tabs ? files.tabs.find(t => t.id === this._activeTabKey()) : null;
+        const raw = tab && (tab.fileName || tab.draftLabel) ? String(tab.fileName || tab.draftLabel) : 'query-plan';
+        const base = raw.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'query-plan';
+        return `${base}.sqlplan`;
+    }
+
+    savePlanFile() {
+        const planXmls = this.currentPlanXmls();
+        if (planXmls.length === 0) {
+            this.setStatus('No execution plan to save.', 'error');
+            return;
+        }
+        vscode.postMessage({
+            command: 'savePlanFile',
+            planXmls,
+            defaultName: this._planDefaultName(),
+            tabId: this._activeTabKey()
+        });
+    }
+
+    openPlanFile() {
+        vscode.postMessage({ command: 'openPlanFile', tabId: this._activeTabKey() });
+    }
+
+    onPlanFileSaved(message) {
+        const key = this._tabKeyOf(message);
+        if (!this._tabExists(key)) return;
+        this._inTab(key, () => {
+            if (message.success) this.setStatus(`Execution plan saved to ${message.path}.`, 'success');
+            else if (message.cancelled) this.setStatus('Plan save cancelled.', '');
+            else this.setStatus(`Plan save failed: ${message.message}`, 'error');
+        });
+    }
+
+    onPlanFileOpened(message) {
+        const key = this._tabKeyOf(message);
+        if (!this._tabExists(key)) return;
+        this._inTab(key, () => {
+            if (!message.success) {
+                if (message.cancelled) this.setStatus('Open plan cancelled.', '');
+                else this.setStatus(`Could not open the plan file: ${message.message}`, 'error');
+                return;
+            }
+            const planXmls = message.planXmls || [];
+            if (planXmls.length === 0) {
+                this.setStatus('The plan file contains no execution plan.', 'error');
+                return;
+            }
+            this.lastResultSets = [];
+            this.displayResultSets([], [], planXmls);
+            this.setStatus(`Execution plan loaded from ${message.path}.`, 'success');
+        });
     }
 
     // A Top Operations row was clicked: show the diagram and point at the

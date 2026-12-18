@@ -1,7 +1,10 @@
 'use strict';
 
 const vscode = require('vscode');
+const fs = require('fs').promises;
+const os = require('os');
 const { bracketIdentifier } = require('../../database/sqlIdentifier');
+const { decodePlanBuffer, parsePlanFile } = require('../../database/planFile');
 const { describeColumn } = require('../../database/columnTypes');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
 const { splitBatches } = require('../../database/sqlBatches');
@@ -590,6 +593,35 @@ class QueryHandlers {
             this._reply(tab, { command: 'queryError', message: `Failed to get estimated plan: ${this._formatSqlError(error)}` });
         } finally {
             tab.executing = false;
+        }
+    }
+
+    // Opens a saved .sqlplan file into the tab's Execution Plan pane. The file
+    // is read and checked here (it may be UTF-16, as SSMS writes), then the
+    // plans go through the same planResult path as a plan from a query.
+    async handleOpenPlanFile(tabId) {
+        const tab = this._tab(tabId);
+        try {
+            const workspaceFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+            const defaultDir = workspaceFolder ? workspaceFolder.uri.fsPath : os.homedir();
+            const picked = await vscode.window.showOpenDialog({
+                defaultUri: vscode.Uri.file(defaultDir),
+                canSelectFiles: true,
+                canSelectFolders: false,
+                canSelectMany: false,
+                filters: { 'SQL Server execution plan': ['sqlplan'], 'All files': ['*'] },
+                openLabel: 'Open',
+                title: 'Open an execution plan'
+            });
+            if (!picked || picked.length === 0) {
+                this._reply(tab, { command: 'planFileOpened', success: false, cancelled: true });
+                return;
+            }
+            const bytes = await fs.readFile(picked[0].fsPath);
+            const planXmls = parsePlanFile(decodePlanBuffer(bytes));
+            this._reply(tab, { command: 'planFileOpened', success: true, planXmls, path: picked[0].fsPath });
+        } catch (error) {
+            this._reply(tab, { command: 'planFileOpened', success: false, message: error.message });
         }
     }
 

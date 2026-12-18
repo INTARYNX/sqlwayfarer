@@ -1370,6 +1370,33 @@ td.rs-null {
     background: var(--vscode-list-activeSelectionBackground);
 }
 
+/* Save / Compare actions at the right of the sub-tab bar. */
+.plan-tab-spacer {
+    flex: 1 1 auto;
+}
+
+.plan-tool-btn {
+    width: auto;
+    margin: 2px 6px 2px 0;
+    padding: 2px 8px;
+    font-size: 11px;
+    color: var(--vscode-foreground);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    cursor: pointer;
+}
+
+.plan-tool-btn:hover {
+    background: var(--vscode-list-hoverBackground);
+    border-color: var(--vscode-input-border);
+}
+
+.plan-tool-btn .codicon {
+    font-size: 12px;
+    vertical-align: middle;
+}
+
 .plan-subpane {
     flex: 1 1 auto;
     min-height: 0;

@@ -26,6 +26,7 @@ class QueryManager {
         this.runBtn = document.getElementById('runQueryBtn');
         this.estimatedPlanBtn = document.getElementById('estimatedPlanBtn');
         this.includeActualPlanToggle = document.getElementById('includeActualPlanToggle');
+        this.openPlanBtn = document.getElementById('openPlanFileBtn');
         this.queryGraphBtn = document.getElementById('queryGraphBtn');
         this.formatBtn = document.getElementById('formatQueryBtn');
         // SSMS-style "Include Actual Execution Plan" toggle (Ctrl+M) - when on,
@@ -74,6 +75,7 @@ class QueryManager {
         this.resultsContainer.addEventListener('keydown', onErrorLine);
         this.estimatedPlanBtn.addEventListener('click', () => this.runEstimatedPlan());
         this.includeActualPlanToggle.addEventListener('click', () => this.toggleIncludeActualPlan());
+        if (this.openPlanBtn) this.openPlanBtn.addEventListener('click', () => this.openPlanFile());
         if (this.queryGraphBtn) {
             this.queryGraphBtn.addEventListener('click', () => this.showQueryGraph());
         }
@@ -157,6 +159,12 @@ class QueryManager {
             const planRow = e.target.closest('tr.plan-op-row');
             if (planRow) {
                 this.syncPlanDiagramNode(Number(planRow.dataset.planRowPlan), planRow.dataset.planRowStatement, planRow.dataset.planRowNode);
+                return;
+            }
+
+            const planFileBtn = e.target.closest('button[data-plan-file]');
+            if (planFileBtn) {
+                if (planFileBtn.dataset.planFile === 'save') this.savePlanFile();
                 return;
             }
 

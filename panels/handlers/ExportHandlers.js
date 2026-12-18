@@ -4,6 +4,7 @@ const vscode = require('vscode');
 const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
+const { combinePlans } = require('../../database/planFile');
 
 class ExportHandlers {
     constructor(postMessage, dataDictionaryService) {
@@ -74,6 +75,38 @@ class ExportHandlers {
             console.error(`${label} graph export failed:`, error);
             vscode.window.showErrorMessage(`${label} export failed: ${error.message}`);
             this._post({ command: 'graphExported', format: label, success: false, message: error.message });
+        }
+    }
+
+    // The execution plan(s) shown in the page: the webview sends the XML
+    // strings, this side owns the save dialog and the file write - same shape
+    // as the result exports, answered with planFileSaved.
+    async handleSavePlan(planXmls, defaultName, tabId) {
+        const done = (payload) => this._post(tabId === undefined ? payload : { ...payload, tabId });
+        let content;
+        try {
+            content = combinePlans(planXmls);
+        } catch (error) {
+            done({ command: 'planFileSaved', success: false, message: error.message });
+            return;
+        }
+        try {
+            const workspaceFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+            const defaultDir = workspaceFolder ? workspaceFolder.uri.fsPath : os.homedir();
+            const uri = await vscode.window.showSaveDialog({
+                defaultUri: vscode.Uri.file(path.join(defaultDir, defaultName || 'query-plan.sqlplan')),
+                filters: { 'SQL Server execution plan': ['sqlplan'] }
+            });
+            if (!uri) {
+                done({ command: 'planFileSaved', success: false, cancelled: true });
+                return;
+            }
+            await fs.writeFile(uri.fsPath, content, 'utf8');
+            done({ command: 'planFileSaved', success: true, path: uri.fsPath });
+        } catch (error) {
+            console.error('Plan save failed:', error);
+            vscode.window.showErrorMessage(`Plan save failed: ${error.message}`);
+            done({ command: 'planFileSaved', success: false, message: error.message });
         }
     }
 

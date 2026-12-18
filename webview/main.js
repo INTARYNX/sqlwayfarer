@@ -528,6 +528,14 @@ class MessageHandler {
                 }
                 break;
 
+            case 'planFileSaved':
+                if (this.queryManager) this.queryManager.onPlanFileSaved(message);
+                break;
+
+            case 'planFileOpened':
+                if (this.queryManager) this.queryManager.onPlanFileOpened(message);
+                break;
+
             case 'queryError':
                 if (this.queryManager) {
                     this.queryManager.onQueryError(message);
