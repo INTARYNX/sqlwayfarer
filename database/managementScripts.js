@@ -152,6 +152,10 @@ function buildCreateIndex(context) {
     return notes.length ? `${notes.join('\n')}\n${script}` : script;
 }
 
+// MAXSIZE is an int in KB: a file of more than 2 TB does not parse, so the
+// size is clamped to the largest value the server accepts.
+const MAX_SIZE_KB = 2147483647;
+
 function buildCreateDatabase(database, context) {
     const name = required(database, 'Database');
     const files = (context && context.files) || [];
@@ -165,7 +169,7 @@ function buildCreateDatabase(database, context) {
         ];
         const maxSize = Number(file.max_size);
         if (maxSize === -1) parts.push('MAXSIZE = UNLIMITED');
-        else if (maxSize > 0) parts.push(`MAXSIZE = ${Math.round(maxSize * 8)}KB`);
+        else if (maxSize > 0) parts.push(`MAXSIZE = ${Math.min(Math.round(maxSize * 8), MAX_SIZE_KB)}KB`);
         const growth = Number(file.growth);
         if (growth > 0) {
             const percent = Number(file.is_percent_growth) === 1;
