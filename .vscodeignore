@@ -39,6 +39,8 @@ docs/**
 fix_sqlerrm.sql
 large_db_test.sql
 table-footprint.jpg
+management-*.png
+query-graph-tables*.png
 REVIEW.md
 AUDIT_*.md
 EDITOR_EVALUATION.md
