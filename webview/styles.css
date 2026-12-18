@@ -4772,26 +4772,48 @@ table.fp-cols .fp-center { text-align: center; }
    when it is tight the label goes (its title and aria-label say it) and the
    icon stays. */
 .tab-button[data-tab="management"] .codicon,
-.tab-button[data-tab="agent"] .codicon { margin-right: 5px; }
+.tab-button[data-tab="agent"] .codicon,
+.tab-button[data-tab="dataBrowser"] .codicon { margin-right: 5px; }
+
+@media (min-width: 769px) and (max-width: 1420px) {
+    .tab-button[data-tab="management"] .tab-button-label,
+    .tab-button[data-tab="agent"] .tab-button-label,
+    .tab-button[data-tab="dataBrowser"] .tab-button-label { display: none; }
+    .tab-button[data-tab="management"] .codicon,
+    .tab-button[data-tab="agent"] .codicon,
+    .tab-button[data-tab="dataBrowser"] .codicon { margin-right: 0; }
+    .tab-button[data-tab="management"],
+    .tab-button[data-tab="agent"],
+    .tab-button[data-tab="dataBrowser"] { padding-left: 6px; padding-right: 6px; }
+}
+
+/* Compare keeps its word as long as there is room; its icon takes over when not:
+   up to 960px, and up to 1340px with the schema read from another connection. */
+.tab-button[data-tab="compare"] .codicon { display: none; }
+
+@media (min-width: 769px) and (max-width: 960px) {
+    .tab-button[data-tab="compare"] .codicon { display: inline-block; }
+    .tab-button[data-tab="compare"] .tab-button-label { display: none; }
+    .tab-nav .tab-button[data-tab="compare"] { padding-left: 6px; padding-right: 6px; }
+}
 
 @media (min-width: 769px) and (max-width: 1340px) {
-    .tab-button[data-tab="management"] .tab-button-label,
-    .tab-button[data-tab="agent"] .tab-button-label { display: none; }
-    .tab-button[data-tab="management"] .codicon,
-    .tab-button[data-tab="agent"] .codicon { margin-right: 0; }
-    .tab-button[data-tab="management"],
-    .tab-button[data-tab="agent"] { padding-left: 6px; padding-right: 6px; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="compare"] .codicon { display: inline-block; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="compare"] .tab-button-label { display: none; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="compare"] { padding-left: 6px; padding-right: 6px; }
 }
 
 /* With the schema read from another connection (two more selects) the bar is
-   fuller: the labels of these two tabs go at every width, the labels of the query
+   fuller: the labels of these three tabs go at every width, the labels of the query
    options up to 1600px, and the gaps tighten a little from 1100px. The margins
    leave room for fonts wider than the ones of Windows. */
 @media (min-width: 769px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .tab-button-label,
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .tab-button-label { display: none; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .tab-button-label,
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="dataBrowser"] .tab-button-label { display: none; }
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .codicon,
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .codicon { margin-right: 0; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .codicon,
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="dataBrowser"] .codicon { margin-right: 0; }
 }
 
 @media (min-width: 1181px) and (max-width: 1600px) {
@@ -4802,7 +4824,8 @@ table.fp-cols .fp-center { text-align: center; }
 @media (min-width: 1100px) and (max-width: 1240px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) { gap: 4px 8px; --select-min: 56px; }
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"],
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] { padding-left: 6px; padding-right: 6px; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"],
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="dataBrowser"] { padding-left: 6px; padding-right: 6px; }
 }
 
 /* Left: the catalog of actions grouped by object. Right: the rows of the
