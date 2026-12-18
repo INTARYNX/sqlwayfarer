@@ -1,5 +1,6 @@
 const assert = require('assert');
-const { parseConnectionString, removePassword } = require('../database/connectionString');
+const { parseConnectionString, removePassword, isAzureHost } = require('../database/connectionString');
+const ConnectionManager = require('../database/ConnectionManager');
 
 suite('parseConnectionString', () => {
 	test('reads the usual keys and their aliases', () => {
@@ -26,5 +27,55 @@ suite('parseConnectionString', () => {
 		const clean = removePassword('Server=localhost;User ID=sa;Password="a;b";Database=Demo;Trust Server Certificate=True');
 		assert.strictEqual(clean, 'Server=localhost;User ID=sa;Database=Demo;Trust Server Certificate=True');
 		assert.ok(!/password|pwd/i.test(clean));
+	});
+});
+suite('the certificate of a connection entered as a connection string', () => {
+	test('a string that says nothing about the certificate gets the default of the extension', () => {
+		const effective = ConnectionManager.effectiveConnectionConfig({
+			useConnectionString: true,
+			connectionString: 'Server=localhost;Database=Demo;User Id=sa;Password=p@ss'
+		});
+		assert.strictEqual(effective.encrypt, true);
+		assert.strictEqual(effective.trustServerCertificate, true);
+	});
+
+	test('what the string says about the certificate wins', () => {
+		const effective = ConnectionManager.effectiveConnectionConfig({
+			useConnectionString: true,
+			connectionString: 'Server=localhost;Encrypt=False;TrustServerCertificate=False'
+		});
+		assert.strictEqual(effective.encrypt, false);
+		assert.strictEqual(effective.trustServerCertificate, false);
+	});
+
+	test('a saved connection keeps the values it carries', () => {
+		const effective = ConnectionManager.effectiveConnectionConfig({
+			useConnectionString: true,
+			connectionString: 'Server=localhost',
+			encrypt: false,
+			trustServerCertificate: true
+		});
+		assert.strictEqual(effective.encrypt, false);
+		assert.strictEqual(effective.trustServerCertificate, true);
+	});
+
+	test('the certificate of an Azure host is validated, not trusted', () => {
+		const effective = ConnectionManager.effectiveConnectionConfig({
+			useConnectionString: true,
+			connectionString: 'Server=contoso.database.windows.net;Database=Demo'
+		});
+		assert.strictEqual(effective.encrypt, true);
+		assert.strictEqual(effective.trustServerCertificate, false);
+	});
+
+	test('an Azure host is told apart from an ordinary one', () => {
+		assert.strictEqual(isAzureHost('contoso.database.windows.net'), true);
+		assert.strictEqual(isAzureHost('contoso.database.usgovcloudapi.net'), true);
+		assert.strictEqual(isAzureHost('contoso.database.chinacloudapi.cn'), true);
+		assert.strictEqual(isAzureHost('contoso.database.cloudapi.de'), true);
+		assert.strictEqual(isAzureHost('contoso.sql.azuresynapse.net'), true);
+		assert.strictEqual(isAzureHost('contoso.database.windows.net,1433'), true);
+		assert.strictEqual(isAzureHost('sql-host'), false);
+		assert.strictEqual(isAzureHost('sql-host.database.windows.net.example.com'), false);
 	});
 });

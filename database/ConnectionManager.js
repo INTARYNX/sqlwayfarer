@@ -5,7 +5,7 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 const { EntraTokenSource } = require('./entraToken');
 const { SspiPool } = require('./SspiPool');
 const { serverForDriver } = require('./serverAddress');
-const { parseConnectionString } = require('./connectionString');
+const { parseConnectionString, certificateDefaults } = require('./connectionString');
 const { POOL_MAX } = require('./poolLimits');
 
 class ConnectionManager {
@@ -111,8 +111,13 @@ class ConnectionManager {
         if (parsed.database === undefined) merged.database = connectionConfig.database || '';
         if (parsed.username === undefined) merged.username = connectionConfig.username || '';
         if (parsed.password === undefined) merged.password = connectionConfig.password || '';
-        if (parsed.encrypt === undefined) merged.encrypt = connectionConfig.encrypt;
-        if (parsed.trustServerCertificate === undefined) merged.trustServerCertificate = connectionConfig.trustServerCertificate;
+        // What the string says about the certificate wins. What it does not
+        // say is the default of the extension - encrypted, with the
+        // certificate trusted - the same one the form applies, unless the
+        // saved connection states it.
+        const defaults = certificateDefaults(merged.server);
+        if (parsed.encrypt === undefined) merged.encrypt = connectionConfig.encrypt !== undefined ? connectionConfig.encrypt : defaults.encrypt;
+        if (parsed.trustServerCertificate === undefined) merged.trustServerCertificate = connectionConfig.trustServerCertificate !== undefined ? connectionConfig.trustServerCertificate : defaults.trustServerCertificate;
         return merged;
     }
 

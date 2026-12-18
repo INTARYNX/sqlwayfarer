@@ -70,6 +70,26 @@ suite('connection form: encryption defaults', () => {
 		assert.deepStrictEqual([el('encryptCheckbox').checked, el('trustCertCheckbox').checked], [true, true]);
 	});
 
+	test('the certificate of an Azure host is validated, not trusted', () => {
+		const { view, el } = loadSidebar();
+		view.openForm();
+		assert.strictEqual(el('trustCertCheckbox').checked, true);
+		// The checkbox follows the host the user types.
+		el('serverInput').value = 'contoso.database.windows.net';
+		el('serverInput').fire('input');
+		assert.strictEqual(el('trustCertCheckbox').checked, false);
+		el('serverInput').value = 'sql-host';
+		el('serverInput').fire('input');
+		assert.strictEqual(el('trustCertCheckbox').checked, true);
+	});
+
+	test('a saved Azure connection keeps the value it carries', () => {
+		const { view, el } = loadSidebar();
+		view.connections = [saved({ name: 'az', server: 'contoso.database.windows.net', encrypt: true, trustServerCertificate: false })];
+		view.openForm('az');
+		assert.deepStrictEqual([el('encryptCheckbox').checked, el('trustCertCheckbox').checked], [true, false]);
+	});
+
 	test('what the form sends is what it shows', () => {
 		const { view, el, posted } = loadSidebar();
 		view.connections = [saved({ name: 'clear', encrypt: false, trustServerCertificate: false })];

@@ -43,9 +43,10 @@ suite('connection import', () => {
 		assert.deepStrictEqual(planConnectionImport([], []), []);
 	});
 
-	test('every imported connection starts encrypted with the certificate trusted, Azure included', () => {
+	test('every imported connection starts encrypted with the certificate trusted, an Azure host excepted', () => {
 		const azure = toSavedConnection(entry('Az', { server: 'contoso.database.windows.net', authType: 'sql', username: 'u' }), 'Az');
-		assert.deepStrictEqual([azure.encrypt, azure.trustServerCertificate], [true, true]);
+		// The certificate of an Azure host is signed by a public authority: it is validated, not trusted.
+		assert.deepStrictEqual([azure.encrypt, azure.trustServerCertificate], [true, false]);
 		const local = toSavedConnection(entry('L'), 'L');
 		assert.deepStrictEqual([local.encrypt, local.trustServerCertificate], [true, true]);
 		const legacy = toSavedConnection(entry('Old', { server: 'old-sql\\PROD' }), 'Old');

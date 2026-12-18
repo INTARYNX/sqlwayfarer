@@ -46,9 +46,10 @@ suite('ConnectionImportHandlers: registered servers file', () => {
 		await handlers.handleImportConnections();
 		assert.strictEqual(offered[0].length, 5);
 		assert.deepStrictEqual(saves.map(s => [s.name, s.group || '']), [['Local dev', ''], ['ERP', 'Production'], ['Paris', 'Production/Europe'], ['Azure', 'Production/Europe'], ['Sandbox', 'Production/R&D lab']]);
-		// What the file says is kept; a server it says nothing about starts like a new connection.
+		// What the file says is kept; a server it says nothing about starts like a new connection
+		// (an Azure host keeps its certificate validated, not trusted).
 		assert.deepStrictEqual(saves.map(s => [s.name, s.encrypt, s.trustServerCertificate]), [
-			['Local dev', false, true], ['ERP', true, false], ['Paris', true, true], ['Azure', true, true], ['Sandbox', false, true]
+			['Local dev', false, true], ['ERP', true, false], ['Paris', true, true], ['Azure', true, false], ['Sandbox', false, true]
 		]);
 		assert.deepStrictEqual(posted, [{ command: 'connectionsImported', added: 5, overwritten: 0, failed: 0, skipped: 0 }]);
 		assert.strictEqual(reloaded(), 1);

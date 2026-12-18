@@ -14,6 +14,15 @@ const AUTH_ICONS = {
     entra: { icon: 'azure', label: 'Microsoft Entra ID' }
 };
 
+// The Azure SQL hosts (and Azure Synapse), without the instance or port part:
+// their certificate is signed by a public authority, so it is validated
+// instead of trusted. The same list as database/connectionString.js.
+const AZURE_HOST = /\.(?:database\.windows\.net|database\.usgovcloudapi\.net|database\.chinacloudapi\.cn|database\.cloudapi\.de|sql\.azuresynapse\.net)$/i;
+
+function isAzureHost(server) {
+    return AZURE_HOST.test(String(server || '').split(/[\\,]/)[0].trim());
+}
+
 // The saved connections, in the activity bar sidebar (see
 // panels/SnippetSidebarProvider.js): list, create, edit, delete, test, and
 // open one in its own SQL Wayfarer tab.
@@ -77,6 +86,7 @@ class SidebarConnections {
         e.saveAndOpenBtn.addEventListener('click', () => this.save(true));
         e.testBtn.addEventListener('click', () => this.test());
         e.authTypeSelect.addEventListener('change', () => this.applyAuthType());
+        e.serverInput.addEventListener('input', () => this.applyHostCertificatePolicy());
         e.useConnectionStringCheckbox.addEventListener('change', () => this.applyConnectionMode());
         document.addEventListener('keydown', event => {
             if (event.key === 'Escape' && !e.formView.hidden) this.closeForm();
@@ -286,9 +296,11 @@ class SidebarConnections {
         e.passwordInput.placeholder = connection ? 'Leave empty to use the saved password' : 'Password';
         e.productionCheckbox.checked = connection ? !!connection.production : false;
         // A connection that does not say otherwise starts encrypted, with its
-        // certificate trusted: what SSMS opens for a new connection.
+        // certificate trusted: what SSMS opens for a new connection. The
+        // certificate of an Azure host is validated instead of trusted.
         e.encryptCheckbox.checked = connection ? connection.encrypt !== false : true;
-        e.trustCertCheckbox.checked = connection ? connection.trustServerCertificate !== false : true;
+        const trust = connection ? connection.trustServerCertificate : undefined;
+        e.trustCertCheckbox.checked = trust !== undefined ? trust : !isAzureHost(e.serverInput.value);
         e.useConnectionStringCheckbox.checked = connection ? !!connection.useConnectionString : false;
         e.connectionStringInput.value = connection && connection.useConnectionString
             ? (connection.connectionString || connection.server || '') : '';
@@ -301,6 +313,12 @@ class SidebarConnections {
         const useString = e.useConnectionStringCheckbox.checked;
         e.manualConnectionFields.hidden = useString;
         e.connectionStringField.hidden = !useString;
+    }
+
+    // The certificate of an Azure host is signed by a public authority: it is
+    // validated, not trusted. The checkbox follows the host the user types.
+    applyHostCertificatePolicy() {
+        this.elements.trustCertCheckbox.checked = !isAzureHost(this.elements.serverInput.value);
     }
 
     // Windows and Entra ID have no login or password to type; Azure SQL only

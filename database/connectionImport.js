@@ -9,6 +9,7 @@
 
 const { serverForDriver } = require('./serverAddress');
 const { DEFAULT_PORT } = require('./connectionIdentity');
+const { isAzureHost } = require('./connectionString');
 
 // === Importing connections ===
 //
@@ -50,10 +51,12 @@ function toSavedConnection(entry, name) {
         database: entry.database || '',
         username: entry.authType === 'sql' ? entry.username || '' : '',
         // Not said: encrypted, with the certificate trusted - what the form
-        // starts with, the way SSMS opens a new connection. What the entry says
-        // stays as it is.
+        // starts with, the way SSMS opens a new connection. An Azure host is
+        // the exception: its certificate is signed by a public authority, so
+        // it is validated instead of trusted. What the entry says stays as it
+        // is.
         encrypt: entry.encrypt !== undefined ? entry.encrypt : true,
-        trustServerCertificate: entry.trustServerCertificate !== undefined ? entry.trustServerCertificate : true
+        trustServerCertificate: entry.trustServerCertificate !== undefined ? entry.trustServerCertificate : !isAzureHost(entry.server)
     };
     if (entry.group) config.group = entry.group;
     return config;
