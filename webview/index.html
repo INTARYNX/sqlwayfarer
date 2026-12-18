@@ -115,6 +115,7 @@
                 </span>
                 <button class="tab-button" data-tab="compare" title="What changed in the database of this tab since a snapshot, and the script to repeat it elsewhere">Compare</button>
                 <button class="tab-button" data-tab="management" aria-label="Management" title="Management reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
+                <button class="tab-button" data-tab="agent" aria-label="Agent" title="SQL Server Agent reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-server"></i><span class="tab-button-label">Agent</span></button>
             </div>
             <div class="header-actions">
                 <!-- Where the Explorer and the autocompletion read the schema from; queries always run on this tab's connection. -->
@@ -489,6 +490,59 @@
                         <div id="managementMonitor" class="mgmt-monitor" hidden></div>
                         <div id="managementReportNote" class="management-report-note" role="status"></div>
                         <div id="managementReportBody" class="management-report-body">
+                            <p class="management-empty">Pick an action on the left: a report shows its rows here, a script opens in a new query tab.</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Agent Tab -->
+            <div id="agentTab" class="tab-content">
+                <div class="management-body">
+                    <div class="management-catalog-pane">
+                        <div class="management-toolbar">
+                            <input type="text" id="agentFilter" class="management-filter" placeholder="Filter actions (name, id, category, report, script)…" spellcheck="false" aria-label="Filter Agent actions">
+                            <span id="agentDatabase" class="management-db-label" title="SQL Server Agent actions work on msdb and master of this connection"></span>
+                        </div>
+                        <div class="management-views">
+                            <div class="management-segment" role="group" aria-label="Group the Agent actions by">
+                                <span class="management-views-label">Group by</span>
+                                <button type="button" class="mgmt-segment-btn active" data-group="object" aria-pressed="true" title="Service Agent, Jobs, Alerts, Proxies...">Object</button>
+                                <button type="button" class="mgmt-segment-btn" data-group="category" aria-pressed="false" title="Service &amp; configuration, Jobs &amp; schedules, Monitoring...">Category</button>
+                                <button type="button" class="mgmt-segment-btn" data-group="type" aria-pressed="false" title="Reports (read-only) and Scripts (written to a query tab)">Type</button>
+                            </div>
+                            <label class="management-kind">
+                                <span class="management-views-label">Show</span>
+                                <select id="agentKindFilter" aria-label="Kinds of Agent action to show">
+                                    <option value="all">All</option>
+                                    <option value="report">Reports</option>
+                                    <option value="script">Scripts</option>
+                                </select>
+                            </label>
+                        </div>
+                        <div class="agent-notice">Reports are read-only queries on msdb and master shown here. Scripts are written to a new query tab for you to review and run yourself; nothing is executed from this tab.</div>
+                        <div id="agentCatalog" class="management-catalog"></div>
+                    </div>
+                    <div class="management-report-pane">
+                        <div class="management-report-head">
+                            <div id="agentReportTitle" class="management-report-title">Report</div>
+                            <div class="management-report-actions">
+                                <button id="agentBackBtn" class="mgmt-btn" hidden title="Back to the overview of the jobs"><i class="codicon codicon-arrow-left"></i> Jobs</button>
+                                <button id="agentRefreshBtn"class="mgmt-btn" hidden title="Run the report again with the parameters now in its form"><i class="codicon codicon-refresh"></i> Refresh</button>
+                                <label class="mgmt-auto-refresh" title="Read the report again at this interval while this tab is shown">
+                                    <span>Auto</span>
+                                    <select id="agentAutoRefresh" aria-label="Refresh the Agent report automatically">
+                                        <option value="0">Off</option>
+                                        <option value="15">15 s</option>
+                                        <option value="30">30 s</option>
+                                        <option value="60">60 s</option>
+                                    </select>
+                                </label>
+                                <button id="agentOpenQueryBtn" class="mgmt-btn" hidden title="Open the read-only SQL in a new query tab"><i class="codicon codicon-file-code"></i> Open in query</button>
+                            </div>
+                        </div>
+                        <div id="agentReportNote" class="management-report-note" role="status"></div>
+                        <div id="agentReportBody" class="management-report-body">
                             <p class="management-empty">Pick an action on the left: a report shows its rows here, a script opens in a new query tab.</p>
                         </div>
                     </div>
@@ -873,6 +927,8 @@
     <script src="{{MANAGEMENT_CATALOG_URI}}"></script>
     <script src="{{MANAGEMENT_MONITOR_URI}}"></script>
     <script src="{{MANAGEMENT_MANAGER_URI}}"></script>
+    <script src="{{AGENT_CATALOG_URI}}"></script>
+    <script src="{{AGENT_MANAGER_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>
     <script src="{{INDEX_STATS_VIEW_URI}}"></script>

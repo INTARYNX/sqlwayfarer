@@ -59,7 +59,7 @@ function applyMask(mask, value, options) {
 // Short controls (a closed list, a number, a date) pair up two to a row; names, objects and
 // paths take the whole row, so every column lines up.
 function isWideParam(def) {
-    if (def.file || def.source) return true;
+    if (def.file || def.source || def.type === 'textarea') return true;
     if (def.type === 'select') return false;
     const mask = maskOf(def);
     return mask !== 'integer' && mask !== 'datetime';
@@ -107,7 +107,7 @@ function groupActions(mode, catalog, categories) {
             { id: 'report', label: 'Reports', actions: actions.filter(action => action.kind === 'report').map(action => action.id) },
             { id: 'live', label: 'Live', actions: actions.filter(action => action.kind === 'live').map(action => action.id) },
             { id: 'script', label: 'Scripts', actions: actions.filter(action => action.kind === 'script').map(action => action.id) }
-        ];
+        ].filter(group => group.actions.length > 0);
     }
     return catalog.map(group => ({ id: group.id, label: group.label, actions: group.actions.map(action => action.id) }));
 }
@@ -264,22 +264,52 @@ const AZURE_SQL_DATABASE = 5;
 
 // === Management tab manager =================================================
 class ManagementManager {
-    constructor() {
+    // Options let another tab (Agent) reuse this manager with its own catalogue,
+    // elements and messages; without them it is the Management tab as before.
+    constructor(options) {
+        const opts = options || {};
+        const ids = Object.assign({
+            filter: 'managementFilter',
+            database: 'managementDatabase',
+            catalog: 'managementCatalog',
+            title: 'managementReportTitle',
+            note: 'managementReportNote',
+            body: 'managementReportBody',
+            openQuery: 'managementOpenQueryBtn',
+            openCompare: 'managementOpenCompareBtn',
+            useLogical: 'managementUseLogicalBtn',
+            monitor: 'managementMonitor',
+            refresh: 'managementRefreshBtn',
+            autoRefresh: 'managementAutoRefresh',
+            kindFilter: 'managementKindFilter'
+        }, opts.ids || {});
+        this.catalog = opts.catalog || MANAGEMENT_CATALOG;
+        this.categories = opts.categories || MANAGEMENT_CATEGORY_LIST;
+        this.commands = Object.assign({
+            options: 'managementOptions',
+            report: 'managementReport',
+            script: 'managementScript'
+        }, opts.commands || {});
+        const byId = id => (id ? document.getElementById(id) : null);
+        const catalog = byId(ids.catalog);
+        // The grouping buttons live in the tab that holds the catalogue: the
+        // Management and Agent tabs share this manager, each with its own buttons.
+        const root = opts.root || (catalog && typeof catalog.closest === 'function' ? catalog.closest('.tab-content') : null) || document;
         this.el = {
-            filter: document.getElementById('managementFilter'),
-            database: document.getElementById('managementDatabase'),
-            catalog: document.getElementById('managementCatalog'),
-            title: document.getElementById('managementReportTitle'),
-            note: document.getElementById('managementReportNote'),
-            body: document.getElementById('managementReportBody'),
-            openQuery: document.getElementById('managementOpenQueryBtn'),
-            openCompare: document.getElementById('managementOpenCompareBtn'),
-            useLogical: document.getElementById('managementUseLogicalBtn'),
-            monitor: document.getElementById('managementMonitor'),
-            refresh: document.getElementById('managementRefreshBtn'),
-            autoRefresh: document.getElementById('managementAutoRefresh'),
-            groupButtons: Array.from(document.querySelectorAll('.mgmt-segment-btn')),
-            kindFilter: document.getElementById('managementKindFilter')
+            filter: byId(ids.filter),
+            database: byId(ids.database),
+            catalog: catalog,
+            title: byId(ids.title),
+            note: byId(ids.note),
+            body: byId(ids.body),
+            openQuery: byId(ids.openQuery),
+            openCompare: byId(ids.openCompare),
+            useLogical: byId(ids.useLogical),
+            monitor: byId(ids.monitor),
+            refresh: byId(ids.refresh),
+            autoRefresh: byId(ids.autoRefresh),
+            groupButtons: Array.from(root.querySelectorAll('.mgmt-segment-btn')),
+            kindFilter: byId(ids.kindFilter)
         };
         this.actions = new Map();
         this.groups = [];
@@ -309,7 +339,7 @@ class ManagementManager {
         // The actions on screen: only their option lists are read from the server.
         this.visibleActions = new Set();
 
-        this.monitor = new ActivityMonitor(this);
+        this.monitor = this.el.monitor ? new ActivityMonitor(this) : null;
         this.buildCatalog();
         this.observeRows();
         this.el.filter.addEventListener('input', () => {
@@ -372,25 +402,34 @@ class ManagementManager {
             event.preventDefault();
             this.onSectionClick(event);
         });
-        this.el.refresh.addEventListener('click', () => this.refreshReport());
-        this.el.autoRefresh.addEventListener('change', () => this.setAutoRefresh(Number(this.el.autoRefresh.value)));
-        this.el.openQuery.addEventListener('click', () => this.openInQuery());
-        this.el.openCompare.addEventListener('click', () => this.openInCompare());
-        this.el.useLogical.addEventListener('click', () => this.useLogicalNames());
+        if (this.el.refresh) this.el.refresh.addEventListener('click', () => this.refreshReport());
+        if (this.el.autoRefresh) this.el.autoRefresh.addEventListener('change', () => this.setAutoRefresh(Number(this.el.autoRefresh.value)));
+        if (this.el.openQuery) this.el.openQuery.addEventListener('click', () => this.openInQuery());
+        if (this.el.openCompare) this.el.openCompare.addEventListener('click', () => this.openInCompare());
+        if (this.el.useLogical) this.el.useLogical.addEventListener('click', () => this.useLogicalNames());
         this.updateDatabaseLabel();
     }
 
     // === Catalog ============================================================
 
     buildCatalog() {
-        for (const group of MANAGEMENT_CATALOG) {
+        for (const group of this.catalog) {
             for (const action of group.actions) this.createActionRow(action, group);
         }
         this.renderGroups();
     }
 
+    // What the button of an action does, shown as its tooltip while the action is available.
+    runTitle(action) {
+        return {
+            report: 'Run this read-only query and show its rows here',
+            live: 'Sample the server every few seconds and show the activity here, in real time (read-only)',
+            script: 'Write the T-SQL script in a new query tab - it is not run from here'
+        }[action.kind] || '';
+    }
+
     createActionRow(action, group) {
-        const category = MANAGEMENT_CATEGORY_LIST.find(item => item.id === action.category);
+        const category = this.categories.find(item => item.id === action.category);
         const row = document.createElement('div');
         row.className = 'mgmt-action';
         row.dataset.action = action.id;
@@ -405,7 +444,7 @@ class ManagementManager {
             </div>
             <div class="mgmt-action-desc">${escapeHtml(action.description || '')}</div>
             <div class="mgmt-origin">${escapeHtml(group.label)}${category ? ' · ' + escapeHtml(category.label) : ''}</div>
-            ${action.notOnAzureSql ? '<div class="mgmt-action-unavailable" hidden>Not available on Azure SQL Database.</div>' : ''}`;
+            <div class="mgmt-action-unavailable" hidden></div>`;
         this.actions.set(action.id, { ...action, group: group.label });
         this.rows.set(action.id, row);
         const form = document.createElement('div');
@@ -419,11 +458,7 @@ class ManagementManager {
         button.className = 'mgmt-run-btn';
         button.dataset.action = action.id;
         button.textContent = { report: 'Run report', live: 'Start', script: 'Script' }[action.kind] || 'Script';
-        button.title = {
-            report: 'Run this read-only query and show its rows here',
-            live: 'Sample the server every few seconds and show the activity here, in real time (read-only)',
-            script: 'Write the T-SQL script in a new query tab - it is not run from here'
-        }[action.kind] || '';
+        button.title = this.runTitle(action);
         form.appendChild(button);
         const error = document.createElement('div');
         error.className = 'mgmt-action-error';
@@ -438,7 +473,8 @@ class ManagementManager {
         this.el.catalog.textContent = '';
         this.el.catalog.dataset.mode = this.groupMode;
         this.groups = [];
-        for (const grouping of groupActions(this.groupMode, MANAGEMENT_CATALOG, MANAGEMENT_CATEGORY_LIST)) {
+        for (const grouping of groupActions(this.groupMode, this.catalog, this.categories)) {
+            if (!grouping.actions.length) continue;
             const details = document.createElement('details');
             details.className = 'mgmt-group';
             details.open = true;
@@ -533,6 +569,7 @@ class ManagementManager {
             min: def.min === undefined ? null : def.min,
             max: def.max === undefined ? null : def.max,
             step: def.step === undefined ? null : def.step,
+            rows: def.rows === undefined ? null : def.rows,
             value: def.value === undefined ? null : def.value,
             emptyLabel: def.emptyLabel || null,
             required: !!def.required
@@ -618,6 +655,14 @@ class ManagementManager {
                 field.value = desired;
                 host.appendChild(field);
             }
+        } else if (def.type === 'textarea') {
+            // Multi-line text (a job step command, a performance condition, a message body).
+            field = document.createElement('textarea');
+            field.rows = def.rows || 3;
+            field.spellcheck = false;
+            field.value = previous !== '' ? previous : (def.value == null ? '' : String(def.value));
+            field.dataset.param = param.name;
+            host.appendChild(field);
         } else {
             // Every free field is a text field: the browser's own number and date pickers
             // (spinners, a locale's dd.mm.yyyy) do not line up with the rest. The mask keeps
@@ -674,6 +719,11 @@ class ManagementManager {
         return kind + '|' + (SERVER_LEVEL_LISTS.has(kind) ? '' : (database || '')) + '|' + (tableName || '');
     }
 
+    // The tooltip of a select whose dependency is not chosen yet.
+    dependsOnHint(def) {
+        return def.dependsOn === 'tableName' ? 'Choose a table first.' : 'Choose ' + def.dependsOn + ' first.';
+    }
+
     fillSelect(select, options, def, prior, loadingLabel) {
         select.innerHTML = '';
         const placeholder = document.createElement('option');
@@ -713,7 +763,7 @@ class ManagementManager {
             select.dataset.desired = prior;
             this.fillSelect(select, [], def, prior, null);
             select.disabled = true;
-            select.title = 'Choose a table first.';
+            select.title = this.dependsOnHint(def);
             return;
         }
         const key = this.optionKey(def.source, database, context);
@@ -792,7 +842,7 @@ class ManagementManager {
         const requestId = this.optionsRequestId;
         this.acceptedOptionRequests.add(requestId);
         vscode.postMessage({
-            command: 'managementOptions',
+            command: this.commands.options,
             database: appState.currentDatabase || null,
             requests: batch,
             requestId: requestId
@@ -811,18 +861,31 @@ class ManagementManager {
         this.ensureOptions();
     }
 
-    // Azure SQL Database has no backups, attach / detach or sp_configure: those actions are greyed out.
+    // Why the connected engine cannot run an action, or null when it can. The base
+    // rule is Azure SQL Database, which has no backups, attach / detach or sp_configure.
+    blockedReason(action) {
+        if (action.notOnAzureSql && this.engineEdition === AZURE_SQL_DATABASE) return 'Not available on Azure SQL Database.';
+        return null;
+    }
+
+    // Actions the connected engine cannot run are greyed out, with the reason written under them.
     applyEngine() {
-        const azure = this.engineEdition === AZURE_SQL_DATABASE;
         for (const [actionId, action] of this.actions) {
-            if (!action.notOnAzureSql) continue;
             const row = this.rows.get(actionId);
             if (!row) continue;
-            row.classList.toggle('unavailable', azure);
+            const reason = this.blockedReason(action);
+            const blocked = !!reason;
+            row.classList.toggle('unavailable', blocked);
             const notice = row.querySelector('.mgmt-action-unavailable');
-            if (notice) notice.hidden = !azure;
+            if (notice) {
+                notice.hidden = !blocked;
+                notice.textContent = reason || '';
+            }
             const button = row.querySelector('.mgmt-run-btn');
-            if (button) button.disabled = azure;
+            if (button) {
+                button.disabled = blocked;
+                button.title = blocked ? reason : this.runTitle(action);
+            }
         }
     }
 
@@ -1010,6 +1073,11 @@ class ManagementManager {
         return params;
     }
 
+    // The validation of an action before it runs; another tab can add its own rules.
+    validateAction(action, params) {
+        return validateParams(action, params);
+    }
+
     // Runs the report on screen again with the parameters now in its form, keeping the grid as it is.
     refreshReport() {
         const action = this.actions.get(this.activeAction);
@@ -1034,23 +1102,24 @@ class ManagementManager {
         if (!action) return;
         this.activeAction = actionId;
         for (const [id, row] of this.rows) row.classList.toggle('active', id === actionId);
-        if (action.notOnAzureSql && this.engineEdition === AZURE_SQL_DATABASE) {
-            this.showActionError(actionId, 'Not available on Azure SQL Database.');
+        const blocked = this.blockedReason(action);
+        if (blocked) {
+            this.showActionError(actionId, blocked);
             return;
         }
         const params = this.collectParams(actionId);
-        const problem = validateParams(action, params);
+        const problem = this.validateAction(action, params);
         if (problem) {
             this.showActionError(actionId, problem);
             return;
         }
         this.clearActionError(actionId);
         if (action.kind === 'live') {
-            this.monitor.start(action);
+            if (this.monitor) this.monitor.start(action);
             return;
         }
         if (action.kind === 'report') {
-            this.monitor.stop();
+            if (this.monitor) this.monitor.stop();
             this.requestId += 1;
             this.reportInFlight = true;
             if (!silent) {
@@ -1060,7 +1129,7 @@ class ManagementManager {
                 this.setNote('');
             }
             vscode.postMessage({
-                command: 'managementReport',
+                command: this.commands.report,
                 action: actionId,
                 database: appState.currentDatabase || null,
                 params,
@@ -1070,7 +1139,7 @@ class ManagementManager {
         }
         this.setNote(`Writing the script of ${action.id} — ${action.label} in a new query tab…`, '');
         vscode.postMessage({
-            command: 'managementScript',
+            command: this.commands.script,
             action: actionId,
             database: appState.currentDatabase || null,
             params
@@ -1106,6 +1175,7 @@ class ManagementManager {
         const action = this.actions.get(message.action);
         const label = action ? `${action.id} — ${action.label}` : message.action;
         this.setNote(`${label}: ${message.message}`, 'error');
+        if (action) this.showActionError(message.action, message.message);
         if (this.activeAction === message.action) {
             this.el.title.textContent = label;
             this.el.body.innerHTML = `<p class="management-error">${escapeHtml(message.message)}</p>`;
@@ -1114,11 +1184,11 @@ class ManagementManager {
     }
 
     resetReportActions() {
-        this.el.openQuery.hidden = true;
-        this.el.openCompare.hidden = true;
-        this.el.useLogical.hidden = true;
-        this.el.refresh.hidden = true;
-        this.el.autoRefresh.closest('label').hidden = false;
+        if (this.el.openQuery) this.el.openQuery.hidden = true;
+        if (this.el.openCompare) this.el.openCompare.hidden = true;
+        if (this.el.useLogical) this.el.useLogical.hidden = true;
+        if (this.el.refresh) this.el.refresh.hidden = true;
+        if (this.el.autoRefresh) this.el.autoRefresh.closest('label').hidden = false;
         this.logicalFiles = null;
     }
 
@@ -1145,10 +1215,10 @@ class ManagementManager {
             }
         }
 
-        this.el.openQuery.hidden = !report.sql;
-        this.el.openCompare.hidden = !report.compareLink;
-        this.el.refresh.hidden = !!report.live;
-        if (this.activeAction === 'B9') {
+        if (this.el.openQuery) this.el.openQuery.hidden = !report.sql;
+        if (this.el.openCompare) this.el.openCompare.hidden = !report.compareLink;
+        if (this.el.refresh) this.el.refresh.hidden = !!report.live;
+        if (this.activeAction === 'B9' && this.el.useLogical) {
             const files = sections.find(part => part.title === 'Files');
             const logical = files ? (files.rows || []).filter(row => row.logical_name) : [];
             if (logical.length) {
@@ -1190,6 +1260,7 @@ class ManagementManager {
         return sortRows(filterRows(part.rows || [], part.columns || [], state.filter), state.sort);
     }
 
+    // A third argument carries the whole row of the section, for a tab whose cells depend on its other columns.
     cellHtml(column, value) {
         const textValue = cellText(value);
         const links = this.report && this.report.rowLink;
@@ -1218,7 +1289,7 @@ class ManagementManager {
         const total = (part.rows || []).length;
         const rows = this.visibleRows(part);
         const state = this.sectionState(part);
-        const html = rows.map(row => `<tr>${columns.map(column => this.cellHtml(column, row[column])).join('')}</tr>`);
+        const html = rows.map(row => `<tr>${columns.map(column => this.cellHtml(column, row[column], row)).join('')}</tr>`);
         if (rows.length === 0) {
             html.push(`<tr><td class="mgmt-empty-cell" colspan="${Math.max(1, columns.length)}">${total === 0 ? 'No rows.' : 'No row matches the filter.'}</td></tr>`);
         }
@@ -1326,11 +1397,11 @@ class ManagementManager {
         this.reportDatabase = null;
         this.view = new Map();
         this.viewAction = action.id;
-        this.el.autoRefresh.value = '0';
+        if (this.el.autoRefresh) this.el.autoRefresh.value = '0';
         this.setAutoRefresh(0);
         this.resetReportActions();
         // The monitor samples by itself: the Auto refresh of the reports has no place here.
-        this.el.autoRefresh.closest('label').hidden = true;
+        if (this.el.autoRefresh) this.el.autoRefresh.closest('label').hidden = true;
         this.el.title.textContent = `${action.id} — ${action.label}`;
         this.setNote('');
         this.el.body.innerHTML = '<p class="management-empty">Waiting for the first sample…</p>';
@@ -1342,12 +1413,12 @@ class ManagementManager {
     }
 
     onActivityResult(message) {
-        this.monitor.onResult(message);
+        if (this.monitor) this.monitor.onResult(message);
     }
 
     killScript(spid) {
         this.setNote(`Writing the KILL script of session ${spid} in a new query tab…`, '');
-        vscode.postMessage({ command: 'managementScript', action: 'S11', database: appState.currentDatabase || null, params: { spid: String(spid) } });
+        vscode.postMessage({ command: this.commands.script, action: 'S11', database: appState.currentDatabase || null, params: { spid: String(spid) } });
     }
 
     openSessionQuery(spid) {
@@ -1454,10 +1525,13 @@ class ManagementManager {
     }
 }
 
+// The Agent tab reuses the base validation before applying its own rules.
+ManagementManager.validateParams = validateParams;
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         ManagementManager, MANAGEMENT_GROUPS: MANAGEMENT_CATALOG, MANAGEMENT_CATEGORIES: MANAGEMENT_CATEGORY_LIST,
         validateParams, resolveParam, buildDefaultPath, maskOf, applyMask, maskedValue, validateMasked, isWideParam, groupActions,
-        compareCells, sortRows, filterRows, nextSort
+        compareCells, sortRows, filterRows, nextSort, escapeHtml, cellText
     };
 }

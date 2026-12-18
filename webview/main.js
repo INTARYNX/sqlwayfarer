@@ -35,6 +35,7 @@ class MessageHandler {
                 if (message.success && window.recentChanges) window.recentChanges.reset();
                 if (message.success && window.dataCompareManager) window.dataCompareManager.reset();
                 if (message.success && window.managementManager) window.managementManager.reset();
+                if (message.success && window.agentManager) window.agentManager.reset();
                 if (this.connectionStatus.onConnectionStatus(message)) {
                     // Land directly on Query after every successful connection -
                     // Explorer (and its indexing) is opt-in, see TabManager.
@@ -368,6 +369,18 @@ class MessageHandler {
                 if (window.managementManager) window.managementManager.onOptionsResult(message);
                 break;
 
+            case 'agentReportResult':
+                if (window.agentManager) window.agentManager.onReportResult(message);
+                break;
+
+            case 'agentError':
+                if (window.agentManager) window.agentManager.onError(message);
+                break;
+
+            case 'agentOptionsResult':
+                if (window.agentManager) window.agentManager.onOptionsResult(message);
+                break;
+
             case 'managementActivityResult':
                 if (window.managementManager) window.managementManager.onActivityResult(message);
                 break;
@@ -545,7 +558,9 @@ class MessageHandler {
                 break;
 
             case 'resultsExported':
-                if (window.managementManager && window.managementManager.takeExport()) {
+                if (window.agentManager && window.agentManager.takeExport()) {
+                    window.agentManager.onExported(message);
+                } else if (window.managementManager && window.managementManager.takeExport()) {
                     window.managementManager.onExported(message);
                 } else if (this.queryManager) {
                     this.queryManager.onCsvExported(message);
@@ -592,6 +607,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const recentChanges = new RecentChanges();
     const dataCompareManager = new DataCompareManager();
     const managementManager = new ManagementManager();
+    const agentManager = new AgentManager();
 
     const messageHandler = new MessageHandler(
         connectionStatus,
@@ -620,6 +636,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.recentChanges = recentChanges;
     window.dataCompareManager = dataCompareManager;
     window.managementManager = managementManager;
+    window.agentManager = agentManager;
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;

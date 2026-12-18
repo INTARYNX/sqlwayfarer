@@ -47,6 +47,7 @@ const QueryFileHandlers = require('./handlers/QueryFileHandlers');
 const ExportHandlers = require('./handlers/ExportHandlers');
 const ScriptHandlers = require('./handlers/ScriptHandlers');
 const ManagementHandlers = require('./handlers/ManagementHandlers');
+const AgentHandlers = require('./handlers/AgentHandlers');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
@@ -167,6 +168,11 @@ class SqlWayfarerPanel {
             connectionManager: this._connectionManager,
             databaseService: this._targetDatabaseService,
             scriptGeneratorService: new ScriptGeneratorService(this._connectionManager, this._targetDatabaseService)
+        });
+        // Read-only Agent reports on msdb / master, and Agent scripts written to a new query tab.
+        this._agent = new AgentHandlers(post, {
+            connectionManager: this._connectionManager,
+            databaseService: this._targetDatabaseService
         });
         this._recent = new RecentHandlers(post, { connectionManager: this._connectionManager });
         this._compare = new CompareHandlers(post, {
@@ -678,6 +684,11 @@ class SqlWayfarerPanel {
             case 'managementPickFile':          await this._pickManagementFile(message); break;
             case 'managementActivitySample':    await this._management.handleActivitySample(message.reset, message.requestId); break;
 
+            // Agent tab: read-only reports and scripts written to a new query
+            case 'agentReport':                 await this._agent.handleReport(message.action, message.database, message.params, message.requestId); break;
+            case 'agentScript':                 await this._agent.handleScript(message.action, message.database, message.params); break;
+            case 'agentOptions':                await this._agent.handleOptions(message.database, message.requests, message.requestId); break;
+
             // Write footprint (tables read/written by an object, trigger cascades included)
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;
             case 'getFootprintDoc':             await this._footprint.handleGetFootprintDoc(message.database, message.tableNames); break;
@@ -751,6 +762,8 @@ class SqlWayfarerPanel {
         html = html.replace('{{MANAGEMENT_CATALOG_URI}}',     u('webview', 'managementCatalog.js'));
         html = html.replace('{{MANAGEMENT_MONITOR_URI}}',     u('webview', 'managementMonitor.js'));
         html = html.replace('{{MANAGEMENT_MANAGER_URI}}',     u('webview', 'managementManager.js'));
+        html = html.replace('{{AGENT_CATALOG_URI}}',          u('webview', 'agentCatalog.js'));
+        html = html.replace('{{AGENT_MANAGER_URI}}',          u('webview', 'agentManager.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
         html = html.replace('{{INDEX_STATS_VIEW_URI}}',     u('webview', 'indexStatsView.js'));
