@@ -42,7 +42,7 @@ table-footprint.jpg
 REVIEW.md
 AUDIT_*.md
 EDITOR_EVALUATION.md
-AGENTS.md
+AGENTS*.md
 .claude/**
 
 # Project assets, not extension assets
