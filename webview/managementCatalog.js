@@ -343,7 +343,16 @@ const MANAGEMENT_GROUPS = [
                 { name: 'userName', label: 'User', placeholder: 'app_user', required: true },
                 { name: 'objectName', label: 'Object', placeholder: 'dbo.Orders (optional)' }
             ] },
-            { id: 'SEC18', notOnAzureSql: true, label: 'Encryption (TDE)', kind: 'report', priority: 'P2', description: 'Which databases are encrypted, the state, the key and the certificate with its expiry and the last backup of its private key.' }
+            { id: 'SEC18', notOnAzureSql: true, label: 'Encryption (TDE)', kind: 'report', priority: 'P2', description: 'Which databases are encrypted, the state, the key and the certificate with its expiry and the last backup of its private key.' },
+            { id: 'SEC19', label: 'Data classification', kind: 'report', priority: 'P2', description: 'Columns classified with a sensitivity label and information type, and the unclassified columns whose name looks like personal data. Click a candidate to open the script that classifies it.' },
+            { id: 'SEC20', label: 'Script data classification', kind: 'script', priority: 'P3', description: 'ADD SENSITIVITY CLASSIFICATION TO a column with its label, information type and rank (SQL Server 2022 / Azure SQL for the rank), or DROP it.', params: [
+                { name: 'mode', label: 'Action', type: 'select', value: 'ADD', options: ['ADD', 'DROP'] },
+                { name: 'tableName', label: 'Table', placeholder: 'dbo.Customers', required: true },
+                { name: 'columnName', label: 'Column', placeholder: 'Email', required: true },
+                { name: 'label', label: 'Label', type: 'select', value: 'Confidential', options: ['General', 'Confidential', 'Highly Confidential'], when: { param: 'mode', equals: ['ADD'] } },
+                { name: 'informationType', label: 'Information type', type: 'select', value: 'Contact Info', options: ['Contact Info', 'Credential', 'Credit Card', 'Banking', 'SSN', 'Name', 'Email', 'Phone', 'Address', 'Birth Date', 'Other'], when: { param: 'mode', equals: ['ADD'] } },
+                { name: 'rank', label: 'Rank', type: 'select', value: '(none)', options: ['(none)', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'], when: { param: 'mode', equals: ['ADD'] } }
+            ] }
         ]
     },
     {
@@ -526,6 +535,8 @@ const PARAM_CONTROLS = {
         type: 'select', source: 'databaseUsers',
         variants: { by: 'kind', cases: { ROLE: { source: 'userDefinedRoles' } } }
     },
+    'SEC20.tableName': { type: 'select', source: 'tables' },
+    'SEC20.columnName': { mask: 'identifier' },
 
     'M1.tableName': { type: 'select', source: 'tables', emptyLabel: '(all tables)' },
     'M1.indexName': { type: 'select', source: 'indexes', dependsOn: 'tableName', emptyLabel: '(all indexes)' },

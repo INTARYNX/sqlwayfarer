@@ -60,6 +60,47 @@ suite('Security reports', () => {
 		await assert.rejects(() => security.run(fakeReports([]), 'SEC16', null, { loginName: 'ghost' }), /does not exist on this server/);
 	});
 
+	test('SEC19 lists the classified columns and suggests the unclassified candidates with their script', async () => {
+		const reports = fakeReports([
+			['FROM sys.sensitivity_classifications sc', [{ schema_name: 'dbo', table_name: 'Customers', column_name: 'Email', label: 'Confidential', information_type: 'Email' }]],
+			['FROM sys.columns c', [
+				{ schema_name: 'dbo', table_name: 'Customers', column_name: 'Email', data_type: 'nvarchar' },
+				{ schema_name: 'dbo', table_name: 'Customers', column_name: 'Phone', data_type: 'varchar' },
+				{ schema_name: 'dbo', table_name: 'Orders', column_name: 'Total', data_type: 'decimal' }
+			]]
+		]);
+		const report = await security.run(reports, 'SEC19', 'Sales', {});
+		assert.strictEqual(reports.queries[0].db, 'Sales');
+		assert.deepStrictEqual(report.sections.map(part => part.title), ['Classified columns', 'Candidate columns']);
+		assert.strictEqual(report.sections[0].rows.length, 1);
+		assert.deepStrictEqual(report.sections[1].rows.map(row => row.column_path), ['dbo.Customers.Phone']);
+		assert.strictEqual(report.rowLink.kind, 'openScript');
+		assert.strictEqual(report.rowLink.column, 'column_path');
+		assert.ok(report.rowLink.scripts['dbo.Customers.Phone'].includes('ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Phone]'));
+		assert.ok(report.note.includes('1 classified column') && report.note.includes('1 unclassified candidate'));
+		await assert.rejects(() => security.run(fakeReports([]), 'SEC19', null, {}), /Select a database/);
+	});
+
+	test('SEC19 still lists candidates on a server without sys.sensitivity_classifications', async () => {
+		const reports = fakeReports([
+			['FROM sys.sensitivity_classifications sc', new Error('Invalid object name \'sys.sensitivity_classifications\'.')],
+			['FROM sys.columns c', [{ schema_name: 'dbo', table_name: 'T', column_name: 'Email', data_type: 'nvarchar' }]]
+		]);
+		const report = await security.run(reports, 'SEC19', 'Sales', {});
+		assert.ok(report.note.startsWith('Data classification is not available on this server:'));
+		assert.strictEqual(report.sections[1].rows.length, 1);
+	});
+
+	test('SEC20 scripts ADD and DROP SENSITIVITY CLASSIFICATION', () => {
+		const add = buildManagementScript('SEC20', 'Sales', { mode: 'ADD', tableName: 'dbo.Customers', columnName: 'Email', label: 'Highly Confidential', informationType: 'Email', rank: 'HIGH' });
+		assert.strictEqual(add, "ADD SENSITIVITY CLASSIFICATION TO [dbo].[Customers].[Email]\nWITH (LABEL = N'Highly Confidential', INFORMATION_TYPE = N'Email', RANK = N'HIGH');");
+		const plain = buildManagementScript('SEC20', 'Sales', { mode: 'ADD', tableName: 'dbo.Customers', columnName: 'Phone', label: 'Confidential', informationType: 'Phone', rank: '(none)' });
+		assert.ok(!plain.includes('RANK'));
+		const drop = buildManagementScript('SEC20', 'Sales', { mode: 'DROP', tableName: 'dbo.Customers', columnName: 'Email' });
+		assert.strictEqual(drop, 'DROP SENSITIVITY CLASSIFICATION FROM [dbo].[Customers].[Email];');
+		assert.throws(() => buildManagementScript('SEC20', 'Sales', { mode: 'ADD', tableName: 'dbo.Customers', columnName: 'Email', label: 'Secret', informationType: 'Email', rank: '(none)' }), /Label must be one of/);
+	});
+
 	test('SEC18 says when the certificate of an encrypted database was never backed up', async () => {
 		const reports = fakeReports([['dm_database_encryption_keys', [
 			{ database_name: 'Sales', is_encrypted: true, certificate_name: 'TdeCert', private_key_last_backup: null },

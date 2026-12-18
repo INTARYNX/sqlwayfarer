@@ -3,6 +3,7 @@
 const { bracketIdentifier, escapeLiteral } = require('./sqlIdentifier');
 const parseObjectName = require('./parseObjectName');
 const { buildRename, validateNewName } = require('./instanceActions');
+const { LABELS, INFORMATION_TYPES, RANKS, NO_RANK, buildClassificationScript } = require('./dataClassification');
 
 // === SQL builders of the Management tab ====================================
 // Every function returns the T-SQL text that is put in a new query tab: nothing
@@ -68,6 +69,13 @@ function choice(value, label, allowed, fallback) {
 
 function warning(message, body) {
     return `-- Warning: ${message}\n${body}`;
+}
+
+function pickedChoice(value, label, allowed, fallback) {
+    const raw = text(value) || fallback;
+    const found = allowed.find(item => item.toLowerCase() === raw.toLowerCase());
+    if (!found) throw new Error(`${label} must be one of: ${allowed.join(', ')}.`);
+    return found;
 }
 
 // A script that acts on a database by name runs from master: a session that sits
@@ -321,6 +329,16 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
         }
         case 'B20':
             return buildCreateDatabase(database, c);
+        case 'SEC20': {
+            const mode = choice(p.mode, 'Action', ['ADD', 'DROP'], 'ADD');
+            const table = splitObjectName(required(p.tableName, 'Table name'), 'Table name');
+            const column = required(p.columnName, 'Column name');
+            if (mode === 'DROP') return buildClassificationScript({ schema: table.schema, table: table.name, column }, { mode: 'DROP' });
+            const label = pickedChoice(p.label, 'Label', LABELS, 'Confidential');
+            const informationType = pickedChoice(p.informationType, 'Information type', INFORMATION_TYPES, 'Contact Info');
+            const rank = pickedChoice(p.rank, 'Rank', [NO_RANK, ...RANKS], NO_RANK);
+            return buildClassificationScript({ schema: table.schema, table: table.name, column, label, informationType, rank });
+        }
         case 'B23': {
             const db = databaseName(database);
             const mode = choice(p.mode, 'Action', ['ENABLE', 'DISABLE', 'CLEAR'], 'ENABLE');

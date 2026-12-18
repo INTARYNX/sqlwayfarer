@@ -1,13 +1,14 @@
 'use strict';
 
 const { section } = require('./reportHelpers');
+const { classificationCandidates } = require('./dataClassification');
 
 // === Security reports of the Management tab =================================
 // Orphaned users, where a login has a user, and the encryption (TDE) state.
 // Read-only SELECT / catalog queries on the tab's connection. `reports` is the
 // ManagementReports instance: it runs the queries.
 
-const SECURITY_REPORTS = new Set(['SEC14', 'SEC16', 'SEC18']);
+const SECURITY_REPORTS = new Set(['SEC14', 'SEC16', 'SEC18', 'SEC19']);
 const INSTANCE_SECURITY = new Set(['SEC18']);
 
 // Reading the user of a login in every database is one query per database.
@@ -23,6 +24,7 @@ async function run(reports, action, database, p) {
         case 'SEC14': return orphanedUsers(reports, reports.requireDatabase(database));
         case 'SEC16': return loginMapping(reports, p);
         case 'SEC18': return encryption(reports);
+        case 'SEC19': return dataClassification(reports, reports.requireDatabase(database));
         default: throw new Error(`Unknown security report '${action}'.`);
     }
 }
@@ -115,6 +117,47 @@ ORDER BY CASE WHEN d.is_encrypted = 1 THEN 0 ELSE 1 END, d.name`;
         sql,
         note: `${encrypted.length} encrypted database${encrypted.length === 1 ? '' : 's'}.`
             + (unsaved.length ? ` The certificate of ${unsaved.map(row => row.database_name).join(', ')} has no recorded backup of its private key: without it a backup of the database cannot be restored elsewhere.` : '')
+    };
+}
+
+// === SEC19 Data classification ==============================================
+
+async function dataClassification(reports, db) {
+    const classifiedSql = `SELECT s.name AS schema_name, t.name AS table_name, c.name AS column_name,
+       sc.label, sc.information_type, sc.label_id, sc.information_type_id
+FROM sys.sensitivity_classifications sc
+JOIN sys.tables t ON t.object_id = sc.major_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.columns c ON c.object_id = sc.major_id AND c.column_id = sc.minor_id
+ORDER BY s.name, t.name, c.name`;
+    const columnsSql = `SELECT s.name AS schema_name, t.name AS table_name, c.name AS column_name, ty.name AS data_type
+FROM sys.columns c
+JOIN sys.tables t ON t.object_id = c.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+WHERE t.is_ms_shipped = 0 AND c.is_computed = 0
+ORDER BY s.name, t.name, c.column_id`;
+    let classified = [];
+    let unsupported = '';
+    try {
+        classified = await reports.rows(db, classifiedSql);
+    } catch (error) {
+        // sys.sensitivity_classifications only exists on SQL Server 2019+ and Azure SQL Database.
+        unsupported = firstLine(error.message);
+    }
+    const columns = await reports.rows(db, columnsSql);
+    const { rows, scripts } = classificationCandidates(columns, classified);
+    const note = unsupported
+        ? `Data classification is not available on this server: ${unsupported}`
+        : `${classified.length} classified column${classified.length === 1 ? '' : 's'}, ${rows.length} unclassified candidate${rows.length === 1 ? '' : 's'} (column names that look like personal data). Click a candidate to open the script that classifies it.`;
+    return {
+        sections: [
+            section('Classified columns', ['schema_name', 'table_name', 'column_name', 'label', 'information_type', 'label_id', 'information_type_id'], classified),
+            section('Candidate columns', ['column_path', 'schema_name', 'table_name', 'column_name', 'data_type', 'suggested_label', 'suggested_information_type'], rows)
+        ],
+        sql: classifiedSql + ';\n' + columnsSql + ';',
+        rowLink: { kind: 'openScript', column: 'column_path', scripts },
+        note
     };
 }
 

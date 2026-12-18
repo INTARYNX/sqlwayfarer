@@ -45,6 +45,7 @@ function paramsFor(action) {
 		permission: 'SELECT',
 		principal: 'app_user',
 		principalName: 'app_user',
+		columnName: 'Email',
 		indexName: 'IX_Orders_Date',
 		statisticName: 'IX_Orders_Date',
 		samplePercent: '25',
