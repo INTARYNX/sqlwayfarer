@@ -1,4 +1,7 @@
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { EventEmitter } = require('events');
 const QueryHandlers = require('../panels/handlers/QueryHandlers');
 
@@ -900,5 +903,96 @@ suite('QueryHandlers.splitTopLevelStatements', () => {
 			await handlers.resetSession();
 			assert.strictEqual(posts.filter(p => p.command === 'transactionState').pop().count, 0);
 		});
+	});
+});
+
+suite('QueryHandlers SQLCMD mode', () => {
+	test('stays off by default: directives are sent to the server untouched', async () => {
+		const posts = [];
+		const seen = [];
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(() => new FakeRequest(req => {
+			seen.push(req.sql);
+			req.emit('recordset', [{ name: 'x' }]);
+			req.emit('row', [1]);
+		})), makeState());
+		await handlers.handleExecuteQuery('MyDb', ':setvar X 1\nSELECT $(X)', 1000);
+		assert.strictEqual(seen.length, 1);
+		assert.ok(seen[0].includes(':setvar X 1'));
+		assert.ok(seen[0].includes('$(X)'));
+	});
+
+	test('when on, :setvar and $(var) are resolved before the batch runs', async () => {
+		const posts = [];
+		const seen = [];
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(() => new FakeRequest(req => {
+			seen.push(req.sql);
+			req.emit('recordset', [{ name: 'x' }]);
+			req.emit('row', [1]);
+		})), makeState());
+		await handlers.handleExecuteQuery('MyDb', ':setvar X 7\nSELECT $(x)', 1000, false, undefined, { sqlcmdMode: true });
+		assert.deepStrictEqual(seen.map(s => s.trim()), ['SELECT 7']);
+		assert.ok(posts.find(p => p.command === 'queryResult'));
+	});
+
+	test('an unsupported directive is reported with its line and runs nothing', async () => {
+		const posts = [];
+		let requests = 0;
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(() => {
+			requests++;
+			return new FakeRequest(() => {});
+		}), makeState());
+		await handlers.handleExecuteQuery('MyDb', 'SELECT 1\n:connect other', 1000, false, undefined, { sqlcmdMode: true });
+		const error = posts.find(p => p.command === 'queryError');
+		assert.ok(error);
+		assert.ok(error.message.includes('Line 2: SQLCMD directive :connect is not supported'), error.message);
+		assert.strictEqual(requests, 0);
+	});
+
+	test('an undefined variable is reported with its line', async () => {
+		const posts = [];
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(() => new FakeRequest(() => {})), makeState());
+		await handlers.handleExecuteQuery('MyDb', 'SELECT 1\nSELECT $(missing)', 1000, false, undefined, { sqlcmdMode: true });
+		const error = posts.find(p => p.command === 'queryError');
+		assert.ok(error);
+		assert.ok(/Line 2: 'missing' scripting variable not defined\./.test(error.message), error.message);
+	});
+
+	test(':on error exit stops the script after a failing batch', async () => {
+		const posts = [];
+		const seen = [];
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(() => new FakeRequest(req => {
+			seen.push(req.sql.trim());
+			if (req.sql.includes('SELECT 2')) req.emit('error', new Error('boom'));
+		})), makeState());
+		await handlers.handleExecuteQuery('MyDb', ':on error exit\nSELECT 1\nGO\nSELECT 2\nGO\nSELECT 3', 1000, false, undefined, { sqlcmdMode: true });
+		assert.deepStrictEqual(seen, ['SELECT 1', 'SELECT 2']);
+		const error = posts.find(p => p.command === 'queryError');
+		assert.ok(error && /boom/.test(error.message));
+	});
+
+	test(':on error ignore (the default) still runs the remaining batches', async () => {
+		const posts = [];
+		const seen = [];
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(() => new FakeRequest(req => {
+			seen.push(req.sql.trim());
+			if (req.sql.includes('SELECT 2')) req.emit('error', new Error('boom'));
+		})), makeState());
+		await handlers.handleExecuteQuery('MyDb', 'SELECT 1\nGO\nSELECT 2\nGO\nSELECT 3', 1000, false, undefined, { sqlcmdMode: true });
+		assert.deepStrictEqual(seen, ['SELECT 1', 'SELECT 2', 'SELECT 3']);
+	});
+
+	test(':r resolves relative to the file the tab is on', async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wayfarer-handler-sqlcmd-'));
+		try {
+			const main = path.join(dir, 'main.sql');
+			fs.writeFileSync(main, ':r child.sql', 'utf8');
+			fs.writeFileSync(path.join(dir, 'child.sql'), ':setvar N 42\nSELECT $(N)', 'utf8');
+			const seen = [];
+			const handlers = new QueryHandlers(() => {}, connMock(() => new FakeRequest(req => { seen.push(req.sql.trim()); })), makeState());
+			await handlers.handleExecuteQuery('MyDb', fs.readFileSync(main, 'utf8'), 1000, false, undefined, { sqlcmdMode: true, filePath: main });
+			assert.deepStrictEqual(seen, ['SELECT 42']);
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

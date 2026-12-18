@@ -669,9 +669,9 @@ class SqlWayfarerPanel {
             case 'confirmForceReindex':         await ix.handleConfirmForceReindex(message.database); break;
 
             // Query tool
-            case 'executeQuery':                await q.handleExecuteQuery(message.database, message.query, message.maxRows, false, message.tabId); break;
-            case 'getEstimatedPlan':            await q.handleGetEstimatedPlan(message.database, message.query, message.tabId); break;
-            case 'getActualPlan':               await q.handleGetActualPlan(message.database, message.query, message.maxRows, message.tabId); break;
+            case 'executeQuery':                await q.handleExecuteQuery(message.database, message.query, message.maxRows, false, message.tabId, { sqlcmdMode: message.sqlcmdMode, filePath: message.filePath }); break;
+            case 'getEstimatedPlan':            await q.handleGetEstimatedPlan(message.database, message.query, message.tabId, { sqlcmdMode: message.sqlcmdMode, filePath: message.filePath }); break;
+            case 'getActualPlan':               await q.handleGetActualPlan(message.database, message.query, message.maxRows, message.tabId, { sqlcmdMode: message.sqlcmdMode, filePath: message.filePath }); break;
             case 'cancelQuery':                 q.handleCancelQuery(message.tabId); break;
             case 'getQueryHistory':             await q.handleGetQueryHistory(); break;
             case 'clearQueryHistory':           await q.handleClearQueryHistory(); break;

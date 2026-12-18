@@ -3,11 +3,13 @@
 const vscode = require('vscode');
 const fs = require('fs').promises;
 const os = require('os');
+const path = require('path');
 const { bracketIdentifier } = require('../../database/sqlIdentifier');
 const { decodePlanBuffer, parsePlanFile } = require('../../database/planFile');
 const { describeColumn } = require('../../database/columnTypes');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
 const { splitBatches } = require('../../database/sqlBatches');
+const { prepareSqlcmd } = require('../../database/sqlcmd');
 const { QuerySession } = require('../../database/QuerySession');
 const { schemaChangeScope } = require('../../database/schemaChange');
 const { readMigrating } = require('../../storage/migrateState');
@@ -224,7 +226,7 @@ class QueryHandlers {
     // the UI sees one continuous result - exactly as if GO were invisible to
     // it. A batch that errors does NOT stop the rest of the script (SSMS
     // itself doesn't either); only a user cancel or a timeout does.
-    async handleExecuteQuery(database, query, maxRows, actualPlan = false, tabId) {
+    async handleExecuteQuery(database, query, maxRows, actualPlan = false, tabId, options = {}) {
         const tab = this._tab(tabId);
         if (!database) {
             this._reply(tab, { command: 'queryError', message: 'No database selected.' });
@@ -240,9 +242,25 @@ class QueryHandlers {
         }
         tab.executing = true;
 
+        // SQLCMD mode is opt-in (the toolbar toggle is off by default). When
+        // it is on, directives and variables are resolved before the risk
+        // check and the batches are split, so what is confirmed and run is the
+        // expanded script, not the raw one.
+        let sqlToRun = query;
+        let sqlcmdPrepared = null;
+        if (options.sqlcmdMode) {
+            sqlcmdPrepared = await this._prepareSqlcmd(query, options.filePath);
+            if (!sqlcmdPrepared.ok) {
+                tab.executing = false;
+                this._reply(tab, { command: 'queryError', message: this._formatSqlcmdError(sqlcmdPrepared.error) });
+                return;
+            }
+            sqlToRun = sqlcmdPrepared.text;
+        }
+
         if (this._riskAnalyzer) {
             const production = this._isProduction();
-            const risks = this._riskAnalyzer.analyze(query, { production });
+            const risks = this._riskAnalyzer.analyze(sqlToRun, { production });
             if (risks.length > 0 && !(await this._confirmRisks(risks, production))) {
                 tab.executing = false;
                 this._reply(tab, {
@@ -254,7 +272,8 @@ class QueryHandlers {
             }
         }
 
-        const batches = splitBatches(query);
+        const batches = sqlcmdPrepared ? sqlcmdPrepared.batches : splitBatches(sqlToRun);
+        const origins = sqlcmdPrepared ? sqlcmdPrepared.origins : null;
         if (batches.length === 0) {
             // The whole script was just GO line(s) with no actual SQL around them.
             tab.executing = false;
@@ -268,7 +287,7 @@ class QueryHandlers {
         const rowCap = Number(maxRows) === 0 ? UNLIMITED_SAFETY_CAP
             : Number(maxRows) > 0 ? Number(maxRows) : DEFAULT_MAX_ROWS;
         const startedAt = Date.now();
-        const schemaScope = schemaChangeScope(query);
+        const schemaScope = schemaChangeScope(sqlToRun);
         const schemaMessage = { command: 'instanceChanged', database, elsewhere: schemaScope === 'instance' };
         tab.cancelReason = null;
 
@@ -330,10 +349,12 @@ class QueryHandlers {
                     isFirstBatch = false;
                     if (tab.cancelReason) break batchLoop;
                     for (const err of errors) {
-                        formattedErrors.push(this._formatSqlError(err, batch.startLine));
+                        formattedErrors.push(this._formatSqlError(err, batch.startLine, origins));
                     }
                     // SSMS doesn't stop a script after one batch fails - the next
-                    // GO-separated batch (or repetition) still runs.
+                    // GO-separated batch (or repetition) still runs. Only an
+                    // explicit `:on error exit` in SQLCMD mode stops the script.
+                    if (batch.onError === 'exit' && errors.length > 0) break batchLoop;
                 }
             }
         } finally {
@@ -375,7 +396,7 @@ class QueryHandlers {
         // the split lines up 1:1 with the recordsets, so a mismatch (e.g. a proc
         // call yielding several sets from one EXEC, or a multi-batch GO script)
         // never shows a wrong guess.
-        const statements = splitTopLevelStatements(query);
+        const statements = splitTopLevelStatements(sqlToRun);
         if (statements.length === resultSets.length) {
             resultSets.forEach((set, i) => { set.sourceStatement = statements[i]; });
         }
@@ -478,8 +499,8 @@ class QueryHandlers {
         return errors;
     }
 
-    handleGetActualPlan(database, query, maxRows, tabId) {
-        return this.handleExecuteQuery(database, query, maxRows, true, tabId);
+    handleGetActualPlan(database, query, maxRows, tabId, options = {}) {
+        return this.handleExecuteQuery(database, query, maxRows, true, tabId, options);
     }
 
     // SET SHOWPLAN_XML must be the only statement in its batch, and the batch
@@ -496,7 +517,7 @@ class QueryHandlers {
     // Estimated Execution Plan" on a multi-batch script - one plan per batch.
     // Only the first batch gets the USE prefix - same reasoning as
     // handleExecuteQuery: the user's own USE (if any) must carry forward.
-    async handleGetEstimatedPlan(database, query, tabId) {
+    async handleGetEstimatedPlan(database, query, tabId, options = {}) {
         const tab = this._tab(tabId);
         if (!database) {
             this._reply(tab, { command: 'queryError', message: 'No database selected.' });
@@ -507,7 +528,18 @@ class QueryHandlers {
             return;
         }
 
-        const batches = splitBatches(query);
+        let sqlToRun = query;
+        let sqlcmdPrepared = null;
+        if (options.sqlcmdMode) {
+            sqlcmdPrepared = await this._prepareSqlcmd(query, options.filePath);
+            if (!sqlcmdPrepared.ok) {
+                this._reply(tab, { command: 'queryError', message: this._formatSqlcmdError(sqlcmdPrepared.error) });
+                return;
+            }
+            sqlToRun = sqlcmdPrepared.text;
+        }
+        const batches = sqlcmdPrepared ? sqlcmdPrepared.batches : splitBatches(sqlToRun);
+        const origins = sqlcmdPrepared ? sqlcmdPrepared.origins : null;
         if (batches.length === 0) {
             this._reply(tab, { command: 'queryError', message: 'Query is empty.' });
             return;
@@ -535,11 +567,12 @@ class QueryHandlers {
             // Set when the connection could not be put back in its normal mode:
             // it is dropped, and the rest of the script is not planned on it.
             let connectionDropped = false;
+            let stopScript = false;
 
             for (const batch of batches) {
-                if (connectionDropped) break;
+                if (connectionDropped || stopScript) break;
                 for (let rep = 0; rep < batch.repeat; rep++) {
-                    if (connectionDropped) break;
+                    if (connectionDropped || stopScript) break;
                     // Before SHOWPLAN goes on: with it on, a USE is planned, not run.
                     if (isFirstBatch) await this._useDatabase(conn, database);
                     isFirstBatch = false;
@@ -561,10 +594,11 @@ class QueryHandlers {
                         const row = result.recordset && result.recordset[0];
                         const xml = row && Object.values(row)[0];
                         if (xml) planXmls.push(sanitizePlanXml(xml));
-                        else planErrors.push(`Line ${batch.startLine}: no execution plan was returned for this batch.`);
+                        else planErrors.push(`${this._lineLabel(batch.startLine, origins)}: no execution plan was returned for this batch.`);
                     } catch (error) {
-                        batchError = this._formatSqlError(error, batch.startLine);
+                        batchError = this._formatSqlError(error, batch.startLine, origins);
                         planErrors.push(batchError);
+                        if (batch.onError === 'exit') stopScript = true;
                     } finally {
                         // Always turn it back off, even on failure, so this connection
                         // isn't left stuck in plan-only mode once it's released to the pool.
@@ -578,7 +612,7 @@ class QueryHandlers {
                             // it. The error of the batch itself is kept as it is.
                             await tab.session.drop();
                             connectionDropped = true;
-                            if (!batchError) planErrors.push(this._formatSqlError(error, batch.startLine));
+                            if (!batchError) planErrors.push(this._formatSqlError(error, batch.startLine, origins));
                         }
                     }
                 }
@@ -799,11 +833,41 @@ class QueryHandlers {
         }
     }
 
+    // Options of SQLCMD mode: the file the script belongs to (so :r resolves
+    // relative to it) or, for a draft, the first workspace folder.
+    async _prepareSqlcmd(query, filePath) {
+        let sourcePath = null;
+        let baseDir = process.cwd();
+        if (typeof filePath === 'string' && filePath) {
+            sourcePath = filePath;
+            baseDir = path.dirname(filePath);
+        } else if (vscode.workspace && Array.isArray(vscode.workspace.workspaceFolders) && vscode.workspace.workspaceFolders.length > 0) {
+            baseDir = vscode.workspace.workspaceFolders[0].uri.fsPath;
+        }
+        return prepareSqlcmd(query, { baseDir, sourcePath });
+    }
+
+    _formatSqlcmdError(error) {
+        if (!error) return 'SQLCMD error.';
+        const where = error.file ? ` in ${path.basename(error.file)}` : '';
+        return error.line > 0 ? `Line ${error.line}${where}: ${error.message}` : error.message;
+    }
+
+    // "Line N" of a batch's first line in the source it came from (which may
+    // be an included file).
+    _lineLabel(batchStartLine = 1, origins = null) {
+        const origin = origins && origins[batchStartLine - 1];
+        if (origin && origin.file) return `Line ${origin.line} in ${path.basename(origin.file)}`;
+        return `Line ${origin ? origin.line : batchStartLine}`;
+    }
+
     // batchStartLine is the 1-indexed line of the batch in the ORIGINAL script
     // (1 when there's no GO at all), translating the server's batch-relative
     // line number back to the line the user actually sees in the editor - the
-    // same correction SSMS itself makes for a multi-batch script.
-    _formatSqlError(error, batchStartLine = 1) {
+    // same correction SSMS itself makes for a multi-batch script. With SQLCMD
+    // mode, origins maps an expanded line back to the file and line it came
+    // from, so an included file reports its own line.
+    _formatSqlError(error, batchStartLine = 1, origins = null) {
         const info = (error.originalError && error.originalError.info) || {};
         const line = error.lineNumber || info.lineNumber;
         if (!(line > 0)) return error.message;
@@ -811,7 +875,10 @@ class QueryHandlers {
         // that object, not in the script: no "Line N" (it would link to the wrong line).
         const procName = error.procName || info.procName;
         if (procName) return `In ${procName}, line ${line}: ${error.message}`;
-        return `Line ${batchStartLine + line - 1}: ${error.message}`;
+        const expandedLine = batchStartLine + line - 1;
+        const origin = origins && origins[expandedLine - 1];
+        if (origin && origin.file) return `Line ${origin.line} in ${path.basename(origin.file)}: ${error.message}`;
+        return `Line ${origin ? origin.line : expandedLine}: ${error.message}`;
     }
 
     // Scoped per connection (server+login) so two tabs on different servers

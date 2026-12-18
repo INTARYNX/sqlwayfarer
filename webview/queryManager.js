@@ -26,12 +26,17 @@ class QueryManager {
         this.runBtn = document.getElementById('runQueryBtn');
         this.estimatedPlanBtn = document.getElementById('estimatedPlanBtn');
         this.includeActualPlanToggle = document.getElementById('includeActualPlanToggle');
+        this.sqlcmdModeToggle = document.getElementById('sqlcmdModeToggle');
         this.openPlanBtn = document.getElementById('openPlanFileBtn');
         this.queryGraphBtn = document.getElementById('queryGraphBtn');
         this.formatBtn = document.getElementById('formatQueryBtn');
         // SSMS-style "Include Actual Execution Plan" toggle (Ctrl+M) - when on,
         // Run Query also captures the real plan instead of needing a separate action.
         this.includeActualPlan = false;
+        // SQLCMD mode is opt-in and off by default: it changes how script
+        // text is interpreted (:setvar, $(var), :r, :on error), so it only
+        // applies once the user turns it on for this page.
+        this.sqlcmdMode = false;
         this.cancelBtn = document.getElementById('cancelQueryBtn');
         this.maxRowsSelect = document.getElementById('maxRowsSelect');
         this.historySelect = document.getElementById('queryHistorySelect');
@@ -75,6 +80,7 @@ class QueryManager {
         this.resultsContainer.addEventListener('keydown', onErrorLine);
         this.estimatedPlanBtn.addEventListener('click', () => this.runEstimatedPlan());
         this.includeActualPlanToggle.addEventListener('click', () => this.toggleIncludeActualPlan());
+        if (this.sqlcmdModeToggle) this.sqlcmdModeToggle.addEventListener('click', () => this.toggleSqlcmdMode());
         if (this.openPlanBtn) this.openPlanBtn.addEventListener('click', () => this.openPlanFile());
         if (this.queryGraphBtn) {
             this.queryGraphBtn.addEventListener('click', () => this.showQueryGraph());
@@ -569,7 +575,7 @@ class QueryManager {
         const tabId = this._activeTabKey();
         Object.assign(this._runState(tabId), { lineOffset: offset, used: true });
         this.setRunning(true);
-        this.setStatus((this.includeActualPlan ? 'Running with actual execution plan' : 'Running') + (isSelection ? ' (selection)...' : '...'), '');
+        this.setStatus((this.includeActualPlan ? 'Running with actual execution plan' : 'Running') + (this.sqlcmdMode ? ' in SQLCMD mode' : '') + (isSelection ? ' (selection)...' : '...'), '');
         this.setResultsHtml('<p class="placeholder-text">Running query...</p>');
 
         vscode.postMessage({
@@ -577,6 +583,8 @@ class QueryManager {
             database,
             query,
             maxRows: Number(this.maxRowsSelect.value),
+            sqlcmdMode: this.sqlcmdMode,
+            filePath: this._activeFilePath(),
             tabId
         });
     }
@@ -587,6 +595,21 @@ class QueryManager {
         this.includeActualPlanToggle.title = this.includeActualPlan
             ? 'Include Actual Execution Plan: ON - Run Query (F5 / Ctrl+Enter) also captures the real plan'
             : 'Include Actual Execution Plan - when on, Run Query (F5 / Ctrl+Enter) also captures the real plan';
+    }
+
+    toggleSqlcmdMode() {
+        this.sqlcmdMode = !this.sqlcmdMode;
+        this.sqlcmdModeToggle.classList.toggle('active', this.sqlcmdMode);
+        this.sqlcmdModeToggle.title = this.sqlcmdMode
+            ? 'SQLCMD mode: ON - :setvar and $(var), :r includes and :on error are processed before the script runs'
+            : 'SQLCMD mode: OFF - off by default. When on, :setvar, $(var), :r and :on error are processed before the script runs';
+    }
+
+    // The file of the tab on screen (null for a draft); the extension resolves
+    // relative :r paths from it.
+    _activeFilePath() {
+        const files = window.queryFileManager;
+        return files && typeof files.activeTabFilePath === 'function' ? files.activeTabFilePath() : null;
     }
 
     // SET SHOWPLAN_XML ON never executes the query - just compiles and plans
@@ -611,7 +634,14 @@ class QueryManager {
         this.setStatus('Generating estimated plan...', '');
         this.setResultsHtml('<p class="placeholder-text">Generating estimated plan...</p>');
 
-        vscode.postMessage({ command: 'getEstimatedPlan', database, query, tabId });
+        vscode.postMessage({
+            command: 'getEstimatedPlan',
+            database,
+            query,
+            sqlcmdMode: this.sqlcmdMode,
+            filePath: this._activeFilePath(),
+            tabId
+        });
     }
 
     // Formats the selection, or the whole script. Leaves the text alone when it
@@ -704,6 +734,7 @@ class QueryManager {
         this.runBtn.disabled = running || !target;
         this.estimatedPlanBtn.disabled = running || !target;
         this.includeActualPlanToggle.disabled = running || !target;
+        if (this.sqlcmdModeToggle) this.sqlcmdModeToggle.disabled = running || !target;
         this.cancelBtn.style.display = (running && showCancel) ? '' : 'none';
     }
 

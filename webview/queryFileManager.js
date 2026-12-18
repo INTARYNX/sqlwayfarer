@@ -229,6 +229,13 @@ class QueryFileManager {
         return this.tabs.find(t => t.id === this.activeTabId);
     }
 
+    // The file of the tab on screen, or null for an unsaved draft - the
+    // extension resolves :r relative to it in SQLCMD mode.
+    activeTabFilePath() {
+        const tab = this._activeTab();
+        return tab ? tab.filePath : null;
+    }
+
     // What a tab is called: the file's name, or for a draft the start of what
     // is typed in it ("Query N" while it is empty).
     _tabLabel(tab, content) {

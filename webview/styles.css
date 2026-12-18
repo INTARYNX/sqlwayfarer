@@ -1330,6 +1330,16 @@ td.rs-null {
     background: var(--vscode-button-hoverBackground);
 }
 
+/* SQLCMD mode toggle: a text label rather than an icon, so the mode is
+   unmistakably on or off in the toolbar. Off by default. */
+.sqlcmd-toggle-btn {
+    width: auto;
+    padding: 4px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+}
+
 /* === Execution Plan: Top Operations / Diagram sub-tabs === */
 /* Same shape as .rs-grid-pane further down: a non-scrolling bar (here the
    sub-tabs) above a pane that scrolls on its own, so the sub-tabs - and,
