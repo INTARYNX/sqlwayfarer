@@ -734,6 +734,7 @@ class SqlWayfarerPanel {
             case 'exportCsv':                   await this._export.handleExportCsv(message.csv, message.defaultName); break;
             case 'exportJson':                  await this._export.handleExportJson(message.json, message.defaultName); break;
             case 'exportResultFile':            await this._export.handleExportResultFile(message.content, message.defaultName, message.format, message.extension, message.bom); break;
+            case 'exportGraphImage':            await this._export.handleExportGraph(message.data, message.defaultName, message.format, message.encoding); break;
 
             default:
                 console.warn(`Unknown command: ${message.command}`);
@@ -794,6 +795,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{AGENT_CATALOG_URI}}',          u('webview', 'agentCatalog.js'));
         html = html.replace('{{AGENT_MANAGER_URI}}',          u('webview', 'agentManager.js'));
         html = html.replace('{{DATA_BROWSER_MANAGER_URI}}',   u('webview', 'dataBrowserManager.js'));
+        html = html.replace('{{GRAPH_EXPORT_URI}}',       u('webview', 'graphExport.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
         html = html.replace('{{INDEX_STATS_VIEW_URI}}',     u('webview', 'indexStatsView.js'));

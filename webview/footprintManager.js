@@ -20,6 +20,7 @@ class FootprintManager {
         this.tablesListEl = document.getElementById('footprintTablesList');
         this.tablesTabsEl = document.querySelector('#footprintTablesPanel .fp-tables-tabs');
         this.maximizeBtn = document.getElementById('footprintMaximizeBtn');
+        this.exportStatusEl = document.getElementById('footprintExportStatus');
         this.schemaHistoryBackBtn = document.getElementById('footprintSchemaHistoryBack');
         this.schemaHistoryForwardBtn = document.getElementById('footprintSchemaHistoryForward');
         this.docEl = document.getElementById('footprintTablesDoc');
@@ -1434,6 +1435,10 @@ class FootprintManager {
             this._goToSchemaHistory(this._schemaHistoryIndex + (action === 'history-back' ? -1 : 1));
             return;
         }
+        if (action === 'export-png' || action === 'export-svg') {
+            this._exportGraph(forWhich, action === 'export-png' ? 'png' : 'svg');
+            return;
+        }
         const cy = forWhich === 'schema' ? this._schemaCy : this._cy;
         if (!cy) return;
         // The user takes the view into their own hands: the focused table is
@@ -1446,6 +1451,37 @@ class FootprintManager {
             const selected = cy.$(':selected');
             this._fitCapped(cy, selected.length ? selected : undefined, 30);
         }
+    }
+
+    // Saves the diagram shown in one of the two panes: SVG is built from the
+    // graph (webview/graphExport.js), PNG from Cytoscape's own renderer; the
+    // host owns the save dialog and the file write.
+    _exportGraph(forWhich, format) {
+        const cy = forWhich === 'schema' ? this._schemaCy : this._cy;
+        if (!cy || cy.nodes().length === 0) return;
+        const title = (this.titleEl && this.titleEl.textContent) || 'diagram';
+        const base = String(title).replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60) || 'diagram';
+        const defaultName = `${forWhich === 'schema' ? 'schema' : 'diagram'}_${base}.${format}`;
+        try {
+            if (format === 'png') {
+                const dataUrl = window.GraphExport.png(cy);
+                const data = dataUrl.slice(dataUrl.indexOf(',') + 1);
+                vscode.postMessage({ command: 'exportGraphImage', data, encoding: 'base64', format: 'PNG', defaultName });
+            } else {
+                const data = window.GraphExport.svg(cy);
+                vscode.postMessage({ command: 'exportGraphImage', data, encoding: 'utf8', format: 'SVG', defaultName });
+            }
+        } catch (error) {
+            console.error('Graph export failed:', error);
+            if (this.exportStatusEl) this.exportStatusEl.textContent = `${String(format).toUpperCase()} export failed: ${error.message}`;
+        }
+    }
+
+    onGraphExported(message) {
+        if (!this.exportStatusEl || !message || message.cancelled) return;
+        this.exportStatusEl.textContent = message.success
+            ? `${message.format} saved to ${message.path}`
+            : `${message.format} export failed: ${message.message || ''}`;
     }
 
     // cy.fit() alone zooms in as far as it takes to fill the pane - fine with

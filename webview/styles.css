@@ -2808,6 +2808,16 @@ th.rs-sortable.sorted {
     gap: 2px;
 }
 
+.fp-export-status {
+    font-size: 11px;
+    opacity: 0.85;
+    margin-right: 8px;
+    max-width: 420px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .modal-icon-btn {
     background: transparent;
     border: none;

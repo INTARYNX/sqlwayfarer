@@ -600,6 +600,10 @@ class MessageHandler {
                 }
                 break;
 
+            case 'graphExported':
+                if (window.footprintManager) window.footprintManager.onGraphExported(message);
+                break;
+
             case 'resultsExported':
                 if (window.agentManager && window.agentManager.takeExport()) {
                     window.agentManager.onExported(message);

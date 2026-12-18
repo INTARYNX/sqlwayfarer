@@ -49,6 +49,34 @@ class ExportHandlers {
         return this._saveText(content, defaultName, format || 'Text', extension || 'txt', bom === true);
     }
 
+    // The diagram the page rendered: SVG text or a base64 PNG. Same dialog and
+    // answer as the other exports, with graphExported as the result message.
+    async handleExportGraph(data, defaultName, format, encoding) {
+        const label = String(format || 'SVG').toUpperCase() === 'PNG' ? 'PNG' : 'SVG';
+        const extension = label === 'PNG' ? 'png' : 'svg';
+        try {
+            const workspaceFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+            const defaultDir = workspaceFolder ? workspaceFolder.uri.fsPath : os.homedir();
+            const uri = await vscode.window.showSaveDialog({
+                defaultUri: vscode.Uri.file(path.join(defaultDir, defaultName || `diagram.${extension}`)),
+                filters: { [label]: [extension] }
+            });
+            if (!uri) {
+                this._post({ command: 'graphExported', format: label, success: false, cancelled: true });
+                return;
+            }
+            const content = encoding === 'base64'
+                ? Buffer.from(String(data || ''), 'base64')
+                : String(data || '');
+            await fs.writeFile(uri.fsPath, content, encoding === 'base64' ? undefined : 'utf8');
+            this._post({ command: 'graphExported', format: label, success: true, path: uri.fsPath });
+        } catch (error) {
+            console.error(`${label} graph export failed:`, error);
+            vscode.window.showErrorMessage(`${label} export failed: ${error.message}`);
+            this._post({ command: 'graphExported', format: label, success: false, message: error.message });
+        }
+    }
+
     async handleExportDataDictionary(database, full = false) {
         if (!database) {
             this._post({ command: 'dataDictionaryExported', success: false, message: 'No database selected.' });

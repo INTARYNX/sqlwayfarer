@@ -888,6 +888,7 @@
             <div class="modal-header">
                 <h3 id="writeFootprintTitle">Table footprint</h3>
                 <div class="modal-header-actions">
+                    <span id="footprintExportStatus" class="fp-export-status" role="status"></span>
                     <button id="footprintMaximizeBtn" class="modal-icon-btn" title="Maximize"><i class="codicon codicon-screen-full"></i></button>
                     <button id="writeFootprintCloseBtn" class="modal-close">×</button>
                 </div>
@@ -932,6 +933,8 @@
                     <button class="graph-zoom-btn" data-zoom-action="in" title="Zoom in"><i class="codicon codicon-zoom-in"></i></button>
                     <button class="graph-zoom-btn" data-zoom-action="out" title="Zoom out"><i class="codicon codicon-zoom-out"></i></button>
                     <button class="graph-zoom-btn" data-zoom-action="fit" title="Fit all (or the selection, if any)"><i class="codicon codicon-expand-all"></i></button>
+                    <button class="graph-zoom-btn" data-zoom-action="export-png" title="Export the diagram as PNG"><i class="codicon codicon-file-media"></i></button>
+                    <button class="graph-zoom-btn" data-zoom-action="export-svg" title="Export the diagram as SVG"><i class="codicon codicon-code"></i></button>
                 </div>
                 <div id="writeFootprintMeta" class="footprint-meta"></div>
             </div>
@@ -995,6 +998,8 @@
                             <button class="graph-zoom-btn" data-zoom-action="in" title="Zoom in"><i class="codicon codicon-zoom-in"></i></button>
                             <button class="graph-zoom-btn" data-zoom-action="out" title="Zoom out"><i class="codicon codicon-zoom-out"></i></button>
                             <button class="graph-zoom-btn" data-zoom-action="fit" title="Fit all (or the selection, if any)"><i class="codicon codicon-expand-all"></i></button>
+                            <button class="graph-zoom-btn" data-zoom-action="export-png" title="Export the schema as PNG"><i class="codicon codicon-file-media"></i></button>
+                            <button class="graph-zoom-btn" data-zoom-action="export-svg" title="Export the schema as SVG"><i class="codicon codicon-code"></i></button>
                         </div>
                         <div id="footprintSchemaMeta" class="footprint-meta"></div>
                     </div>
@@ -1074,6 +1079,7 @@
     <script src="{{AGENT_CATALOG_URI}}"></script>
     <script src="{{AGENT_MANAGER_URI}}"></script>
     <script src="{{DATA_BROWSER_MANAGER_URI}}"></script>
+    <script src="{{GRAPH_EXPORT_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>
     <script src="{{INDEX_STATS_VIEW_URI}}"></script>
