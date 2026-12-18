@@ -82,6 +82,7 @@ export default [{
             IndexStatsView: "readonly",
             TempTableScript: "readonly",
             QueryPlanAnalyzer: "readonly",
+            PlanCompare: "readonly",
             SchemaSourceManager: "readonly",
             ConnectionStatus: "readonly",
             swIcon: "readonly",

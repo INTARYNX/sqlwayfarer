@@ -736,7 +736,7 @@ class SqlWayfarerPanel {
             case 'exportResultFile':            await this._export.handleExportResultFile(message.content, message.defaultName, message.format, message.extension, message.bom); break;
             case 'exportGraphImage':            await this._export.handleExportGraph(message.data, message.defaultName, message.format, message.encoding); break;
             case 'savePlanFile':                await this._export.handleSavePlan(message.planXmls, message.defaultName, message.tabId); break;
-            case 'openPlanFile':                await q.handleOpenPlanFile(message.tabId); break;
+            case 'openPlanFile':                await q.handleOpenPlanFile(message.tabId, message.purpose); break;
 
             default:
                 console.warn(`Unknown command: ${message.command}`);
@@ -779,6 +779,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{SQL_EDITOR_URI}}',           u('dist', 'webview', 'sqlEditor.js'));
         html = html.replace('{{TEMP_TABLE_SCRIPT_URI}}',    u('webview', 'tempTableScript.js'));
         html = html.replace('{{QUERY_PLAN_ANALYZER_URI}}', u('webview', 'queryPlanAnalyzer.js'));
+        html = html.replace('{{PLAN_COMPARE_URI}}', u('webview', 'planCompare.js'));
         html = html.replace('{{QUERY_RESULTS_GRID_URI}}', u('webview', 'queryResultsGrid.js'));
         html = html.replace('{{QUERY_FORMATTING_URI}}', u('webview', 'queryFormatting.js'));
         html = html.replace('{{QUERY_SNIPPETS_HISTORY_URI}}', u('webview', 'querySnippetsHistory.js'));

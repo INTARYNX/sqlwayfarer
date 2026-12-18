@@ -138,6 +138,7 @@ class QueryResultsMethods {
             activeResultIndex: this.activeResultIndex,
             planAnalysis: this._planAnalysis,
             planXmls: this._planXmls,
+            planCompare: this._planCompare,
             planOpsState: this._planOpsState,
             planSubtab: this._planSubtab,
             // Only set between a plan being drawn and the Diagram sub-tab
@@ -162,6 +163,7 @@ class QueryResultsMethods {
             this.activeResultIndex = 0;
             this._planAnalysis = null;
             this._planXmls = null;
+            this._planCompare = null;
             this._planOpsState = null;
             this._planSubtab = 'topops';
             this._pendingPlanXmls = null;
@@ -174,6 +176,7 @@ class QueryResultsMethods {
         this.activeResultIndex = view.activeResultIndex;
         this._planAnalysis = view.planAnalysis;
         this._planXmls = view.planXmls || null;
+        this._planCompare = view.planCompare || null;
         this._planOpsState = view.planOpsState;
         this._planSubtab = view.planSubtab;
         this._pendingPlanXmls = view.pendingPlanXmls;
@@ -182,6 +185,7 @@ class QueryResultsMethods {
         this.status.className = view.statusClass;
         const scroll = this.resultsContainer.querySelector('.result-scroll');
         if (scroll) { scroll.scrollTop = view.scrollTop; scroll.scrollLeft = view.scrollLeft; }
+        if (this._planSubtab === 'compare') this.renderComparisonPlansIfVisible();
     }
 
     _tabExists(tabId) {
@@ -325,6 +329,7 @@ class QueryResultsMethods {
         // sorted by cost - the diagram stays one click away for the layout itself.
         this._planAnalysis = hasPlan ? QueryPlanAnalyzer.analyze(planXmls) : null;
         this._planXmls = hasPlan ? planXmls : null;
+        this._planCompare = null;
         this._planOpsState = { sortCol: 'costPercent', sortDir: -1, filterText: '' };
         this._planSubtab = 'topops';
 
@@ -450,9 +455,15 @@ class QueryResultsMethods {
     // built in displayResultSets; run it once that HTML is actually mounted
     // and visible (see renderPendingPlanIfVisible).
     renderQueryPlans(planXmls) {
-        this.initPlanTooltipFix();
         const container = document.getElementById('queryPlanContainer');
         if (!container) return;
+        this.renderPlansInto(container, planXmls);
+    }
+
+    // Draws one .query-plan-item per ShowPlan XML into a container. Shared by
+    // the Diagram sub-tab and the two diagrams of the Compare view.
+    renderPlansInto(container, planXmls) {
+        this.initPlanTooltipFix();
         planXmls.forEach((xml, index) => {
             const wrapper = document.createElement('div');
             wrapper.className = 'query-plan-item';
@@ -474,19 +485,26 @@ class QueryResultsMethods {
     buildPlanPaneHtml() {
         const analysis = this._planAnalysis;
         const topopsVisible = this._planSubtab === 'topops';
+        const diagramVisible = this._planSubtab === 'diagram';
+        const compareVisible = this._planSubtab === 'compare';
         return '<div class="plan-subtabs" role="tablist">'
             + `<button type="button" class="plan-subtab${topopsVisible ? ' active' : ''}" data-plan-subtab="topops" role="tab">Top Operations</button>`
-            + `<button type="button" class="plan-subtab${topopsVisible ? '' : ' active'}" data-plan-subtab="diagram" role="tab">Diagram</button>`
+            + `<button type="button" class="plan-subtab${diagramVisible ? ' active' : ''}" data-plan-subtab="diagram" role="tab">Diagram</button>`
+            + `<button type="button" class="plan-subtab${compareVisible ? ' active' : ''}" data-plan-subtab="compare" role="tab">Compare</button>`
             + '<span class="plan-tab-spacer"></span>'
             + '<button type="button" class="plan-tool-btn" data-plan-file="save" title="Save these execution plan(s) as a .sqlplan file"><i class="codicon codicon-save"></i> Save .sqlplan</button>'
+            + '<button type="button" class="plan-tool-btn" data-plan-file="compare" title="Compare this plan with another .sqlplan file, side by side"><i class="codicon codicon-diff"></i> Compare</button>'
             + '</div>'
             + `<div class="plan-subpane" data-plan-subpane="topops"${topopsVisible ? '' : ' style="display:none;"'}>`
             + (analysis && analysis.rows.length > 0
                 ? this.buildTopOperationsActionsHtml() + '<div class="result-set-table-wrap plan-ops-table-wrap">' + this.buildTopOperationsHtml() + '</div>'
                 : '<p class="placeholder-text">No operator to list for this plan.</p>')
             + '</div>'
-            + `<div class="plan-subpane" data-plan-subpane="diagram"${topopsVisible ? ' style="display:none;"' : ''}>`
+            + `<div class="plan-subpane" data-plan-subpane="diagram"${diagramVisible ? '' : ' style="display:none;"'}>`
             + '<div class="query-plan-container" id="queryPlanContainer"></div>'
+            + '</div>'
+            + `<div class="plan-subpane" data-plan-subpane="compare"${compareVisible ? '' : ' style="display:none;"'}>`
+            + this.buildPlanCompareHtml()
             + '</div>';
     }
 
@@ -596,6 +614,7 @@ class QueryResultsMethods {
         pane.querySelectorAll('.plan-subtab').forEach(btn => btn.classList.toggle('active', btn.dataset.planSubtab === name));
         pane.querySelectorAll('.plan-subpane').forEach(sub => { sub.style.display = sub.dataset.planSubpane === name ? '' : 'none'; });
         if (name === 'diagram') this.renderPendingPlanIfVisible();
+        else if (name === 'compare') this.renderComparisonPlansIfVisible();
     }
 
     // === Saving and opening .sqlplan files ===
@@ -648,9 +667,10 @@ class QueryResultsMethods {
     onPlanFileOpened(message) {
         const key = this._tabKeyOf(message);
         if (!this._tabExists(key)) return;
+        const comparing = message.purpose === 'compare';
         this._inTab(key, () => {
             if (!message.success) {
-                if (message.cancelled) this.setStatus('Open plan cancelled.', '');
+                if (message.cancelled) this.setStatus(comparing ? 'Plan comparison cancelled.' : 'Open plan cancelled.', '');
                 else this.setStatus(`Could not open the plan file: ${message.message}`, 'error');
                 return;
             }
@@ -659,10 +679,149 @@ class QueryResultsMethods {
                 this.setStatus('The plan file contains no execution plan.', 'error');
                 return;
             }
+            if (comparing) {
+                this.showPlanComparison(planXmls, message.path);
+                return;
+            }
             this.lastResultSets = [];
             this.displayResultSets([], [], planXmls);
             this.setStatus(`Execution plan loaded from ${message.path}.`, 'success');
         });
+    }
+
+    // === Comparing two plans ===
+    //
+    // The Compare sub-tab shows the current plan and a plan picked from a
+    // .sqlplan file (same open dialog as Open, with purpose 'compare'): a
+    // table of paired operators with their differences, then the two
+    // diagrams side by side with the differing nodes outlined. Kept per tab
+    // (see captureResultsView) and cleared when a new plan replaces it.
+
+    comparePlanWithFile() {
+        if (this.currentPlanXmls().length === 0) {
+            this.setStatus('No execution plan to compare.', 'error');
+            return;
+        }
+        vscode.postMessage({ command: 'openPlanFile', purpose: 'compare', tabId: this._activeTabKey() });
+    }
+
+    showPlanComparison(compareXmls, path) {
+        const leftXmls = this.currentPlanXmls();
+        if (leftXmls.length === 0) {
+            this.setStatus('No execution plan to compare.', 'error');
+            return;
+        }
+        const leftAnalysis = this._planAnalysis || QueryPlanAnalyzer.analyze(leftXmls);
+        const rightAnalysis = QueryPlanAnalyzer.analyze(compareXmls);
+        const result = PlanCompare.compare(leftAnalysis, rightAnalysis);
+        const label = String(path || '').split(/[\\/]/).filter(Boolean).pop() || 'compared plan';
+        this._planCompare = { xmls: compareXmls, path: path || '', label, result };
+        const subpane = this.resultsContainer.querySelector('.plan-pane .plan-subpane[data-plan-subpane="compare"]');
+        if (subpane) subpane.innerHTML = this.buildPlanCompareHtml();
+        this.showPlanSubtab('compare');
+        this.setStatus(`Plan compared with ${label}.`, 'success');
+    }
+
+    // QP.showPlan needs the containers on screen (it measures them), so the
+    // two Compare diagrams render the first time the Compare sub-tab is shown.
+    renderComparisonPlansIfVisible() {
+        if (!this._planCompare) return;
+        const pane = this.resultsContainer.querySelector('.plan-subpane[data-plan-subpane="compare"]');
+        if (!pane || pane.offsetParent === null) return;
+        const left = pane.querySelector('#comparePlanLeft');
+        const right = pane.querySelector('#comparePlanRight');
+        if (!left || !right) return;
+        if (left.childElementCount === 0) this.renderPlansInto(left, this.currentPlanXmls());
+        if (right.childElementCount === 0) this.renderPlansInto(right, this._planCompare.xmls);
+        this.markComparedNodes(left, 'left');
+        this.markComparedNodes(right, 'right');
+    }
+
+    // Outlines the operators that differ in one diagram: changed operators in
+    // orange, operators present in only one plan in red.
+    markComparedNodes(container, side) {
+        const rows = this._planCompare ? this._planCompare.result.rows : [];
+        rows.forEach(entry => {
+            const sideRow = side === 'left' ? entry.left : entry.right;
+            if (!sideRow || entry.status === 'same') return;
+            const wrapper = container.children[sideRow.planIndex];
+            if (!wrapper) return;
+            const target = wrapper.querySelector(`[data-statement-id="${sideRow.statementId}"] [data-node-id="${sideRow.nodeId}"]`);
+            if (!target) return;
+            target.classList.add(entry.status === 'changed' ? 'qp-compare-diff' : 'qp-compare-only');
+        });
+    }
+
+    buildPlanCompareHtml() {
+        const compare = this._planCompare;
+        if (!compare) {
+            return '<div class="plan-compare-empty">'
+                + '<p class="placeholder-text">Compare this plan with another .sqlplan file, side by side.</p>'
+                + '<button type="button" class="plan-tool-btn plan-compare-pick" data-plan-file="compare" title="Choose a .sqlplan file to compare with"><i class="codicon codicon-diff"></i> Compare with .sqlplan…</button>'
+                + '</div>';
+        }
+        const summary = compare.result.summary;
+        const counts = `${summary.leftCount} operator(s) in current plan, ${summary.rightCount} in compared plan`
+            + ` — ${summary.changed} changed, ${summary.onlyLeft} only in current, ${summary.onlyRight} only in compared, ${summary.same} same`;
+        return '<div class="plan-compare">'
+            + '<div class="result-set-actions plan-compare-actions">'
+            + `<span class="rs-label">${counts}</span>`
+            + '<span class="rs-spacer"></span>'
+            + `<span class="plan-compare-file" title="${this.escapeHtml(compare.path || '')}">Compared with ${this.escapeHtml(compare.label)}</span>`
+            + '<button type="button" class="plan-tool-btn" data-plan-file="compare" title="Choose another plan to compare with"><i class="codicon codicon-diff"></i> Change…</button>'
+            + '</div>'
+            + '<div class="result-set-table-wrap plan-compare-table-wrap">' + this.buildPlanCompareTableHtml(compare.result) + '</div>'
+            + '<div class="plan-compare-sides">'
+            + '<div class="plan-compare-side" data-compare-side="left">'
+            + '<div class="plan-compare-side-title">Current plan</div>'
+            + '<div class="query-plan-container" id="comparePlanLeft"></div>'
+            + '</div>'
+            + '<div class="plan-compare-side" data-compare-side="right">'
+            + `<div class="plan-compare-side-title">Compared plan — ${this.escapeHtml(compare.label)}</div>`
+            + '<div class="query-plan-container" id="comparePlanRight"></div>'
+            + '</div>'
+            + '</div>'
+            + '</div>';
+    }
+
+    buildPlanCompareTableHtml(result) {
+        const rows = result.rows;
+        if (rows.length === 0) return '<p class="placeholder-text">Neither plan lists an operator.</p>';
+        const labels = { changed: 'Changed', same: 'Same', 'only-left': 'Only in current', 'only-right': 'Only in compared' };
+        const cost = row => (row ? `${row.costPercent.toFixed(1)}%` : '–');
+        const number = value => (value === null || value === undefined ? '–' : Math.round(value).toLocaleString());
+
+        let html = '<table class="plan-compare-table"><thead><tr>'
+            + '<th>Status</th><th>Operation</th><th>Object</th>'
+            + '<th class="rs-num">Current cost</th><th class="rs-num">Compared cost</th><th class="rs-num">Δ Cost</th>'
+            + '<th class="rs-num">Current est. rows</th><th class="rs-num">Compared est. rows</th>'
+            + (result.hasActual ? '<th class="rs-num">Current act. rows</th><th class="rs-num">Compared act. rows</th>' : '')
+            + '</tr></thead><tbody>';
+
+        rows.forEach(row => {
+            const sample = row.left || row.right;
+            const operation = sample.physicalOp + (sample.logicalOp ? ` (${sample.logicalOp})` : '');
+            const warning = sample.warnings && sample.warnings.length
+                ? ` <i class="codicon codicon-warning plan-op-warning" title="${this.escapeHtml(sample.warnings.join(', '))}"></i>`
+                : '';
+            let delta = '–';
+            if (row.left && row.right) delta = `${row.costDelta > 0 ? '+' : ''}${row.costDelta.toFixed(1)}%`;
+            html += `<tr class="plan-compare-row status-${row.status}">`
+                + `<td><span class="plan-compare-status status-${row.status}">${labels[row.status]}</span></td>`
+                + `<td>${this.escapeHtml(operation)}${warning}</td>`
+                + `<td>${this.escapeHtml(row.object)}</td>`
+                + `<td class="rs-num">${cost(row.left)}</td>`
+                + `<td class="rs-num">${cost(row.right)}</td>`
+                + `<td class="rs-num">${this.escapeHtml(delta)}</td>`
+                + `<td class="rs-num">${number(row.left && row.left.estimatedRows)}</td>`
+                + `<td class="rs-num">${number(row.right && row.right.estimatedRows)}</td>`
+                + (result.hasActual
+                    ? `<td class="rs-num">${number(row.left && row.left.actualRows)}</td><td class="rs-num">${number(row.right && row.right.actualRows)}</td>`
+                    : '')
+                + '</tr>';
+        });
+        html += '</tbody></table>';
+        return html;
     }
 
     // A Top Operations row was clicked: show the diagram and point at the

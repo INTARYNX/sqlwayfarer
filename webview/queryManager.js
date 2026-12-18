@@ -165,6 +165,7 @@ class QueryManager {
             const planFileBtn = e.target.closest('button[data-plan-file]');
             if (planFileBtn) {
                 if (planFileBtn.dataset.planFile === 'save') this.savePlanFile();
+                else if (planFileBtn.dataset.planFile === 'compare') this.comparePlanWithFile();
                 return;
             }
 

@@ -1397,6 +1397,123 @@ td.rs-null {
     vertical-align: middle;
 }
 
+/* === Execution Plan: Compare sub-tab === */
+.plan-compare {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.plan-compare-empty {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.plan-compare-actions {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+}
+
+.plan-compare-file {
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--vscode-descriptionForeground);
+}
+
+.plan-compare-table-wrap {
+    flex: 0 0 auto;
+    max-height: 240px;
+    overflow: auto;
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+
+.plan-compare-status {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    background: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+}
+
+.plan-compare-status.status-changed {
+    background: var(--vscode-editorWarning-foreground, #cca700);
+    color: #1e1e1e;
+}
+
+.plan-compare-status.status-only-left,
+.plan-compare-status.status-only-right {
+    background: var(--vscode-errorForeground, #f48771);
+    color: #1e1e1e;
+}
+
+.plan-compare-status.status-same {
+    background: var(--vscode-input-background);
+    color: var(--vscode-descriptionForeground);
+}
+
+.plan-compare-row.status-same td {
+    color: var(--vscode-descriptionForeground);
+}
+
+.plan-compare-sides {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px;
+    flex: 1 1 auto;
+    min-height: 260px;
+    overflow: auto;
+}
+
+.plan-compare-side {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--vscode-input-border);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.plan-compare-side-title {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--vscode-textCodeBlock-background);
+    border-bottom: 1px solid var(--vscode-input-border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.plan-compare-side .query-plan-container {
+    flex: 1 1 auto;
+    min-height: 320px;
+    max-height: 520px;
+    overflow: auto;
+}
+
+/* Differing operators in the Compare diagrams: orange when changed, red when
+   present in only one plan. The outline beats .qp-node's own border !important. */
+.query-plan-container .qp-node.qp-compare-diff {
+    outline: 2px solid var(--vscode-editorWarning-foreground, #cca700) !important;
+    outline-offset: 1px;
+}
+
+.query-plan-container .qp-node.qp-compare-only {
+    outline: 2px solid var(--vscode-errorForeground, #f48771) !important;
+    outline-offset: 1px;
+}
+
 .plan-subpane {
     flex: 1 1 auto;
     min-height: 0;
