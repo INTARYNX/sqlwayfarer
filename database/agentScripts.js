@@ -541,12 +541,17 @@ function buildAgentScript(action, database, params, context) {
         case 'JOB20': {
             const args = [arg('job_name', literal(required(p.jobName, 'Job')))];
             const oldest = text(p.oldestDate);
+            let declaration = '';
             if (oldest) {
                 const parsed = parseAgentDatetime(oldest, 'From');
-                args.push(arg('oldest_date', 'CONVERT(datetime, ' + literal(parsed.iso) + ', 126)'));
+                // EXEC takes only a constant or a variable as a parameter value:
+                // the date goes through a variable declared in the same batch.
+                declaration = 'DECLARE @oldest_date datetime;\n'
+                    + 'SET @oldest_date = CONVERT(datetime, ' + literal(parsed.iso) + ', 126);\n';
+                args.push(arg('oldest_date', '@oldest_date'));
             }
             return header(action) + (oldest ? '' : '-- No date: the whole history of this job is purged.\n')
-                + procCall('msdb.dbo.sp_purge_jobhistory', args) + '\n';
+                + declaration + procCall('msdb.dbo.sp_purge_jobhistory', args) + '\n';
         }
         case 'JOB21': {
             const operation = choice(p.operation, 'Operation', ['ADD', 'DELETE', 'APPLY', 'REMOVE'], 'ADD');
