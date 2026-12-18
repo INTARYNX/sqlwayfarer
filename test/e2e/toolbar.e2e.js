@@ -11,7 +11,10 @@ suite('e2e: the top bar stays on one line', function () {
 	});
 	suiteTeardown(async () => { if (browser) await browser.close(); });
 
-	const WIDTHS = [800, 900, 1000, 1100, 1280, 1440, 1920];
+	const WIDTHS = [800, 900, 1000, 1100, 1200, 1280, 1341, 1440, 1501, 1600, 1920];
+	// The bar is measured with the font of the theme, and with a font as wide as those of
+	// Linux: a bar that only fits with the fonts of Windows overlaps elsewhere.
+	const FONTS = { '': null, ', wide font': 'Verdana, "DejaVu Sans", sans-serif' };
 	// From this width on the bar is one line; under it, the actions may go to a second line, whole.
 	const SINGLE_LINE_FROM = { 'Query tab': 800, 'Query tab, schema from another connection': 1100, 'Explorer tab': 800 };
 
@@ -28,10 +31,11 @@ suite('e2e: the top bar stays on one line', function () {
 	};
 
 	for (const [name, setup] of Object.entries(SITUATIONS)) {
-		test(`${name}: one line from ${SINGLE_LINE_FROM[name]}px, never overlapping or cut`, async () => {
+		for (const [suffix, font] of Object.entries(FONTS)) test(`${name}${suffix}: one line from ${SINGLE_LINE_FROM[name]}px, never overlapping or cut`, async () => {
 			const check = checker();
 			for (const width of WIDTHS) {
 				const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width, height: 420 });
+				if (font) await p.addStyleTag({ content: `body, button, select, input, label { font-family: ${font} !important; }` });
 				const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(60); };
 				await post({ command: 'connectionStatus', success: true, message: 'ok' });
 				await post({ command: 'databasesLoaded', databases: ['AdventureWorks'], currentDatabase: 'AdventureWorks' });

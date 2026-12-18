@@ -4287,6 +4287,10 @@ table.fp-cols .fp-center { text-align: center; }
         padding: 4px 4px;
     }
 
+    .app-toolbar {
+        gap: 4px;
+    }
+
     .header-actions,
     .toolbar-actions {
         gap: 2px;
@@ -4294,7 +4298,7 @@ table.fp-cols .fp-center { text-align: center; }
 }
 
 /* The tabs themselves tighten (buttons, name of the query) when the bar is full:
-   at 960px and under, and up to 1340px with the schema read from another connection. */
+   at 960px and under, and up to 1600px with the schema read from another connection. */
 @media (min-width: 769px) and (max-width: 960px) {
     .tab-nav .tab-icon-button {
         padding-left: 6px;
@@ -4308,8 +4312,8 @@ table.fp-cols .fp-center { text-align: center; }
 
 @media (min-width: 769px) and (max-width: 860px) {
     .tab-nav .tab-button {
-        padding-left: 6px;
-        padding-right: 6px;
+        padding-left: 4px;
+        padding-right: 4px;
     }
 
     #queryActiveTabLabel {
@@ -4317,7 +4321,7 @@ table.fp-cols .fp-center { text-align: center; }
     }
 }
 
-@media (min-width: 769px) and (max-width: 1340px) {
+@media (min-width: 769px) and (max-width: 1600px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-nav .tab-icon-button {
         padding-left: 6px;
         padding-right: 6px;
@@ -4765,21 +4769,22 @@ table.fp-cols .fp-center { text-align: center; }
 }
 
 /* With the schema read from another connection (two more selects) the bar is
-   fuller: the label of the tab goes up to 1500px, the labels of the query
-   options up to 1340px, and the gaps tighten a little from 1100px. */
-@media (min-width: 769px) and (max-width: 1500px) {
+   fuller: the labels of these two tabs go at every width, the labels of the query
+   options up to 1600px, and the gaps tighten a little from 1100px. The margins
+   leave room for fonts wider than the ones of Windows. */
+@media (min-width: 769px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .tab-button-label,
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .tab-button-label { display: none; }
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .codicon,
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .codicon { margin-right: 0; }
 }
 
-@media (min-width: 1181px) and (max-width: 1420px) {
+@media (min-width: 1181px) and (max-width: 1600px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) .query-option-label,
     .app-toolbar:has(.schema-source-inline:not([hidden])) #explorerActiveTabLabel { display: none; }
 }
 
-@media (min-width: 1100px) and (max-width: 1180px) {
+@media (min-width: 1100px) and (max-width: 1240px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) { gap: 4px 8px; --select-min: 56px; }
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"],
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] { padding-left: 6px; padding-right: 6px; }
