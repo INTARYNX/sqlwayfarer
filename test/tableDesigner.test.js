@@ -144,6 +144,9 @@ suite('tableDesigner: CREATE TABLE', () => {
 			'-- Database: Demo   Generated: 2026-12-18 10:00:00 UTC',
 			'-- 4 statement(s)',
 			'',
+			'BEGIN TRY',
+			'    BEGIN TRANSACTION;',
+			'',
 			'CREATE TABLE [dbo].[Orders] (',
 			'    [Id] int IDENTITY(1,1) NOT NULL,',
 			'    [CustomerId] int NOT NULL,',
@@ -158,6 +161,13 @@ suite('tableDesigner: CREATE TABLE', () => {
 			'CREATE UNIQUE INDEX [UQ_Orders_Code] ON [dbo].[Orders] ([Code]);',
 			'',
 			'ALTER TABLE [dbo].[Orders] ADD CONSTRAINT [FK_Orders_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers] ([Id]) ON DELETE CASCADE;',
+			'',
+			'    COMMIT TRANSACTION;',
+			'END TRY',
+			'BEGIN CATCH',
+			'    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;',
+			'    THROW;',
+			'END CATCH;',
 			''
 		].join('\n'));
 	});
@@ -250,11 +260,14 @@ suite('tableDesigner: ALTER TABLE', () => {
 
 	test('drops, renames, alters, adds, then creates keys and indexes in a safe order', () => {
 		const built = buildAlterTableScript(originalItems(), alterDesign(), { database: 'Demo', now: NOW });
-		assert.strictEqual(built.steps, 10);
+		assert.strictEqual(built.steps, 12);
 		assert.strictEqual(built.script, [
 			'-- SQL Wayfarer: alter table dbo.Items',
 			'-- Database: Demo   Generated: 2026-12-18 10:00:00 UTC',
-			'-- 10 statement(s)',
+			'-- 12 statement(s)',
+			'',
+			'BEGIN TRY',
+			'    BEGIN TRANSACTION;',
 			'',
 			'ALTER TABLE [dbo].[Items] DROP CONSTRAINT [FK_Items_Parent];',
 			'',
@@ -266,15 +279,26 @@ suite('tableDesigner: ALTER TABLE', () => {
 			'',
 			"EXEC sp_rename N'[dbo].[Items].[Name]', N'Title', N'COLUMN';",
 			'',
+			'DROP INDEX [IX_Items_Name] ON [dbo].[Items];',
+			'',
 			'ALTER TABLE [dbo].[Items] ALTER COLUMN [Title] nvarchar(100) NOT NULL;',
 			'',
 			'ALTER TABLE [dbo].[Items] ADD [CreatedAt] datetime2(7) NOT NULL DEFAULT (GETDATE());',
 			'',
 			'ALTER TABLE [dbo].[Items] ADD DEFAULT (10.00) FOR [Price];',
 			'',
+			'CREATE INDEX [IX_Items_Name] ON [dbo].[Items] ([Title]);',
+			'',
 			'CREATE INDEX [IX_Items_Title_CreatedAt] ON [dbo].[Items] ([Title], [CreatedAt]);',
 			'',
 			'ALTER TABLE [dbo].[Items] ADD CONSTRAINT [FK_Items_ParentType] FOREIGN KEY ([Disc]) REFERENCES [dbo].[ParentType] ([Code]);',
+			'',
+			'    COMMIT TRANSACTION;',
+			'END TRY',
+			'BEGIN CATCH',
+			'    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;',
+			'    THROW;',
+			'END CATCH;',
 			''
 		].join('\n'));
 	});
@@ -310,7 +334,17 @@ suite('tableDesigner: ALTER TABLE', () => {
 			'-- Generated: 2026-12-18 10:00:00 UTC',
 			'-- 1 statement(s)',
 			'',
+			'BEGIN TRY',
+			'    BEGIN TRANSACTION;',
+			'',
 			'ALTER TABLE [dbo].[Items] ADD CONSTRAINT [PK_Items] PRIMARY KEY ([Id]);',
+			'',
+			'    COMMIT TRANSACTION;',
+			'END TRY',
+			'BEGIN CATCH',
+			'    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;',
+			'    THROW;',
+			'END CATCH;',
 			''
 		].join('\n'));
 

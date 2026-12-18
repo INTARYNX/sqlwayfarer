@@ -481,7 +481,10 @@ function header(kind, schema, name, database, steps, now) {
 }
 
 function finishScript(kind, schema, name, database, statements, now) {
-    const script = `${header(kind, schema, name, database, statements.length, now)}\n\n${statements.join('\n\n')}\n`;
+    // The script runs in a transaction: a statement that fails leaves the
+    // table as it was, instead of half changed.
+    const body = statements.join('\n\n');
+    const script = `${header(kind, schema, name, database, statements.length, now)}\n\nBEGIN TRY\n    BEGIN TRANSACTION;\n\n${body}\n\n    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH;\n`;
     return { script, steps: statements.length, schema, name };
 }
 
@@ -725,6 +728,24 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     const foreignKeys = normalizeForeignKeys(design.foreignKeys, desired, constraintNames, name, label);
     const checks = normalizeChecks(design.checks, name, constraintNames, label);
 
+    // The columns whose type or nullability changes: the server refuses the
+    // ALTER COLUMN while a key, an index or a foreign key uses them. Those
+    // are dropped before the change and created again after it.
+    const altered = desired
+        .filter(column => column.alterNeeded && column.original)
+        .map(column => String(column.original.name).toLowerCase());
+    const usesAlteredColumn = names => (names || []).some(name => altered.includes(String(name).toLowerCase()));
+    const blockedIndexes = keptIndexes.filter(ix => usesAlteredColumn(ix.columns));
+    const blockedForeignKeys = keptForeignKeys.filter(fk => usesAlteredColumn(fk.columns));
+    const primaryKeyBlocked = !!original.primaryKey && usesAlteredColumn(original.primaryKey.columns);
+
+    // A column that was renamed keeps its place in the indexes and the foreign
+    // keys: they are created again with the new name.
+    const renamedColumns = new Map(desired
+        .filter(column => column.renameNeeded && column.original)
+        .map(column => [String(column.original.name).toLowerCase(), column.name]));
+    const columnName = name => renamedColumns.get(String(name).toLowerCase()) || name;
+
     const statements = [];
 
     // 1. Constraints and indexes that were removed or must make way.
@@ -751,8 +772,10 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(column.defaultName)};`);
     }
 
-    // 3. The primary key, when its columns changed (a rename counts as a change).
-    if (pkChanged && original.primaryKey) {
+    // 3. The primary key, when its columns changed (a rename counts as a change),
+    //    or when a column of it changes: the server refuses the ALTER COLUMN
+    //    while the key is there.
+    if ((pkChanged || primaryKeyBlocked) && original.primaryKey) {
         statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(original.primaryKey.name)};`);
     }
 
@@ -779,6 +802,14 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
 
     // 6. Altered columns and new ones.
+    // The indexes and the foreign keys that use a column whose type changes
+    // are dropped first: the server refuses the ALTER COLUMN while they are
+    // there (Msg 5074, Msg 4922).
+    for (const ix of blockedIndexes) {
+        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(ix.name)};`);
+        else statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`);
+    }
+    for (const fk of blockedForeignKeys) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(fk.name)};`);
     for (const column of desired) {
         if (column.alterNeeded) {
             statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${column.canonicalType} ${column.nullable ? 'NULL' : 'NOT NULL'};`);
@@ -796,8 +827,23 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
 
     // 8. The new primary key, then indexes and foreign keys.
-    if (pkChanged && desiredPkColumns.length > 0) {
+    if ((pkChanged || primaryKeyBlocked) && desiredPkColumns.length > 0) {
         statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(pkName)} PRIMARY KEY (${desiredPkColumns.map(q).join(', ')});`);
+    } else if (primaryKeyBlocked && original.primaryKey) {
+        statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(original.primaryKey.name)} PRIMARY KEY (${originalPkColumns.map(q).join(', ')});`);
+    }
+    // The indexes and the foreign keys that were dropped for the altered
+    // columns come back, once the columns are changed.
+    for (const ix of blockedIndexes) {
+        const cols = ix.columns.map(columnName);
+        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(ix.name)} UNIQUE (${cols.map(q).join(', ')});`);
+        else statements.push(`CREATE ${ix.unique ? 'UNIQUE ' : ''}INDEX ${q(ix.name)} ON ${label} (${cols.map(q).join(', ')});`);
+    }
+    for (const fk of blockedForeignKeys) {
+        let sql = `ALTER TABLE ${label} ADD CONSTRAINT ${q(fk.name)} FOREIGN KEY (${fk.columns.map(columnName).map(q).join(', ')}) REFERENCES ${q(fk.refSchema)}.${q(fk.refTable)} (${fk.refColumns.map(q).join(', ')})`;
+        if (fk.onDelete && fk.onDelete !== 'NO ACTION') sql += ` ON DELETE ${fk.onDelete}`;
+        if (fk.onUpdate && fk.onUpdate !== 'NO ACTION') sql += ` ON UPDATE ${fk.onUpdate}`;
+        statements.push(`${sql};`);
     }
     for (const ix of indexes) statements.push(ix.sql);
     for (const fk of foreignKeys) statements.push(fk.sql);
