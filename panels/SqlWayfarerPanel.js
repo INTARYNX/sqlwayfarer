@@ -733,6 +733,7 @@ class SqlWayfarerPanel {
             case 'exportDataDictionary':        await this._export.handleExportDataDictionary(message.database, message.full); break;
             case 'exportCsv':                   await this._export.handleExportCsv(message.csv, message.defaultName); break;
             case 'exportJson':                  await this._export.handleExportJson(message.json, message.defaultName); break;
+            case 'exportResultFile':            await this._export.handleExportResultFile(message.content, message.defaultName, message.format, message.extension, message.bom); break;
 
             default:
                 console.warn(`Unknown command: ${message.command}`);

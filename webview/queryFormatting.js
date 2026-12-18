@@ -124,6 +124,134 @@ class QueryFormattingMethods {
         if (typeof value === 'object') return JSON.stringify(value);
         return String(value);
     }
+    // === Export formats beyond CSV and JSON ===
+
+    static xmlEscape(value) {
+        return String(value).replace(/[&<>"']/g, ch => (
+            { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[ch]
+        ));
+    }
+
+    static plainCell(value, type) {
+        if (value === null || value === undefined) return '';
+        value = QueryManager.narrowTemporal(value, type);
+        if (value instanceof Date) return value.toISOString();
+        if (typeof value === 'object') return JSON.stringify(value);
+        return String(value);
+    }
+
+    // A GitHub-flavoured Markdown table: pipes escaped, newlines as <br>.
+    static toMarkdown(set) {
+        const types = QueryManager.typesByColumn(set);
+        const cell = (value, type) => QueryManager.plainCell(value, type)
+            .replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>');
+        const header = '| ' + set.columns.map(col => cell(col)).join(' | ') + ' |';
+        const divider = '| ' + set.columns.map(() => '---').join(' | ') + ' |';
+        const rows = set.rows.map(row => '| ' + set.columns.map(col => cell(row[col], types[col])).join(' | ') + ' |');
+        return [header, divider, ...rows].join('\n');
+    }
+
+    // One <row> per row, one <column name="..."> per value (column names are
+    // not necessarily valid XML element names), null values marked explicitly.
+    static toXml(set) {
+        const types = QueryManager.typesByColumn(set);
+        const esc = QueryManager.xmlEscape;
+        const lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<result>'];
+        for (const row of set.rows) {
+            lines.push('  <row>');
+            for (const col of set.columns) {
+                const value = row[col];
+                if (value === null || value === undefined) {
+                    lines.push('    <column name="' + esc(col) + '" null="true"/>');
+                } else {
+                    lines.push('    <column name="' + esc(col) + '">' + esc(QueryManager.plainCell(value, types[col])) + '</column>');
+                }
+            }
+            lines.push('  </row>');
+        }
+        lines.push('</result>');
+        return lines.join('\n');
+    }
+
+    // Plain text, tab separated with a header line.
+    static toText(set) {
+        return QueryManager.toDelimited(set, '\t');
+    }
+
+    // A SpreadsheetML 2003 workbook - what Excel and LibreOffice open without
+    // needing a ZIP container (no dependency for a real .xlsx writer).
+    static toExcelXml(set) {
+        const types = QueryManager.typesByColumn(set);
+        const esc = QueryManager.xmlEscape;
+        const numberText = /^-?\d+(?:\.\d+)?$/;
+        const cell = (value, type) => {
+            if (value === null || value === undefined) return '<Cell/>';
+            const narrow = QueryManager.narrowTemporal(value, type);
+            const isNumeric = (typeof narrow === 'number' && Number.isFinite(narrow))
+                || (type && type.kind === 'number' && typeof narrow === 'string'
+                    && numberText.test(narrow.trim()) && narrow.trim().length <= 15);
+            if (isNumeric) return '<Cell><Data ss:Type="Number">' + esc(narrow) + '</Data></Cell>';
+            const text = narrow instanceof Date ? narrow.toISOString()
+                : (typeof narrow === 'object' ? JSON.stringify(narrow) : String(narrow));
+            return '<Cell><Data ss:Type="String">' + esc(text) + '</Data></Cell>';
+        };
+        const lines = [
+            '<?xml version="1.0"?>',
+            '<?mso-application progid="Excel.Sheet"?>',
+            '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"',
+            ' xmlns:o="urn:schemas-microsoft-com:office:office"',
+            ' xmlns:x="urn:schemas-microsoft-com:office:excel"',
+            ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">',
+            '<Styles><Style ss:ID="header"><Font ss:Bold="1"/></Style></Styles>',
+            '<Worksheet ss:Name="Results"><Table>',
+            '<Row>' + set.columns.map(col => '<Cell ss:StyleID="header"><Data ss:Type="String">' + esc(col) + '</Data></Cell>').join('') + '</Row>'
+        ];
+        for (const row of set.rows) {
+            lines.push('<Row>' + set.columns.map(col => cell(row[col], types[col])).join('') + '</Row>');
+        }
+        lines.push('</Table></Worksheet></Workbook>');
+        return lines.join('\n');
+    }
+
+    // Indented text for the cell viewer: JSON is pretty-printed, the rest stays as-is.
+    static prettifyCellValue(value) {
+        if (value === null || value === undefined) return '';
+        const text = typeof value === 'string' ? value : (typeof value === 'object' ? JSON.stringify(value) : String(value));
+        const trimmed = text.trim();
+        if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+            try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch { /* not JSON */ }
+        }
+        return text;
+    }
+
+    // Count, sum, average, minimum and maximum of the numeric values in a selection.
+    static summarizeSelection(values) {
+        let cells = 0;
+        let numericCount = 0;
+        let sum = 0;
+        let min = Infinity;
+        let max = -Infinity;
+        for (const raw of values || []) {
+            cells++;
+            if (raw === null || raw === undefined || raw === '') continue;
+            const n = typeof raw === 'number' ? raw
+                : (typeof raw === 'string' && raw.trim() !== '' && Number.isFinite(Number(raw)) ? Number(raw) : NaN);
+            if (!Number.isFinite(n)) continue;
+            numericCount++;
+            sum += n;
+            if (n < min) min = n;
+            if (n > max) max = n;
+        }
+        return {
+            cells,
+            numericCount,
+            sum,
+            average: numericCount ? sum / numericCount : null,
+            min: numericCount ? min : null,
+            max: numericCount ? max : null
+        };
+    }
+
 }
 
 if (typeof module !== 'undefined' && module.exports) {

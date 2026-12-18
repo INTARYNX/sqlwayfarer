@@ -44,6 +44,11 @@ class ExportHandlers {
         return this._saveText(json, defaultName, 'JSON', 'json', false);
     }
 
+    // Any other text export from a result set: Markdown, XML, text, Excel's SpreadsheetML.
+    handleExportResultFile(content, defaultName, format, extension, bom) {
+        return this._saveText(content, defaultName, format || 'Text', extension || 'txt', bom === true);
+    }
+
     async handleExportDataDictionary(database, full = false) {
         if (!database) {
             this._post({ command: 'dataDictionaryExported', success: false, message: 'No database selected.' });

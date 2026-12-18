@@ -82,6 +82,29 @@ class QueryResultsMethods {
         });
     }
 
+    exportResultSetFile(set, index, format) {
+        const suffix = this.lastResultSets.length > 1 ? `-${index + 1}` : '';
+        const specs = {
+            md:  { format: 'Markdown', ext: 'md',  bom: false, text: () => QueryManager.toMarkdown(set) },
+            xml: { format: 'XML',      ext: 'xml', bom: false, text: () => QueryManager.toXml(set) },
+            txt: { format: 'Text',     ext: 'txt', bom: true,  text: () => QueryManager.toText(set) },
+            xls: { format: 'Excel',    ext: 'xls', bom: false, text: () => QueryManager.toExcelXml(set) }
+        };
+        const spec = specs[format];
+        if (!spec) return;
+        this._pendingCsvTruncation = set.rows.length < set.totalRows
+            ? { shown: set.rows.length, total: set.totalRows }
+            : null;
+        vscode.postMessage({
+            command: 'exportResultFile',
+            content: spec.text(),
+            defaultName: `query-results${suffix}.${spec.ext}`,
+            format: spec.format,
+            extension: spec.ext,
+            bom: spec.bom
+        });
+    }
+
     onCsvExported(message) {
         const truncation = this._pendingCsvTruncation;
         this._pendingCsvTruncation = null;
@@ -586,13 +609,26 @@ class QueryResultsMethods {
     }
 
     buildResultSetActionsHtml(set, index) {
+        const state = this._gridState[index] || {};
+        const hiddenCount = (state.hiddenCols || []).length;
         return `<div class="result-set-actions">`
             + `<span class="rs-label">${set.totalRows} row(s)</span>`
             + `<input type="text" class="rs-filter" data-rs-filter="${index}" placeholder="Filter rows…" spellcheck="false">`
+            + `<span class="rs-selection-summary" data-rs-summary="${index}"></span>`
             + `<span class="rs-spacer"></span>`
+            + (hiddenCount > 0
+                ? `<button data-rs-action="showColumns" data-rs-index="${index}" title="Show the hidden columns again"><i class="codicon codicon-eye"></i> Show ${hiddenCount} hidden</button>`
+                : '')
             + `<button data-rs-action="copy" data-rs-index="${index}" title="Copy to clipboard (tab-separated, pastes into Excel)"><i class="codicon codicon-copy"></i> Copy</button>`
             + `<button data-rs-action="csv" data-rs-index="${index}" title="Export this result set as a CSV file"><i class="codicon codicon-desktop-download"></i> CSV</button>`
             + `<button data-rs-action="json" data-rs-index="${index}" title="Export this result set as a JSON file (an array of objects)"><i class="codicon codicon-json"></i> JSON</button>`
+            + `<select class="rs-export-more" data-rs-export-format="${index}" title="Export this result set in another format" aria-label="More export formats">`
+            + '<option value="">More formats…</option>'
+            + '<option value="md">Markdown (.md)</option>'
+            + '<option value="xml">XML (.xml)</option>'
+            + '<option value="txt">Text (.txt)</option>'
+            + '<option value="xls">Excel (.xls)</option>'
+            + '</select>'
             + `<button data-rs-action="columns" data-rs-index="${index}" title="List the column names (one per line, to copy)" aria-label="List the column names"><i class="codicon codicon-symbol-field"></i></button>`
             + `<button data-rs-action="temp" data-rs-index="${index}" title="Script this result set as CREATE TABLE #Results + INSERT, in a new query tab"><i class="codicon codicon-table"></i> #Temp</button>`
             + `</div>`
@@ -611,35 +647,69 @@ class QueryResultsMethods {
         }
 
         const state = this._gridState[index] || {};
+        const hidden = new Set(state.hiddenCols || []);
+        const visibleColumns = columns.filter(col => !hidden.has(col));
+        if (visibleColumns.length === 0) {
+            return '<p class="placeholder-text">Every column is hidden. Use "Show hidden" above to bring them back.</p>';
+        }
         // Only a prefix of the rows is drawn - see MAX_RENDERED_ROWS.
         const limit = state.limit || QueryManager.MAX_RENDERED_ROWS;
         const drawn = rows.length > limit ? rows.slice(0, limit) : rows;
 
         // A column of numbers (and NULLs): tabular figures, left-aligned as the SQL Server tools do.
         const types = state.types || {};
-        const numeric = new Set(columns.filter(col => (types[col] && types[col].kind === 'number')
+        const numeric = new Set(visibleColumns.filter(col => (types[col] && types[col].kind === 'number')
             || (drawn.some(row => typeof row[col] === 'number')
                 && drawn.every(row => row[col] === null || row[col] === undefined || typeof row[col] === 'number'))));
 
         // Once a column was resized every column has a width and the table lays out by them.
         const widths = state.widths || null;
+        const frozenCount = Math.min(Number(state.frozenCount) || 0, visibleColumns.length);
+        const frozenLeft = {};
+        let left = 0;
+        visibleColumns.forEach(col => {
+            frozenLeft[col] = left;
+            left += widths ? (widths[col] || QueryManager.DEFAULT_COLUMN_WIDTH) : QueryManager.DEFAULT_COLUMN_WIDTH;
+        });
+        const selection = state.selection || null;
+        const selBounds = (() => {
+            if (!selection) return null;
+            const a = visibleColumns.indexOf(selection.anchorCol);
+            const b = visibleColumns.indexOf(selection.focusCol);
+            if (a === -1 || b === -1) return null;
+            return {
+                rowMin: Math.min(selection.anchorRow, selection.focusRow),
+                rowMax: Math.max(selection.anchorRow, selection.focusRow),
+                colMin: Math.min(a, b),
+                colMax: Math.max(a, b)
+            };
+        })();
+
         let html = widths
-            ? `<table class="rs-fixed" style="width:${QueryManager.tableWidthStyle(columns, widths)}">${QueryManager.colgroupHtml(columns, widths)}<thead><tr>`
+            ? `<table class="rs-fixed" style="width:${QueryManager.tableWidthStyle(visibleColumns, widths)}">${QueryManager.colgroupHtml(visibleColumns, widths)}<thead><tr>`
             : '<table><thead><tr>';
-        columns.forEach(col => {
+        visibleColumns.forEach((col, i) => {
             const sorted = state.sortCol === col;
             const arrow = sorted ? ` <i class="codicon codicon-arrow-${state.sortDir === 1 ? 'up' : 'down'}"></i>` : '';
+            const frozen = i < frozenCount;
+            const frozenStyle = frozen ? ` style="left:${frozenLeft[col]}px"` : '';
             html += `<th data-sort-col="${this.escapeHtml(col)}" data-rs-index="${index}" `
-                + `class="rs-sortable${sorted ? ' sorted' : ''}${numeric.has(col) ? ' rs-num' : ''}" title="Click to sort">${this.escapeHtml(col)}${arrow}<span class="rs-resizer" title="Drag to resize, double-click to reset"></span></th>`;
+                + `class="rs-sortable${sorted ? ' sorted' : ''}${numeric.has(col) ? ' rs-num' : ''}${frozen ? ' rs-frozen' : ''}"${frozenStyle} title="Click to sort. Right-click to freeze or hide this column.">${this.escapeHtml(col)}${arrow}<span class="rs-resizer" title="Drag to resize, double-click to reset"></span></th>`;
         });
         html += (widths ? '<th class="rs-filler"></th>' : '') + '</tr></thead><tbody>';
 
-        drawn.forEach(row => {
+        drawn.forEach((row, rowIndex) => {
             html += '<tr>';
-            columns.forEach(col => {
+            visibleColumns.forEach((col, colIndex) => {
                 const isNull = row[col] === null || row[col] === undefined;
-                const classes = (numeric.has(col) ? 'rs-num' : '') + (isNull ? ' rs-null' : '');
-                html += `<td${classes.trim() ? ` class="${classes.trim()}"` : ''}>${this.escapeHtml(this.formatValue(row[col], types[col]))}</td>`;
+                const classes = [];
+                if (numeric.has(col)) classes.push('rs-num');
+                if (isNull) classes.push('rs-null');
+                if (colIndex < frozenCount) classes.push('rs-frozen');
+                if (selBounds && rowIndex >= selBounds.rowMin && rowIndex <= selBounds.rowMax
+                    && colIndex >= selBounds.colMin && colIndex <= selBounds.colMax) classes.push('rs-selected');
+                const style = colIndex < frozenCount ? ` style="left:${frozenLeft[col]}px"` : '';
+                html += `<td${classes.length ? ` class="${classes.join(' ')}"` : ''}${style} data-row-index="${rowIndex}" data-col-name="${this.escapeHtml(col)}">${this.escapeHtml(this.formatValue(row[col], types[col]))}</td>`;
             });
             html += (widths ? '<td class="rs-filler"></td>' : '') + '</tr>';
         });
@@ -801,14 +871,18 @@ class QueryResultsMethods {
         if (!state) return;
         if (state.sortCol === column) state.sortDir *= -1;
         else { state.sortCol = column; state.sortDir = 1; }
+        state.selection = null;
         this.rerenderResultTable(index);
+        this.updateSelectionSummary(index);
     }
 
     filterResultSet(index, filterText) {
         const state = this._gridState[index];
         if (!state) return;
         state.filterText = filterText;
+        state.selection = null;
         this.rerenderResultTable(index);
+        this.updateSelectionSummary(index);
     }
 
     // Draws more rows of the grid (the next page, or all of them).
@@ -859,6 +933,302 @@ class QueryResultsMethods {
         });
         return `<div class="query-messages">${lines.join('')}</div>`;
     }
+    // === Cell selection: click, Shift+click and drag select a rectangle ===
+
+    beginCellSelection(index, row, col, extend) {
+        const state = this._gridState[index] || (this._gridState[index] = {});
+        if (extend && state.selection) {
+            state.selection = { ...state.selection, focusRow: row, focusCol: col };
+        } else {
+            state.selection = { anchorRow: row, anchorCol: col, focusRow: row, focusCol: col };
+        }
+        this.paintSelection(index);
+        this.updateSelectionSummary(index);
+    }
+
+    extendCellSelection(index, row, col) {
+        const state = this._gridState[index];
+        if (!state || !state.selection) return;
+        if (state.selection.focusRow === row && state.selection.focusCol === col) return;
+        state.selection = { ...state.selection, focusRow: row, focusCol: col };
+        this.paintSelection(index);
+        this.updateSelectionSummary(index);
+    }
+
+    paintSelection(index) {
+        const pane = this.resultsContainer.querySelector(`.rs-grid-pane[data-rs-pane="${index}"]`);
+        const set = this.lastResultSets[index];
+        if (!pane || !set) return;
+        pane.querySelectorAll('tbody td.rs-selected').forEach(td => td.classList.remove('rs-selected'));
+        const state = this._gridState[index] || {};
+        const sel = state.selection;
+        if (!sel) return;
+        const hidden = new Set(state.hiddenCols || []);
+        const visibleCols = set.columns.filter(col => !hidden.has(col));
+        const a = visibleCols.indexOf(sel.anchorCol);
+        const b = visibleCols.indexOf(sel.focusCol);
+        if (a === -1 || b === -1) return;
+        const rowMin = Math.min(sel.anchorRow, sel.focusRow);
+        const rowMax = Math.max(sel.anchorRow, sel.focusRow);
+        const colMin = Math.min(a, b);
+        const colMax = Math.max(a, b);
+        pane.querySelectorAll('tbody td[data-col-name]').forEach(td => {
+            const row = Number(td.dataset.rowIndex);
+            const col = visibleCols.indexOf(td.dataset.colName);
+            if (row >= rowMin && row <= rowMax && col >= colMin && col <= colMax) td.classList.add('rs-selected');
+        });
+    }
+
+    updateSelectionSummary(index) {
+        const el = this.resultsContainer.querySelector(`[data-rs-summary="${index}"]`);
+        if (!el) return;
+        const state = this._gridState[index] || {};
+        const set = this.lastResultSets[index];
+        const sel = state.selection;
+        if (!sel || !set) { el.textContent = ''; return; }
+        const hidden = new Set(state.hiddenCols || []);
+        const visibleCols = set.columns.filter(col => !hidden.has(col));
+        const a = visibleCols.indexOf(sel.anchorCol);
+        const b = visibleCols.indexOf(sel.focusCol);
+        if (a === -1 || b === -1) { el.textContent = ''; return; }
+        const rows = this.visibleRows(set, index);
+        const limit = state.limit || QueryManager.MAX_RENDERED_ROWS;
+        const drawnCount = Math.min(rows.length, limit);
+        const rowMin = Math.max(0, Math.min(sel.anchorRow, sel.focusRow));
+        const rowMax = Math.min(drawnCount - 1, Math.max(sel.anchorRow, sel.focusRow));
+        const colMin = Math.min(a, b);
+        const colMax = Math.max(a, b);
+        const values = [];
+        for (let r = rowMin; r <= rowMax; r++) {
+            const row = rows[r];
+            if (!row) continue;
+            for (let c = colMin; c <= colMax; c++) values.push(row[visibleCols[c]]);
+        }
+        const stats = QueryManager.summarizeSelection(values);
+        const fmt = n => String(Math.round(n * 1e6) / 1e6);
+        el.textContent = stats.numericCount > 0
+            ? `Selected: Count ${stats.numericCount} · Sum ${fmt(stats.sum)} · Avg ${fmt(stats.average)}`
+            : `Selected: ${stats.cells} cell(s)`;
+    }
+
+    // === Hide and freeze columns ===
+
+    hideColumn(index, column) {
+        const state = this._gridState[index];
+        if (!state) return;
+        state.hiddenCols = Array.isArray(state.hiddenCols) ? state.hiddenCols : [];
+        if (!state.hiddenCols.includes(column)) state.hiddenCols.push(column);
+        state.selection = null;
+        this.rerenderResultTable(index);
+        this.refreshResultActions(index);
+    }
+
+    showAllColumns(index) {
+        const state = this._gridState[index];
+        if (!state) return;
+        state.hiddenCols = [];
+        state.frozenCount = 0;
+        this.rerenderResultTable(index);
+        this.refreshResultActions(index);
+    }
+
+    freezeUpToColumn(index, column) {
+        const state = this._gridState[index] || (this._gridState[index] = {});
+        const set = this.lastResultSets[index];
+        if (!set) return;
+        const hidden = new Set(state.hiddenCols || []);
+        const visibleCols = set.columns.filter(col => !hidden.has(col));
+        const position = visibleCols.indexOf(column);
+        if (position === -1) return;
+        if (!state.widths) {
+            const pane = this.resultsContainer.querySelector(`.rs-grid-pane[data-rs-pane="${index}"]`);
+            const headers = pane ? [...pane.querySelectorAll('thead th[data-sort-col]')] : [];
+            if (headers.length > 0) {
+                state.widths = {};
+                headers.forEach(th => {
+                    state.widths[th.dataset.sortCol] = Math.round(th.getBoundingClientRect().width) || QueryManager.DEFAULT_COLUMN_WIDTH;
+                });
+            }
+        }
+        state.frozenCount = position + 1;
+        this.rerenderResultTable(index);
+        this.refreshResultActions(index);
+    }
+
+    unfreezeColumns(index) {
+        const state = this._gridState[index];
+        if (!state) return;
+        state.frozenCount = 0;
+        this.rerenderResultTable(index);
+        this.refreshResultActions(index);
+    }
+
+    // Rebuilds only the actions bar (after hid/show/freeze) while keeping the filter text.
+    refreshResultActions(index) {
+        const set = this.lastResultSets[index];
+        const pane = this.resultsContainer.querySelector(`.rs-grid-pane[data-rs-pane="${index}"]`);
+        if (!set || !pane) return;
+        const actions = [...pane.children].find(el => el.classList && el.classList.contains('result-set-actions'));
+        if (!actions) return;
+        const filterInput = actions.querySelector('input[data-rs-filter]');
+        const filterValue = filterInput ? filterInput.value : '';
+        const holder = document.createElement('div');
+        holder.innerHTML = this.buildResultSetActionsHtml(set, index);
+        const fresh = holder.firstElementChild;
+        if (!fresh) return;
+        const freshInput = fresh.querySelector('input[data-rs-filter]');
+        if (freshInput) freshInput.value = filterValue;
+        actions.replaceWith(fresh);
+        this.updateSelectionSummary(index);
+    }
+
+    // Right-click on a header: freeze/hide columns. Right-click on a cell: view or copy its value.
+    openResultsContextMenu(event) {
+        const th = event.target.closest && event.target.closest('th[data-sort-col]');
+        const td = event.target.closest && event.target.closest('td[data-col-name]');
+        if (!th && !td) return;
+        event.preventDefault();
+        if (!window.explorerManager || typeof window.explorerManager._openPopupMenu !== 'function') return;
+        const at = { x: event.clientX, y: event.clientY };
+        if (th) {
+            const index = Number(th.dataset.rsIndex);
+            const column = th.dataset.sortCol;
+            const set = this.lastResultSets[index];
+            if (!set) return;
+            const state = this._gridState[index] || {};
+            const hidden = state.hiddenCols || [];
+            const visibleCols = set.columns.filter(col => !hidden.includes(col));
+            const position = visibleCols.indexOf(column);
+            const frozenCount = state.frozenCount || 0;
+            const items = [];
+            if (position !== -1 && frozenCount < position + 1) {
+                items.push({ label: 'Freeze up to this column', onClick: () => this.freezeUpToColumn(index, column) });
+            }
+            if (frozenCount > 0) {
+                items.push({ label: 'Unfreeze columns', onClick: () => this.unfreezeColumns(index) });
+            }
+            items.push({ label: 'Hide this column', onClick: () => this.hideColumn(index, column) });
+            if (hidden.length > 0) {
+                items.push({ label: `Show all columns (${hidden.length} hidden)`, onClick: () => this.showAllColumns(index) });
+            }
+            window.explorerManager._openPopupMenu(th, items, { at });
+            return;
+        }
+        const pane = td.closest('.rs-grid-pane');
+        const index = Number(pane ? pane.dataset.rsPane : -1);
+        const set = this.lastResultSets[index];
+        if (!set) return;
+        const rowIndex = Number(td.dataset.rowIndex);
+        const colName = td.dataset.colName;
+        const rows = this.visibleRows(set, index);
+        const row = rows[rowIndex];
+        if (!row) return;
+        const rawValue = row[colName];
+        const state = this._gridState[index] || {};
+        const type = state.types && state.types[colName];
+        const display = this.formatValue(rawValue, type);
+        window.explorerManager._openPopupMenu(td, [
+            { label: 'View value…', onClick: () => this.showCellViewer(colName, rawValue, type) },
+            {
+                label: 'Copy value',
+                onClick: () => navigator.clipboard.writeText(display).then(
+                    () => this.setStatus('Cell copied to clipboard.', 'success'),
+                    () => this.setStatus('Copy to clipboard failed.', 'error')
+                )
+            }
+        ], { at });
+    }
+
+    // === Cell viewer: one value in a modal, JSON pretty-printed ===
+
+    static prettifyXml(text) {
+        if (typeof DOMParser === 'undefined') return text;
+        try {
+            const doc = new DOMParser().parseFromString(text, 'application/xml');
+            if (!doc || doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) return text;
+            const lines = [];
+            const walk = (node, depth) => {
+                const pad = '  '.repeat(depth);
+                if (node.nodeType === 3) {
+                    const value = node.textContent.trim();
+                    if (value) lines.push(pad + value);
+                    return;
+                }
+                if (node.nodeType === 8) {
+                    lines.push(pad + '<!--' + node.textContent + '-->');
+                    return;
+                }
+                if (node.nodeType !== 1) return;
+                const attrs = [...node.attributes].map(a => ' ' + a.name + '="' + a.value + '"').join('');
+                const children = [...node.childNodes];
+                const hasElements = children.some(child => child.nodeType === 1);
+                if (!hasElements) {
+                    const value = node.textContent;
+                    if (value.length > 200 || value.includes('\n')) {
+                        lines.push(pad + '<' + node.tagName + attrs + '>');
+                        lines.push(value);
+                        lines.push(pad + '</' + node.tagName + '>');
+                    } else {
+                        lines.push(pad + '<' + node.tagName + attrs + '>' + value + '</' + node.tagName + '>');
+                    }
+                    return;
+                }
+                lines.push(pad + '<' + node.tagName + attrs + '>');
+                children.forEach(child => walk(child, depth + 1));
+                lines.push(pad + '</' + node.tagName + '>');
+            };
+            walk(doc.documentElement, 0);
+            return lines.join('\n');
+        } catch {
+            return text;
+        }
+    }
+
+    showCellViewer(columnName, rawValue, type) {
+        const byId = id => document.getElementById(id);
+        if (!this._cellViewerModal) {
+            const m = this._cellViewerModal = {
+                overlay: byId('cellViewerModalOverlay'),
+                title: byId('cellViewerModalTitle'),
+                meta: byId('cellViewerMeta'),
+                text: byId('cellViewerText'),
+                copy: byId('cellViewerCopyBtn')
+            };
+            if (!m.overlay || !m.text) return;
+            const close = () => m.overlay.classList.remove('visible');
+            const closeBtn = byId('cellViewerModalCloseBtn');
+            if (closeBtn) closeBtn.addEventListener('click', close);
+            m.overlay.addEventListener('click', e => { if (e.target === m.overlay) close(); });
+            document.addEventListener('keydown', e => {
+                if (e.key === 'Escape' && m.overlay.classList.contains('visible')) close();
+            });
+            m.copy.addEventListener('click', () => {
+                const selected = m.text.value.slice(m.text.selectionStart, m.text.selectionEnd) || m.text.value;
+                navigator.clipboard.writeText(selected).then(
+                    () => this.setStatus('Value copied to clipboard.', 'success'),
+                    () => this.setStatus('Copy to clipboard failed.', 'error')
+                );
+            });
+        }
+        const m = this._cellViewerModal;
+        if (rawValue === null || rawValue === undefined) {
+            m.text.value = 'NULL';
+        } else {
+            const text = typeof rawValue === 'string' ? rawValue : JSON.stringify(rawValue);
+            const trimmed = text.trim();
+            let formatted = QueryManager.prettifyCellValue(text);
+            if (trimmed.startsWith('<')) formatted = QueryManager.prettifyXml(text);
+            else if (formatted === text && !trimmed.startsWith('{') && !trimmed.startsWith('[')) formatted = this.formatValue(rawValue, type);
+            m.text.value = formatted;
+        }
+        if (m.title) m.title.textContent = `Value - ${columnName}`;
+        if (m.meta) m.meta.textContent = type && type.sql ? type.sql : '';
+        m.overlay.classList.add('visible');
+        m.text.focus();
+        m.text.select();
+        m.text.scrollTop = 0;
+    }
+
 }
 
 if (typeof module !== 'undefined' && module.exports) {

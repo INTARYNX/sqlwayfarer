@@ -2485,6 +2485,47 @@ body.vscode-high-contrast .qp-tt-header {
     font-size: 12px;
 }
 
+/* The selection summary beside the filter: Count / Sum / Avg of the selected cells. */
+.result-set-actions .rs-selection-summary {
+    font-weight: 600;
+    color: var(--vscode-descriptionForeground);
+    white-space: nowrap;
+}
+
+.result-set-actions .rs-export-more {
+    width: auto;
+    margin: 0;
+    padding: 2px 6px;
+    font-size: 12px;
+    color: var(--vscode-button-secondaryForeground);
+    background: var(--vscode-button-secondaryBackground);
+    border: 1px solid transparent;
+    border-radius: 2px;
+}
+
+/* Cells are selected by the grid itself (pointer drag); the browser text
+   selection would fight with the header sorting and the double-click copy. */
+.result-set-table-wrap td {
+    user-select: none;
+}
+
+.result-set-table-wrap td.rs-selected {
+    background: var(--vscode-editor-selectionBackground);
+}
+
+/* Frozen columns stay on the left while the grid scrolls sideways. */
+.result-set-table-wrap th.rs-frozen,
+.result-set-table-wrap td.rs-frozen {
+    position: sticky;
+    z-index: 1;
+    background: var(--vscode-editor-background);
+}
+
+.result-set-table-wrap th.rs-frozen {
+    z-index: 2;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+}
+
 /* Result grid: vertical separators too, so it reads as a grid. The cells are
    compact (the global 6px of padding is for the tables of the inspector). */
 .result-set-table-wrap th,
@@ -3349,6 +3390,13 @@ table.fp-cols .fp-center { text-align: center; }
 .modal-dialog.modal-dialog-result-columns {
     max-width: 440px;
     max-height: 80vh;
+}
+
+.modal-dialog.modal-dialog-cell-viewer {
+    max-width: 760px;
+}
+.cell-viewer-modal-overlay .result-columns-text {
+    min-height: 220px;
 }
 
 .result-columns-toolbar {

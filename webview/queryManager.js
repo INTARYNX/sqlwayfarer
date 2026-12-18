@@ -171,7 +171,8 @@ class QueryManager {
             else if (action === 'temp') this.scriptAsTempTable(set, index);
             else if (action === 'columns') this.showColumnNames(set);
             else if (action === 'more') this.showMoreRows(index, button.dataset.rsAll === '1');
-            else this.exportResultSetCsv(set, index);
+            else if (action === 'showColumns') this.showAllColumns(index);
+            else if (action === 'csv') this.exportResultSetCsv(set, index);
         });
 
         // Double-click a cell: its value goes to the clipboard.
@@ -195,6 +196,44 @@ class QueryManager {
             if (!input) return;
             this.filterResultSet(Number(input.dataset.rsFilter), input.value);
         });
+
+        // Another export format chosen from the "More formats..." menu.
+        this.resultsContainer.addEventListener('change', (e) => {
+            const select = e.target.closest('select[data-rs-export-format]');
+            if (!select) return;
+            const index = Number(select.dataset.rsExportFormat);
+            const format = select.value;
+            select.value = '';
+            const set = this.lastResultSets[index];
+            if (set && format) this.exportResultSetFile(set, index, format);
+        });
+
+        // Right-click: freeze/hide a column, or view/copy a cell value.
+        this.resultsContainer.addEventListener('contextmenu', (e) => this.openResultsContextMenu(e));
+
+        // Cell selection: click, Shift+click or drag a rectangle; the actions
+        // bar shows Count, Sum and Avg of the numeric cells selected.
+        this.resultsContainer.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            if (e.target.closest('.rs-resizer, button, input, select, th')) return;
+            const td = e.target.closest('td[data-col-name]');
+            const pane = td && td.closest('.rs-grid-pane');
+            if (!td || !pane) return;
+            const index = Number(pane.dataset.rsPane);
+            const row = Number(td.dataset.rowIndex);
+            if (!Number.isFinite(row)) return;
+            this._cellDrag = { index };
+            this.beginCellSelection(index, row, td.dataset.colName, e.shiftKey);
+        });
+        this.resultsContainer.addEventListener('pointermove', (e) => {
+            if (!this._cellDrag) return;
+            const td = e.target.closest ? e.target.closest('td[data-col-name]') : null;
+            const pane = td && td.closest('.rs-grid-pane');
+            if (!td || !pane || Number(pane.dataset.rsPane) !== this._cellDrag.index) return;
+            const row = Number(td.dataset.rowIndex);
+            if (Number.isFinite(row)) this.extendCellSelection(this._cellDrag.index, row, td.dataset.colName);
+        });
+        document.addEventListener('pointerup', () => { this._cellDrag = null; });
     }
 
     // Double-click on an object name: a menu instead of jumping straight to the
