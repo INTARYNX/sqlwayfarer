@@ -386,6 +386,26 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
             const server = literal(required(p.name, 'Linked server'));
             return warning('drops the linked server and its login mappings.', `EXEC master.dbo.sp_dropserver @server = ${server}, @droplogins = N'droplogins';`);
         }
+        case 'I12': {
+            const mode = choice(p.mode, 'Action', ['CREATE', 'DROP'], 'CREATE');
+            const table = splitObjectName(required(p.tableName, 'Table name'), 'Table name');
+            const target = `${bracketIdentifier(table.schema)}.${bracketIdentifier(table.name)}`;
+            if (mode === 'DROP') {
+                return warning('drops the full-text index and its crawl data; the full-text catalog stays.', `DROP FULLTEXT INDEX ON ${target};`);
+            }
+            const catalog = required(p.catalogName, 'Catalog name');
+            const keyIndex = text(c.keyIndex);
+            const columns = (c.columns || []).map(name => bracketIdentifier(name)).join(', ');
+            if (!keyIndex || !columns) throw new Error('The full-text key index and columns could not be read from the database.');
+            const tracking = choice(p.changeTracking, 'Change tracking', ['AUTO', 'MANUAL', 'OFF'], 'AUTO');
+            return [
+                `IF NOT EXISTS (SELECT 1 FROM sys.fulltext_catalogs WHERE name = ${literal(catalog)})`,
+                `    CREATE FULLTEXT CATALOG ${bracketIdentifier(catalog)};`,
+                'GO',
+                `IF NOT EXISTS (SELECT 1 FROM sys.fulltext_indexes fi\n    JOIN sys.tables t ON t.object_id = fi.object_id\n    JOIN sys.schemas s ON s.schema_id = t.schema_id\n    WHERE s.name = ${literal(table.schema)} AND t.name = ${literal(table.name)})`,
+                `    CREATE FULLTEXT INDEX ON ${target} (${columns})\n        KEY INDEX ${bracketIdentifier(keyIndex)} ON ${bracketIdentifier(catalog)}\n        WITH CHANGE_TRACKING ${tracking};`
+            ].join('\n');
+        }
         case 'S23': {
             const profile = required(p.profileName, 'Profile name');
             const account = required(p.accountName, 'Account name');

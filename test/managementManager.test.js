@@ -13,8 +13,8 @@ suite('Management catalogue', () => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 36, P2: 56, P3: 30 });
-		assert.strictEqual(actions.length, 122);
+		assert.deepStrictEqual(byPriority, { P1: 36, P2: 58, P3: 30 });
+		assert.strictEqual(actions.length, 124);
 		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 

@@ -46,6 +46,7 @@ function paramsFor(action) {
 		principal: 'app_user',
 		principalName: 'app_user',
 		columnName: 'Email',
+		catalogName: 'FT_Orders',
 		indexName: 'IX_Orders_Date',
 		statisticName: 'IX_Orders_Date',
 		samplePercent: '25',
@@ -136,6 +137,12 @@ function fakeConnection() {
 			] };
 		}
 		if (text.includes('RESTORE VERIFYONLY')) return { recordset: [] };
+		if (text.includes('AS key_index')) {
+			return { recordset: [{ key_index: 'PK_Orders' }] };
+		}
+		if (text.includes('AS type_name') && text.includes('c.is_computed = 0')) {
+			return { recordset: [{ column_name: 'name', type_name: 'nvarchar' }, { column_name: 'notes', type_name: 'nvarchar' }] };
+		}
 		if (text.includes('AS sid_hex')) {
 			return { recordset: [{ sid_hex: '0x0105000000000005150000001122', type: 'S' }] };
 		}
@@ -888,6 +895,43 @@ suite('Management scripts', () => {
 		const bad = setup();
 		await bad.handlers.handleScript('S23', null, { profileName: 'P', accountName: 'A', emailAddress: 'not-an-email', mailServer: 'smtp.x' });
 		assert.ok(/Email address must look like/.test(bad.last().message));
+	});
+
+	test('I11 lists the full-text catalogs and indexes of the selected database', async () => {
+		const { handlers, last, connection } = setup();
+		const original = connection.executeQueryInDatabase;
+		connection.executeQueryInDatabase = async (database, sql, params) => {
+			if (sql.includes('FROM sys.fulltext_catalogs fc')) return { recordset: [{ fulltext_catalog_id: 5, catalog_name: 'FT_Docs', is_default: true }] };
+			if (sql.includes('FROM sys.fulltext_indexes fi')) return { recordset: [{ schema_name: 'dbo', table_name: 'Documents', catalog_name: 'FT_Docs', columns: 'body' }] };
+			return original(database, sql, params);
+		};
+		await handlers.handleReport('I11', 'Demo', {}, 1);
+		const report = last().report;
+		assert.ok(!last().error, last().error);
+		assert.deepStrictEqual(report.sections.map(part => part.title), ['Full-text catalogs', 'Full-text indexes']);
+		assert.strictEqual(report.sections[0].rows[0].catalog_name, 'FT_Docs');
+		assert.strictEqual(report.sections[1].rows[0].columns, 'body');
+		assert.ok(report.note.includes('1 full-text catalog and 1 full-text index'));
+		assert.ok(connection.executed.every(query => query.database === 'Demo'));
+	});
+
+	test('I12 scripts the full-text catalog and index from the key and text columns, or drops it', async () => {
+		const { handlers, last, connection } = setup();
+		await handlers.handleScript('I12', 'Demo', { mode: 'CREATE', tableName: 'dbo.Orders', catalogName: 'FT_Orders', changeTracking: 'AUTO' });
+		const message = last();
+		assert.ok(!message.error, message.message);
+		assert.strictEqual(message.database, 'Demo');
+		assert.ok(message.script.includes('CREATE FULLTEXT CATALOG [FT_Orders];'));
+		assert.ok(message.script.includes('CREATE FULLTEXT INDEX ON [dbo].[Orders] ([name], [notes])'));
+		assert.ok(message.script.includes('KEY INDEX [PK_Orders] ON [FT_Orders]'));
+		assert.ok(message.script.includes('WITH CHANGE_TRACKING AUTO;'));
+		const keyQuery = connection.executed.find(query => query.sql.includes('AS key_index'));
+		assert.deepStrictEqual(keyQuery.params, { schema: 'dbo', table: 'Orders' });
+		const drop = setup();
+		await drop.handlers.handleScript('I12', 'Demo', { mode: 'DROP', tableName: 'dbo.Orders' });
+		assert.ok(drop.last().script.includes('DROP FULLTEXT INDEX ON [dbo].[Orders];'));
+		assert.ok(!drop.last().script.includes('CREATE FULLTEXT'));
+		assert.strictEqual(drop.connection.executed.length, 0);
 	});
 
 	test('I5 builds the index from the sys.indexes metadata', async () => {

@@ -293,7 +293,14 @@ const MANAGEMENT_GROUPS = [
             ] },
             { id: 'I8', label: 'Unused indexes', kind: 'report', priority: 'P1', description: 'Nonclustered indexes no query has read since the instance started, with their size and the writes they cost.' },
             { id: 'I9', label: 'Duplicate and overlapping indexes', kind: 'report', priority: 'P1', description: 'Indexes whose keys are the same as, or the start of, the keys of another index on the same table.' },
-            { id: 'I10', label: 'Foreign keys without an index', kind: 'report', priority: 'P1', description: 'Foreign keys no index starts with, and the CREATE INDEX that would serve them (Open in query).' }
+            { id: 'I10', label: 'Foreign keys without an index', kind: 'report', priority: 'P1', description: 'Foreign keys no index starts with, and the CREATE INDEX that would serve them (Open in query).' },
+            { id: 'I11', label: 'Full-text catalogs and indexes', kind: 'report', priority: 'P2', description: 'The full-text catalogs of the database and the tables with a full-text index: key columns, catalog, change tracking and last crawl.' },
+            { id: 'I12', label: 'Script full-text index', kind: 'script', priority: 'P2', description: 'CREATE FULLTEXT CATALOG and CREATE FULLTEXT INDEX on a table (its primary key or unique index is the key, its text columns are indexed), or DROP FULLTEXT INDEX.', params: [
+                { name: 'mode', label: 'Action', type: 'select', value: 'CREATE', options: ['CREATE', 'DROP'] },
+                { name: 'tableName', label: 'Table', placeholder: 'dbo.Documents', required: true },
+                { name: 'catalogName', label: 'Catalog', placeholder: 'FT_Documents', required: true, when: { param: 'mode', equals: ['CREATE'] } },
+                { name: 'changeTracking', label: 'Change tracking', type: 'select', value: 'AUTO', options: ['AUTO', 'MANUAL', 'OFF'], when: { param: 'mode', equals: ['CREATE'] } }
+            ] }
         ]
     },
     {
@@ -510,6 +517,8 @@ const PARAM_CONTROLS = {
     'I6.tableName': { type: 'select', source: 'tables' },
     'I6.indexName': { type: 'select', source: 'indexes', dependsOn: 'tableName' },
     'I7.tableName': { type: 'select', source: 'tables' },
+    'I12.tableName': { type: 'select', source: 'tables' },
+    'I12.catalogName': { mask: 'identifier' },
     'I7.indexName': { type: 'select', source: 'indexes', dependsOn: 'tableName' },
 
     'SEC2.defaultDatabase': { type: 'select', source: 'databases', value: 'master', emptyLabel: '(server default)' },
@@ -637,7 +646,7 @@ const MANAGEMENT_CATEGORIES = [
 
 const CATEGORY_MEMBERS = {
     config: ['S1', 'S5', 'S6', 'S9', 'S18', 'S19', 'S20', 'S22', 'S23', 'B1', 'B2', 'B12', 'B13', 'B17', 'B18', 'B23', 'B24', 'P11', 'I7'],
-    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S21', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'M10'],
+    monitoring: ['S2', 'S3', 'S4', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S21', 'B3', 'B16', 'B22', 'T9', 'T10', 'I2', 'I3', 'I4', 'I8', 'I9', 'I10', 'I11', 'M10'],
     backup: ['B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B14', 'B15', 'B21', 'B25'],
     maintenance: ['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M11', 'B26', 'B27', 'B28', 'V6', 'P7']
 };

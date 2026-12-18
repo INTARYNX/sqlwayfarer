@@ -513,6 +513,42 @@ ORDER BY l.log_date DESC, l.log_id DESC`;
                 };
             }
 
+            // === Index: full-text ===============================================
+            case 'I11': {
+                const db = this.requireDatabase(database);
+                const catalogsSql = `SELECT fc.fulltext_catalog_id, fc.name AS catalog_name, fc.is_default, fc.is_accent_sensitivity_on,
+       fc.path AS catalog_path, fc.is_importing
+FROM sys.fulltext_catalogs fc
+ORDER BY fc.name`;
+                const indexesSql = `SELECT s.name AS schema_name, t.name AS table_name, fc.name AS catalog_name, fi.is_enabled,
+       fi.change_tracking_state_desc, fi.crawl_type_desc, fi.has_crawl_completed, fi.stoplist_id,
+       CONVERT(varchar(19), fi.crawl_start_date, 120) AS crawl_start,
+       CONVERT(varchar(19), fi.crawl_end_date, 120) AS crawl_end,
+       ISNULL(STUFF((SELECT ', ' + c.name
+                     FROM sys.fulltext_index_columns fic
+                     JOIN sys.columns c ON c.object_id = fic.object_id AND c.column_id = fic.column_id
+                     WHERE fic.object_id = fi.object_id
+                     ORDER BY c.column_id
+                     FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, ''), '') AS columns
+FROM sys.fulltext_indexes fi
+JOIN sys.tables t ON t.object_id = fi.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+LEFT JOIN sys.fulltext_catalogs fc ON fc.fulltext_catalog_id = fi.fulltext_catalog_id
+ORDER BY s.name, t.name`;
+                const catalogs = await this.rows(db, catalogsSql);
+                const indexes = await this.rows(db, indexesSql);
+                return {
+                    sections: [
+                        section('Full-text catalogs', ['fulltext_catalog_id', 'catalog_name', 'is_default', 'is_accent_sensitivity_on', 'catalog_path', 'is_importing'], catalogs),
+                        section('Full-text indexes', ['schema_name', 'table_name', 'catalog_name', 'is_enabled', 'change_tracking_state_desc', 'crawl_type_desc', 'has_crawl_completed', 'stoplist_id', 'crawl_start', 'crawl_end', 'columns'], indexes)
+                    ],
+                    sql: catalogsSql + ';\n' + indexesSql + ';',
+                    note: (catalogs.length || indexes.length)
+                        ? `${catalogs.length} full-text catalog${catalogs.length === 1 ? '' : 's'} and ${indexes.length} full-text index${indexes.length === 1 ? '' : 'es'}.`
+                        : 'No full-text catalog or index in this database. "Script full-text index" creates one on a table that has a primary key or a unique index.'
+                };
+            }
+
             // === Database ========================================================
             case 'B1': {
                 const db = this.requireDatabase(database);

@@ -400,6 +400,39 @@ class ManagementHandlers {
                     FROM sys.databases WHERE name = DB_NAME()`);
                 return { script: buildManagementScript('B20', db, p, { files, options: optionsRows[0] || {} }), database: null };
             }
+            case 'I12': {
+                const db = this._requireDatabase(database);
+                const mode = choiceParam(p.mode, 'Action', ['CREATE', 'DROP'], 'CREATE');
+                const tableRaw = String(p.tableName == null ? '' : p.tableName).trim();
+                if (!tableRaw) throw new Error('Table name is required.');
+                const table = splitObjectName(tableRaw, 'Table name');
+                const context = {};
+                if (mode === 'CREATE') {
+                    const lookup = { schema: table.schema, table: table.name };
+                    const keys = await this._rows(db, `
+                        SELECT TOP (1) i.name AS key_index
+                        FROM sys.indexes i
+                        JOIN sys.tables t ON t.object_id = i.object_id
+                        JOIN sys.schemas s ON s.schema_id = t.schema_id
+                        WHERE s.name = @schema AND t.name = @table AND i.type > 0 AND i.name IS NOT NULL
+                          AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1 OR (i.is_unique = 1 AND i.has_filter = 0))
+                        ORDER BY CASE WHEN i.is_primary_key = 1 THEN 0 WHEN i.is_unique_constraint = 1 THEN 1 ELSE 2 END, i.index_id`, lookup);
+                    if (!keys.length) throw new Error(`No primary key or unique index was found on ${table.schema}.${table.name} to use as the full-text key.`);
+                    context.keyIndex = keys[0].key_index;
+                    const columns = await this._rows(db, `
+                        SELECT c.name AS column_name, ty.name AS type_name
+                        FROM sys.columns c
+                        JOIN sys.tables t ON t.object_id = c.object_id
+                        JOIN sys.schemas s ON s.schema_id = t.schema_id
+                        JOIN sys.types ty ON ty.user_type_id = c.user_type_id
+                        WHERE s.name = @schema AND t.name = @table AND c.is_computed = 0
+                          AND ty.name IN ('char', 'varchar', 'nchar', 'nvarchar', 'text', 'ntext', 'xml', 'image')
+                        ORDER BY c.column_id`, lookup);
+                    context.columns = columns.map(row => row.column_name);
+                    if (context.columns.length === 0) throw new Error(`No text column was found on ${table.schema}.${table.name}.`);
+                }
+                return { script: buildManagementScript('I12', db, p, context), database: db };
+            }
             case 'B29': {
                 const db = this._requireDatabase(database);
                 const model = await readSchemaModel(this._connectionManager, db);
