@@ -1,4 +1,5 @@
 const assert = require('assert');
+const os = require('os');
 const path = require('path');
 const vscode = require('vscode');
 const SqlWayfarerPanel = require('../panels/SqlWayfarerPanel');
@@ -20,6 +21,8 @@ function makeContext(workspaceState) {
 		subscriptions: [],
 		workspaceState,
 		globalState: makeMemento(),
+		// Where the panel keeps the index cache: nothing is written there by these tests.
+		globalStorageUri: vscode.Uri.file(path.join(os.tmpdir(), 'sqlwayfarer-panel-state-test')),
 		secrets: {
 			get: async () => undefined,
 			store: async () => {},
