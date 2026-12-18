@@ -313,7 +313,10 @@ suite('migrationScript: synonyms, sequences and user-defined types', () => {
 		assert.ok(dropped.script.includes("IF EXISTS (SELECT 1 FROM sys.synonyms WHERE schema_id = SCHEMA_ID(N'dbo') AND name = N'S')\n    DROP SYNONYM [dbo].[S];"));
 		const altered = script({ synonyms: [syn] }, { synonyms: [synonym('S', 'dbo.U')] });
 		assert.ok(altered.script.includes('DROP SYNONYM [dbo].[S];'));
-		assert.ok(altered.script.includes('CREATE SYNONYM [dbo].[S] FOR dbo.U;'));
+		// The target of a synonym is bracketed, so a name with a space is a valid identifier.
+		assert.ok(altered.script.includes('CREATE SYNONYM [dbo].[S] FOR [dbo].[U];'));
+		const spaced = script({ synonyms: [syn] }, { synonyms: [synonym('S', 'Order Details')] });
+		assert.ok(spaced.script.includes('CREATE SYNONYM [dbo].[S] FOR [Order Details];'));
 	});
 
 	test('a sequence is created, dropped or altered with a guard on sys.sequences', () => {

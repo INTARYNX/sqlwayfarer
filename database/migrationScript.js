@@ -127,6 +127,17 @@ const synonymExists = (schema, name) => `EXISTS (SELECT 1 FROM sys.synonyms WHER
 const sequenceExists = (schema, name) => `EXISTS (SELECT 1 FROM sys.sequences WHERE schema_id = SCHEMA_ID(${N(schema)}) AND name = ${N(name)})`;
 const userTypeExists = type => `EXISTS (SELECT 1 FROM sys.types WHERE is_user_defined = 1 AND is_table_type = ${type.kind === 'table' ? 1 : 0} AND schema_id = SCHEMA_ID(${N(type.schema)}) AND name = ${N(type.name)})`;
 
+// The target of a synonym: the server stores it as it was written, with the
+// brackets when the name needs them. A target that comes from somewhere else
+// is bracketed here, part by part, so a name with a space or a reserved word
+// is a valid identifier.
+function synonymTarget(baseObject) {
+    const raw = String(baseObject == null ? '' : baseObject).trim();
+    if (!raw) return '';
+    if (raw.includes('[')) return raw;
+    return raw.split('.').filter(part => part !== '').map(part => q(part)).join('.');
+}
+
 function sequenceOptions(seq) {
     let text = ` INCREMENT BY ${seq.increment}`;
     if (seq.min != null) text += ` MINVALUE ${seq.min}`;
@@ -202,7 +213,7 @@ const sql = {
     dropForeignKey: (schema, name, fk) => batch(dropFound(schema, name, 'sys.foreign_keys', 'fk', 'parent_object_id', foreignKeyMatch(fk))),
 
     addSynonym: synonym => batch(guarded(`NOT ${synonymExists(synonym.schema, synonym.name)}`,
-        `CREATE SYNONYM ${tableName(synonym.schema, synonym.name)} FOR ${synonym.baseObject};`)),
+        `CREATE SYNONYM ${tableName(synonym.schema, synonym.name)} FOR ${synonymTarget(synonym.baseObject)};`)),
     dropSynonym: (schema, name) => batch(guarded(synonymExists(schema, name), `DROP SYNONYM ${tableName(schema, name)};`)),
 
     addSequence: sequence => batch(guarded(`NOT ${sequenceExists(sequence.schema, sequence.name)}`, sequenceCreate(sequence))),
