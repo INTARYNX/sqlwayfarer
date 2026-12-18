@@ -496,3 +496,93 @@ suite('tableDesigner: ALTER TABLE', () => {
 		})), /Unknown foreign key action/);
 	});
 });
+
+suite('tableDesigner: check constraints', () => {
+	function tableDesign(overrides = {}) {
+		return {
+			schema: 'dbo',
+			name: 'Orders',
+			columns: [
+				{ name: 'Id', type: 'int', args: '', nullable: false, primaryKey: true, identity: true, default: '' },
+				{ name: 'Total', type: 'decimal', args: '18,2', nullable: false, identity: false, primaryKey: false, default: '0' }
+			],
+			indexes: [],
+			foreignKeys: [],
+			...overrides
+		};
+	}
+
+	function alterDesign(overrides = {}) {
+		return {
+			schema: 'dbo', name: 'Items',
+			columns: [
+				{ originalName: 'Id', name: 'Id', type: 'int', args: '', nullable: false, identity: true, primaryKey: true, default: '' },
+				{ originalName: 'Name', name: 'Name', type: 'nvarchar', args: '50', nullable: true, identity: false, primaryKey: false, default: '' },
+				{ originalName: 'Price', name: 'Price', type: 'decimal', args: '18,2', nullable: false, identity: false, primaryKey: false, default: '0' },
+				{ originalName: 'Legacy', name: 'Legacy', type: 'int', args: '', nullable: true, identity: false, primaryKey: false, default: '' },
+				{ originalName: 'Disc', name: 'Disc', type: 'tinyint', args: '', nullable: true, identity: false, primaryKey: false, default: '' }
+			],
+			dropIndexes: [], dropForeignKeys: [], dropChecks: [], indexes: [], foreignKeys: [], checks: [],
+			...overrides
+		};
+	}
+
+	test('writes check constraints inside CREATE TABLE and generates their names', () => {
+		const built = buildCreateTableScript(tableDesign({
+			checks: [
+				{ name: '', expression: 'Total >= 0' },
+				{ name: 'CK_Orders_Total', expression: '[Total] < 1000000' }
+			]
+		}), { now: NOW });
+		assert.strictEqual(built.steps, 1);
+		assert.match(built.script, /    \[Total\] decimal\(18,2\) NOT NULL DEFAULT \(0\),\n    CONSTRAINT \[PK_Orders\] PRIMARY KEY \(\[Id\]\),\n    CONSTRAINT \[CK_Orders\] CHECK \(Total >= 0\),\n    CONSTRAINT \[CK_Orders_Total\] CHECK \(\[Total\] < 1000000\)\n\);/);
+	});
+
+	test('refuses an empty or malformed check expression and duplicate constraint names', () => {
+		assert.throws(() => buildCreateTableScript(tableDesign({ checks: [{ name: '', expression: '  ' }] }), { now: NOW }), /check constraint needs an expression/);
+		assert.throws(() => buildCreateTableScript(tableDesign({ checks: [{ name: 'CK_Orders', expression: '(Total' }] }), { now: NOW }), /invalid expression: unbalanced parentheses/);
+		assert.throws(() => buildCreateTableScript(tableDesign({ checks: [{ name: 'CK_Orders', expression: 'Total > 0; DROP TABLE x' }] }), { now: NOW }), /without ; or comments/);
+		assert.throws(() => buildCreateTableScript(tableDesign({
+			checks: [{ name: 'CK_Orders', expression: 'Total > 0' }, { name: 'ck_orders', expression: 'Total < 9' }]
+		}), { now: NOW }), /A constraint named \[ck_orders\] already exists/);
+		assert.throws(() => buildCreateTableScript(tableDesign({
+			checks: [{ name: 'PK_Orders', expression: 'Total > 0' }]
+		}), { now: NOW }), /A constraint named \[PK_Orders\] already exists/);
+	});
+
+	test('drops and adds check constraints on an existing table', () => {
+		const original = originalItems({
+			foreignKeys: [],
+			checks: [{ name: 'CK_Items_Price', expression: '[Price] >= 0' }]
+		});
+		const built = buildAlterTableScript(original, alterDesign({
+			dropChecks: ['CK_Items_Price'],
+			checks: [{ name: 'CK_Items_Disc', expression: '[Disc] BETWEEN 0 AND 100' }]
+		}), { now: NOW });
+		assert.strictEqual(built.steps, 2);
+		assert.match(built.script, /ALTER TABLE \[dbo\]\.\[Items\] DROP CONSTRAINT \[CK_Items_Price\];/);
+		assert.match(built.script, /ALTER TABLE \[dbo\]\.\[Items\] ADD CONSTRAINT \[CK_Items_Disc\] CHECK \(\[Disc\] BETWEEN 0 AND 100\);/);
+	});
+
+	test('refuses a kept check that still uses a dropped column, unless it is dropped too', () => {
+		const original = originalItems({
+			foreignKeys: [],
+			checks: [
+				{ name: 'CK_Items_Legacy', expression: '[Legacy] > 0' },
+				{ name: 'CK_Items_Literal', expression: "[Name] <> 'Legacy'" }
+			]
+		});
+		const base = alterDesign();
+		const droppingLegacy = alterDesign({ columns: base.columns.filter(col => col.name !== 'Legacy') });
+		assert.throws(() => buildAlterTableScript(original, droppingLegacy, { now: NOW }), /Check \[CK_Items_Legacy\] uses the dropped column \[Legacy\]: drop the check constraint too/);
+		const built = buildAlterTableScript(original, { ...droppingLegacy, dropChecks: ['CK_Items_Legacy'] }, { now: NOW });
+		assert.match(built.script, /DROP CONSTRAINT \[CK_Items_Legacy\];/);
+		assert.match(built.script, /DROP COLUMN \[Legacy\];/);
+	});
+
+	test('refuses an unknown drop check and a duplicate check name', () => {
+		const original = originalItems({ foreignKeys: [], checks: [{ name: 'CK_Items_Price', expression: '[Price] >= 0' }] });
+		assert.throws(() => buildAlterTableScript(original, alterDesign({ dropChecks: ['CK_Nope'] }), { now: NOW }), /check constraint \[CK_Nope\] does not exist/);
+		assert.throws(() => buildAlterTableScript(original, alterDesign({ checks: [{ name: 'CK_ITEMS_PRICE', expression: '[Disc] > 0' }] }), { now: NOW }), /A constraint named \[CK_ITEMS_PRICE\] already exists/);
+	});
+});

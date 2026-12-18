@@ -12,17 +12,20 @@ const { bracketIdentifier, escapeLiteral } = require('./sqlIdentifier');
 //   { schema, name, columns: [{ name, type, args, nullable, identity,
 //     primaryKey, default }], indexes: [{ name, unique, columns: [names] }],
 //   foreignKeys: [{ name, columns: [names], refSchema, refTable,
-//     refColumns: [names], onDelete, onUpdate }] }
+//     refColumns: [names], onDelete, onUpdate }],
+//   checks: [{ name, expression }] }
 //
 // design (alter):
 //   same columns (each existing row carries originalName; a column without
 //   one is new), plus dropIndexes: [names], dropForeignKeys: [names],
-//   indexes (new only), foreignKeys (new only).
+//   dropChecks: [names], indexes (new only), foreignKeys (new only), checks
+//   (new only).
 //
 // original is what the catalog held when the designer opened (see
 // DataBrowserHandlers._readTableDesign): columns with type/args/nullable/
 // identity/computed/defaultName/defaultValue, primaryKey { name, columns },
-// indexes [{ name, unique, columns, isConstraint }], foreignKeys.
+// indexes [{ name, unique, columns, isConstraint }], foreignKeys,
+// checks [{ name, expression }].
 
 const q = bracketIdentifier;
 const MAX_NAME = 128;
@@ -230,6 +233,46 @@ function validateDefaultExpression(raw) {
     return unwrapDefault(text);
 }
 
+// Reads a CHECK expression the way a default is read: only the shape is
+// checked, SQL Server validates the expression itself when the script runs.
+function validateCheckExpression(raw) {
+    const text = String(raw == null ? '' : raw).trim();
+    if (!text) throw new Error('a check constraint needs an expression');
+    return validateDefaultExpression(text);
+}
+
+// The text of an expression with string literals blanked out, so a column
+// name inside a string is not mistaken for a reference to the column.
+function stripStringLiterals(text) {
+    let out = '';
+    let inQuote = false;
+    for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (inQuote) {
+            if (ch === "'") {
+                if (text[i + 1] === "'") i++;
+                else inQuote = false;
+            }
+            out += ' ';
+            continue;
+        }
+        if (ch === "'") { inQuote = true; out += ' '; continue; }
+        out += ch;
+    }
+    return out;
+}
+
+// Whether a CHECK expression names a column, written bare or bracketed.
+function expressionReferencesColumn(expression, columnName) {
+    const source = stripStringLiterals(String(expression == null ? '' : expression));
+    const name = String(columnName == null ? '' : columnName);
+    if (!name) return false;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const bracketed = name.replace(/]/g, '\\]').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`\\[${bracketed}\\]`, 'i').test(source)) return true;
+    return new RegExp(`(^|[^A-Za-z0-9_@#$])${escaped}([^A-Za-z0-9_@#$]|$)`, 'i').test(source);
+}
+
 function cleanName(value, label) {
     const text = String(value == null ? '' : value).trim();
     if (!text) throw new Error(`${label} is required.`);
@@ -361,6 +404,29 @@ function normalizeIndexes(rawIndexes, columns, tableName, usedNames, label) {
     });
 }
 
+function normalizeChecks(rawChecks, tableName, usedNames, label) {
+    const list = Array.isArray(rawChecks) ? rawChecks : [];
+    return list.map((raw, index) => {
+        if (!raw || typeof raw !== 'object') throw new Error(`Check ${index + 1} is invalid.`);
+        let name = String(raw.name == null ? '' : raw.name).trim();
+        const context = name ? `Check [${name}]` : `Check ${index + 1}`;
+        let expression;
+        try {
+            expression = validateCheckExpression(raw.expression);
+        } catch (error) {
+            throw new Error(`${context} has an invalid expression: ${error.message}`);
+        }
+        if (name) {
+            cleanName(name, 'Check name');
+            if (usedNames.has(name.toLowerCase())) throw new Error(`A constraint named [${name}] already exists on ${label}.`);
+            usedNames.add(name.toLowerCase());
+        } else {
+            name = uniqueGeneratedName(autoName('CK', tableName, []), usedNames);
+        }
+        return { name, expression, sql: `ALTER TABLE ${label} ADD CONSTRAINT ${q(name)} CHECK (${expression});` };
+    });
+}
+
 function normalizeAction(value) {
     const text = String(value == null ? 'NO ACTION' : value).replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
     if (!text) return 'NO ACTION';
@@ -454,6 +520,10 @@ function buildCreateTableScript(design, { database = '', now = new Date() } = {}
         pkName = uniqueGeneratedName(autoName('PK', name, []), constraintNames);
         indexNames.add(pkName.toLowerCase());
         lines.push(`    CONSTRAINT ${q(pkName)} PRIMARY KEY (${pkColumns.map(column => q(column.name)).join(', ')})`);
+    }
+    const checks = normalizeChecks(design.checks, name, constraintNames, label);
+    for (const check of checks) {
+        lines.push(`    CONSTRAINT ${q(check.name)} CHECK (${check.expression})`);
     }
     const createSql = `CREATE TABLE ${label} (\n${lines.join(',\n')}\n);`;
 
@@ -567,9 +637,11 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         .map(column => originalByName.get(String(column.name).toLowerCase()));
     const droppedNames = new Map(dropped.map(column => [column.name.toLowerCase(), column.name]));
 
-    // Existing indexes and foreign keys stay unless named in the drop lists.
+    // Existing indexes, foreign keys and check constraints stay unless named
+    // in the drop lists.
     const originalIndexes = Array.isArray(original.indexes) ? original.indexes : [];
     const originalForeignKeys = Array.isArray(original.foreignKeys) ? original.foreignKeys : [];
+    const originalChecks = Array.isArray(original.checks) ? original.checks : [];
     const normalizeDropList = (list, pool, kind) => {
         const names = [];
         const seenLower = new Set();
@@ -587,10 +659,22 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     };
     const droppedIndexes = normalizeDropList(design.dropIndexes, originalIndexes, 'index');
     const droppedForeignKeys = normalizeDropList(design.dropForeignKeys, originalForeignKeys, 'foreign key');
+    const droppedChecks = normalizeDropList(design.dropChecks, originalChecks, 'check constraint');
     const droppedIndexLower = new Set(droppedIndexes.map(ix => String(ix.name).toLowerCase()));
     const droppedFkLower = new Set(droppedForeignKeys.map(fk => String(fk.name).toLowerCase()));
+    const droppedCheckLower = new Set(droppedChecks.map(check => String(check.name).toLowerCase()));
     const keptIndexes = originalIndexes.filter(ix => !droppedIndexLower.has(String(ix.name).toLowerCase()));
     const keptForeignKeys = originalForeignKeys.filter(fk => !droppedFkLower.has(String(fk.name).toLowerCase()));
+    const keptChecks = originalChecks.filter(check => !droppedCheckLower.has(String(check.name).toLowerCase()));
+
+    for (const check of keptChecks) {
+        for (const originalName of droppedNames.values()) {
+            const expression = check.expression != null ? check.expression : check.definition;
+            if (expressionReferencesColumn(expression, originalName)) {
+                throw new Error(`Check [${check.name}] uses the dropped column [${originalName}]: drop the check constraint too.`);
+            }
+        }
+    }
 
     for (const ix of keptIndexes) {
         for (const col of ix.columns || []) {
@@ -617,6 +701,7 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
 
     const constraintNames = new Set();
     for (const fk of keptForeignKeys) constraintNames.add(String(fk.name).toLowerCase());
+    for (const check of keptChecks) constraintNames.add(String(check.name).toLowerCase());
     for (const column of originalColumns) {
         const defaultName = originalByName.get(String(column.name).toLowerCase()).defaultName;
         if (defaultName) constraintNames.add(String(defaultName).toLowerCase());
@@ -638,11 +723,13 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     if (pkName) indexNames.add(String(pkName).toLowerCase());
     const indexes = normalizeIndexes(design.indexes, desired, name, indexNames, label);
     const foreignKeys = normalizeForeignKeys(design.foreignKeys, desired, constraintNames, name, label);
+    const checks = normalizeChecks(design.checks, name, constraintNames, label);
 
     const statements = [];
 
     // 1. Constraints and indexes that were removed or must make way.
     for (const fk of droppedForeignKeys) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(fk.name)};`);
+    for (const check of droppedChecks) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(check.name)};`);
     for (const ix of droppedIndexes) {
         if (ix.isConstraint) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(ix.name)};`);
         else statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`);
@@ -714,6 +801,7 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
     for (const ix of indexes) statements.push(ix.sql);
     for (const fk of foreignKeys) statements.push(fk.sql);
+    for (const check of checks) statements.push(check.sql);
 
     if (statements.length === 0) throw new Error('There are no changes to generate.');
     return finishScript('alter table', schema, name, database, statements, now);
@@ -764,6 +852,14 @@ const TABLE_DESIGN_FOREIGN_KEYS_SQL = `
     ORDER BY fk.name, fkc.constraint_column_id
 `;
 
+const TABLE_DESIGN_CHECKS_SQL = `
+    SELECT cc.name AS check_name, cc.definition AS check_definition,
+           cc.is_disabled, cc.is_not_trusted
+    FROM sys.check_constraints cc
+    WHERE cc.parent_object_id = @objectId
+    ORDER BY cc.name
+`;
+
 const TARGET_COLUMNS_SQL = `
     SELECT c.name, t.name AS data_type, bt.name AS base_type,
            c.max_length, c.precision, c.scale
@@ -779,7 +875,9 @@ const TARGET_COLUMNS_SQL = `
 module.exports = {
     COLUMN_TYPES, TYPE_SPECS, ACTIONS,
     splitColumnType, defaultArgsForType, normalizeColumnType, isIdentityType,
-    unwrapDefault, defaultKey, validateDefaultExpression,
+    unwrapDefault, defaultKey, validateDefaultExpression, validateCheckExpression,
+    expressionReferencesColumn,
     buildCreateTableScript, buildAlterTableScript,
-    TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL, TARGET_COLUMNS_SQL
+    TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
+    TABLE_DESIGN_CHECKS_SQL, TARGET_COLUMNS_SQL
 };

@@ -39,6 +39,7 @@ function harness(options = {}) {
 			if (options.noObject) return { recordset: [] };
 			return { recordset: [{ object_id: options.objectId || 42, object_type: options.objectType || 'U' }] };
 		}
+		if (text.includes('FROM sys.check_constraints cc')) return { recordset: options.checks || [] };
 		if (text.includes('AS computed_definition')) return { recordset: options.designColumns || [] };
 		if (text.includes('fk.delete_referential_action_desc')) return { recordset: options.foreignKeys || [] };
 		if (text.includes('i.is_unique_constraint')) return { recordset: options.designIndexes || [] };
@@ -366,6 +367,9 @@ suite('DataBrowserHandlers: table designer', () => {
 			],
 			foreignKeys: [
 				{ fk_name: 'FK_People_Other', on_delete: 'CASCADE', on_update: 'NO_ACTION', ref_schema: 'dbo', ref_table: 'Other', column_name: 'Name', ref_column: 'Name', constraint_column_id: 1 }
+			],
+			checks: [
+				{ check_name: 'CK_People_Total', check_definition: '([Total]>=(0))' }
 			]
 		});
 		await h.handler.handleDesignerLoad('Demo', 'dbo', 'People', 7);
@@ -395,6 +399,9 @@ suite('DataBrowserHandlers: table designer', () => {
 		]);
 		assert.deepStrictEqual(original.foreignKeys, [
 			{ name: 'FK_People_Other', columns: ['Name'], refSchema: 'dbo', refTable: 'Other', refColumns: ['Name'], onDelete: 'CASCADE', onUpdate: 'NO ACTION' }
+		]);
+		assert.deepStrictEqual(original.checks, [
+			{ name: 'CK_People_Total', expression: '[Total]>=(0)' }
 		]);
 	});
 

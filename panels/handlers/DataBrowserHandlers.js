@@ -7,7 +7,8 @@ const {
 } = require('../../database/dataBrowser');
 const {
     splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript,
-    TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL, TARGET_COLUMNS_SQL
+    TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
+    TABLE_DESIGN_CHECKS_SQL, TARGET_COLUMNS_SQL
 } = require('../../database/tableDesigner');
 
 // === Data Browser handler ===================================================
@@ -419,13 +420,20 @@ class DataBrowserHandlers {
             entry.refColumns.push(row.ref_column);
         }
 
+        const checkRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_CHECKS_SQL, { objectId });
+        const checks = (checkRows.recordset || []).map(row => ({
+            name: row.check_name,
+            expression: unwrapDefault(row.check_definition || '')
+        }));
+
         return {
             schema,
             name,
             columns,
             primaryKey,
             indexes,
-            foreignKeys: [...foreignKeysByFk.values()]
+            foreignKeys: [...foreignKeysByFk.values()],
+            checks
         };
     }
 

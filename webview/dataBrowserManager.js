@@ -324,6 +324,8 @@ class DataBrowserManager {
             designerAddIndex: byId('dbDesignerAddIndex'),
             designerForeignKeys: byId('dbDesignerForeignKeys'),
             designerAddFk: byId('dbDesignerAddFk'),
+            designerChecks: byId('dbDesignerChecks'),
+            designerAddCheck: byId('dbDesignerAddCheck'),
             designerError: byId('dbDesignerError'),
             designerCancel: byId('dbDesignerCancel'),
             designerGenerate: byId('dbDesignerGenerate'),
@@ -459,6 +461,7 @@ class DataBrowserManager {
         this.el.designerAddColumn.addEventListener('click', () => this.addDesignerColumn());
         this.el.designerAddIndex.addEventListener('click', () => this.addDesignerIndex());
         this.el.designerAddFk.addEventListener('click', () => this.addDesignerForeignKey());
+        this.el.designerAddCheck.addEventListener('click', () => this.addDesignerCheck());
         this.el.designerSchema.addEventListener('input', () => {
             if (!this.designer) return;
             this.designer.schema = this.el.designerSchema.value;
@@ -1453,6 +1456,7 @@ class DataBrowserManager {
             columns: [this.newDesignerColumn({ name: 'Id', type: 'int', args: '', nullable: false, identity: true, primaryKey: true })],
             existingIndexes: [], dropIndexes: new Set(), newIndexes: [],
             existingForeignKeys: [], dropForeignKeys: new Set(), newForeignKeys: [],
+            existingChecks: [], dropChecks: new Set(), newChecks: [],
             targetColumns: new Map(),
             targetErrors: new Map(),
             generating: false,
@@ -1518,6 +1522,9 @@ class DataBrowserManager {
             })),
             dropForeignKeys: new Set(),
             newForeignKeys: [],
+            existingChecks: (original.checks || []).map(check => ({ name: check.name, expression: check.expression || '' })),
+            dropChecks: new Set(),
+            newChecks: [],
             targetColumns: new Map(),
             targetErrors: new Map(),
             generating: false,
@@ -1604,6 +1611,7 @@ class DataBrowserManager {
         this.renderDesignerColumns();
         this.renderDesignerIndexes();
         this.renderDesignerForeignKeys();
+        this.renderDesignerChecks();
         this.renderDesignerFooter();
     }
 
@@ -1872,6 +1880,74 @@ class DataBrowserManager {
         }
     }
 
+    // === Designer: check constraints =========================================
+
+    addDesignerCheck() {
+        const d = this.designer;
+        if (!d) return;
+        d.newChecks.push({ key: 'k' + (this.designerRowKey++), name: '', expression: '' });
+        this.clearDesignerError();
+        this.renderDesignerChecks();
+        const rows = this.el.designerChecks.querySelectorAll('.db-designer-item');
+        const last = rows[rows.length - 1];
+        if (last) {
+            const input = last.querySelector('.db-des-check-expression');
+            if (input) input.focus();
+        }
+    }
+
+    renderDesignerChecks() {
+        const d = this.designer;
+        if (!d) return;
+        const container = this.el.designerChecks;
+        container.innerHTML = '';
+        if (d.existingChecks.length === 0 && d.newChecks.length === 0) {
+            container.innerHTML = '<p class="db-designer-empty">No check constraints yet. Add one to restrict the values of a row.</p>';
+        }
+        for (const check of d.existingChecks) {
+            const dropped = d.dropChecks.has(check.name);
+            const item = document.createElement('div');
+            item.className = 'db-designer-item db-designer-existing' + (dropped ? ' db-designer-dropping' : '');
+            item.innerHTML = `
+                <div class="db-designer-item-head">
+                    <span class="db-designer-item-name">${dbEscape(check.name)}</span>
+                    <span class="db-designer-item-cols">CHECK (${dbEscape(check.expression)})</span>
+                    <span class="db-designer-item-grow"></span>
+                    <button type="button" class="db-btn db-des-drop">${dropped ? 'Undo drop' : 'Drop'}</button>
+                </div>`;
+            item.querySelector('.db-des-drop').addEventListener('click', () => {
+                if (dropped) d.dropChecks.delete(check.name);
+                else d.dropChecks.add(check.name);
+                this.clearDesignerError();
+                this.renderDesignerChecks();
+            });
+            container.appendChild(item);
+        }
+        for (const check of d.newChecks) {
+            const item = document.createElement('div');
+            item.className = 'db-designer-item';
+            item.dataset.key = check.key;
+            item.innerHTML = `
+                <div class="db-designer-item-head">
+                    <input type="text" class="db-des-input db-des-check-name" placeholder="Check name (auto if empty)" spellcheck="false" autocomplete="off">
+                    <input type="text" class="db-des-input db-des-check-expression db-designer-item-grow" placeholder="Expression, e.g. Price > 0 AND Name <> ''" spellcheck="false" autocomplete="off">
+                    <button type="button" class="db-icon-btn db-des-item-remove" title="Remove this check constraint"><i class="codicon codicon-trash"></i></button>
+                </div>`;
+            container.appendChild(item);
+            const nameInput = item.querySelector('.db-des-check-name');
+            const expressionInput = item.querySelector('.db-des-check-expression');
+            nameInput.value = check.name;
+            expressionInput.value = check.expression;
+            nameInput.addEventListener('input', () => { check.name = nameInput.value; this.clearDesignerError(); });
+            expressionInput.addEventListener('input', () => { check.expression = expressionInput.value; this.clearDesignerError(); });
+            item.querySelector('.db-des-item-remove').addEventListener('click', () => {
+                d.newChecks = d.newChecks.filter(entry => entry.key !== check.key);
+                this.clearDesignerError();
+                this.renderDesignerChecks();
+            });
+        }
+    }
+
     renderDesignerForeignKeys() {
         const d = this.designer;
         if (!d) return;
@@ -2095,11 +2171,16 @@ class DataBrowserManager {
                 refColumns: [...fk.refColumns],
                 onDelete: fk.onDelete,
                 onUpdate: fk.onUpdate
+            })),
+            checks: d.newChecks.map(check => ({
+                name: String(check.name || '').trim(),
+                expression: String(check.expression || '').trim()
             }))
         };
         if (d.mode === 'alter') {
             payload.dropIndexes = [...d.dropIndexes];
             payload.dropForeignKeys = [...d.dropForeignKeys];
+            payload.dropChecks = [...d.dropChecks];
         }
         return payload;
     }
