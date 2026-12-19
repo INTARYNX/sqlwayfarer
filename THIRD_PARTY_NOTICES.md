@@ -54,13 +54,13 @@ The icon font of the page (`webview/codicons/codicon.ttf`) is the Codicons of Mi
 | @codemirror/state | 6.7.6 | MIT | page |
 | @codemirror/streamparser | 6.0.0 | MIT | page |
 | @codemirror/view | 6.43.15 | MIT | page |
-| @js-joda/core | 6.3.2 | BSD-3-Clause | extension |
 | @lezer/common | 1.5.5 | MIT | page |
 | @lezer/highlight | 1.2.5 | MIT | page |
 | @lezer/lr | 1.4.12 | MIT | page |
 | @marijn/find-cluster-break | 1.0.4 | MIT | page |
 | @tediousjs/connection-string | 1.1.0 | MIT | extension |
 | @types/node | 20.19.43 | MIT | extension |
+| @types/node | 26.6.12 | MIT | extension |
 | @types/readable-stream | 4.0.25 | MIT | extension |
 | @typespec/ts-http-runtime | 0.3.9 | MIT | extension |
 | @vscode/codicons | 0.0.45 | CC-BY-4.0 | page |
@@ -126,15 +126,15 @@ The icon font of the page (`webview/codicons/codicon.ttf`) is the Codicons of Mi
 | safe-buffer | 5.1.2 | MIT | extension |
 | safe-buffer | 5.2.1 | MIT | extension |
 | safer-buffer | 2.1.2 | MIT | extension |
-| semver | 7.8.5 | ISC | extension |
-| sprintf-js | 1.1.3 | BSD-3-Clause | extension |
+| semver | 7.8.6 | ISC | extension |
 | sql-formatter | 15.9.0 | MIT | page |
 | string_decoder | 1.3.0 | MIT | extension |
 | style-mod | 4.1.4 | MIT | page |
 | tarn | 3.1.2 | MIT | extension |
-| tedious | 19.2.2 | MIT | extension |
+| tedious | 20.6.0 | MIT | extension |
 | tslib | 2.9.1 | 0BSD | extension |
 | undici-types | 6.21.0 | MIT | extension |
+| undici-types | 8.9.0 | MIT | extension |
 | viz.js | 2.1.2 | MIT | page |
 | w3c-keyname | 2.2.8 | MIT | page |
 | webpack | 5.112.2 | MIT | build runtime |
@@ -923,48 +923,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @js-joda/core 6.3.2
-
-License: BSD-3-Clause - https://github.com/js-joda/js-joda
-
-`LICENSE`
-
-```text
-BSD License
-
-For js-joda software
-
-Copyright (c) 2016, Philipp Thürwächter & Pattrick Hüper
- 
-All rights reserved.
- 
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
- 
- * Redistributions of source code must retain the above copyright notice,
-   this list of conditions and the following disclaimer.
- 
- * Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
- 
- * Neither the name of js-joda nor the names of its contributors
-   may be used to endorse or promote products derived from this software
-   without specific prior written permission.
- 
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
-"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
-LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
-A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
-CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
-EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
-PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
-PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
 ### @lezer/common 1.5.5
 
 License: MIT - https://code.haverbeke.berlin/lezer/common
@@ -1116,6 +1074,36 @@ SOFTWARE.
 ```
 
 ### @types/node 20.19.43
+
+License: MIT - https://github.com/DefinitelyTyped/DefinitelyTyped
+
+`LICENSE`
+
+```text
+MIT License
+
+    Copyright (c) Microsoft Corporation.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+```
+
+### @types/node 26.6.12
 
 License: MIT - https://github.com/DefinitelyTyped/DefinitelyTyped
 
@@ -4136,7 +4124,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### semver 7.8.5
+### semver 7.8.6
 
 License: ISC - https://github.com/npm/node-semver
 
@@ -4158,39 +4146,6 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
 IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
-
-### sprintf-js 1.1.3
-
-License: BSD-3-Clause - https://github.com/alexei/sprintf.js
-
-`LICENSE`
-
-```text
-Copyright (c) 2007-present, Alexandru Mărășteanu <hello@alexei.ro>
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-* Redistributions of source code must retain the above copyright
-  notice, this list of conditions and the following disclaimer.
-* Redistributions in binary form must reproduce the above copyright
-  notice, this list of conditions and the following disclaimer in the
-  documentation and/or other materials provided with the distribution.
-* Neither the name of this software nor the names of its contributors may be
-  used to endorse or promote products derived from this software without
-  specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
-ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
-WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR
-ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
-(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
-LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
-ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
-(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
-SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### sql-formatter 15.9.0
@@ -4341,7 +4296,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### tedious 19.2.2
+### tedious 20.6.0
 
 License: MIT - https://github.com/tediousjs/tedious
 
@@ -4350,7 +4305,7 @@ License: MIT - https://github.com/tediousjs/tedious
 ```text
 The MIT License
 
-Copyright (c) 2010-2018 Mike D Pilsbury
+Copyright (c) 2010-2026 Mike D Pilsbury
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -4393,6 +4348,36 @@ PERFORMANCE OF THIS SOFTWARE.
 ```
 
 ### undici-types 6.21.0
+
+License: MIT - https://github.com/nodejs/undici
+
+`LICENSE`
+
+```text
+MIT License
+
+Copyright (c) Matteo Collina and Undici contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### undici-types 8.9.0
 
 License: MIT - https://github.com/nodejs/undici
 
