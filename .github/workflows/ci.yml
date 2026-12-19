@@ -158,10 +158,11 @@ jobs:
           done
           echo "the package holds what it needs"
 
-  # The dependencies of the extension and of its build. The audit is not
-  # blocking yet: the known advisories are in the test toolchain and in a
-  # transitive dependency of the SQL Server driver, and both need a major
-  # upgrade. Failing the build on them would only teach everyone to ignore it.
+  # The shipped dependencies are gated: a high or critical advisory in the
+  # tree that is actually published fails the build. The full audit stays
+  # informational: the remaining advisories are in the test/build toolchain
+  # and need a major upgrade of its tools; failing on them would only teach
+  # everyone to ignore it.
   audit:
     runs-on: ubuntu-latest
     steps:
@@ -174,7 +175,11 @@ jobs:
 
       - run: npm ci
 
-      - run: npm audit --audit-level=high
+      - name: The shipped dependencies have no high or critical advisory
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: The build toolchain advisories are reported
+        run: npm audit --audit-level=high
         continue-on-error: true
 
   # The tests that need a real SQL Server. They are opt-in (they read the
