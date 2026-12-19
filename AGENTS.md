@@ -57,10 +57,14 @@ here, but it takes ~1 min on the first run (VS Code download).
 - **Small commits.** One subject per commit, and a commit that touches ten
   files for ten unrelated reasons is ten commits.
 - `database/IndexServices.js` caches one index **per database** under
-  `~/.vscode/sqlwayfarer/indexes/<server>/<database>.json`. The `<server>`
-  segment is the server string of the *connection* (e.g. `localhost`), not
-  `@@SERVERNAME`. Bump `INDEX_FORMAT_VERSION` only when the shape of an index
-  entry changes — it invalidates every cached index on every user's machine.
+  `<globalStorageUri>/indexes/<server>/<database>.json` in the extension (VS Code
+  removes that folder when the extension is uninstalled); standalone tools and
+  tests fall back to `~/.vscode/sqlwayfarer/indexes/<server>/<database>.json`,
+  and old files there are migrated on first use. The `<server>` segment is the
+  server string of the *connection* (e.g. `localhost`), not `@@SERVERNAME`.
+  `sqlwayfarer.index.persist` set to `false` keeps the index in memory only.
+  Bump `INDEX_FORMAT_VERSION` only when the shape of an index entry changes —
+  it invalidates every cached index on every user's machine.
 - `.vscode/launch.json` and `.vscode/tasks.json` are **tracked** (the rest of
   `.vscode/` is ignored, so each developer's personal settings stay private).
   They are the only way to run the extension from the sources: F5 starts an
