@@ -1,42 +1,60 @@
-# Welcome to your VS Code Extension
+# SQL Wayfarer — developer quickstart
+
+The full working notes (conventions, local SQL Server gotchas, live tests, tools) are in
+[AGENTS.md](AGENTS.md). This page is the short version.
 
 ## What's in the folder
 
-* This folder contains all of the files necessary for your extension.
-* `package.json` - this is the manifest file in which you declare your extension and command.
-  * The sample plugin registers a command and defines its title and command name. With this information VS Code can show the command in the command palette. It doesn’t yet need to load the plugin.
-* `extension.js` - this is the main file where you will provide the implementation of your command.
-  * The file exports one function, `activate`, which is called the very first time your extension is activated (in this case by executing the command). Inside the `activate` function we call `registerCommand`.
-  * We pass the function containing the implementation of the command as the second parameter to `registerCommand`.
+* `package.json` — the extension manifest: commands, settings, contributions, dependencies.
+* `extension.js` — the extension entry point: registers the panels, sidebar provider and
+  the `Clear Local Cache` command.
+* `panels/` — host-side orchestration, webview panel providers and message handlers.
+* `database/` — SQL Server access and analysis (index, dependency, lineage, footprint,
+  management/agent reports, migration, compare, data browser).
+* `storage/` — saved connections; passwords live in VS Code's `SecretStorage`.
+* `webview/` — browser-side plain `<script>` files for the Query, Explorer, Compare,
+  Management, Agent and Data Browser tabs, plus the sidebar page.
+* `webview-build/` — CodeMirror 6 sources, bundled by webpack into
+  `dist/webview/sqlEditor.js` (the only bundled part of the webview).
+* `test/` — mocha tests; `test/e2e/` — Playwright tests against the real pages;
+  `test/tools/` — standalone tools (legacy database generator, reports audit…).
+* `helper/SqlWayfarerSspi.cs` — C# helper for Windows integrated authentication; compiled to
+  `helper/SqlWayfarerSspi.exe` with its SHA-256 manifest.
 
-## Get up and running straight away
+## Get up and running
 
-* Press `F5` to open a new window with your extension loaded.
-* Run your command from the command palette by pressing (`Ctrl+Shift+P` or `Cmd+Shift+P` on Mac) and typing `Hello World`.
-* Set breakpoints in your code inside `extension.js` to debug your extension.
-* Find output from your extension in the debug console.
+1. Install dependencies: `npm ci`.
+2. Build once: `npm run build` (webpack → `dist/extension.js` and `dist/webview/sqlEditor.js`).
+3. On Windows, build the authentication helper once: `npm run build:helper`
+   (creates `helper/SqlWayfarerSspi.exe` and `helper/SqlWayfarerSspi.exe.sha256`).
+4. Press `F5` to launch the Extension Host on `dist/extension.js`; the build runs as a
+   `preLaunchTask`. The `.vscode/launch.json` and `.vscode/tasks.json` files are tracked so
+   this works from a fresh clone.
+5. Click the SQL Wayfarer compass in the Activity Bar, or run **SQL Wayfarer: Open SQL
+   Wayfarer** / **SQL Wayfarer: Open a Saved Connection** from the Command Palette.
 
 ## Make changes
 
-* You can relaunch the extension from the debug toolbar after changing code in `extension.js`.
-* You can also reload (`Ctrl+R` or `Cmd+R` on Mac) the VS Code window with your extension to load your changes.
-
-## Explore the API
-
-* You can open the full set of our API when you open the file `node_modules/@types/vscode/index.d.ts`.
+* Edit the sources, then rebuild (`npm run build`) or use the watch task; relaunch the
+  Extension Host from the debug toolbar or reload the VS Code window.
+* Host code changes require a rebuild of `dist/extension.js`; `webview/` scripts are loaded
+  directly as files by the extension (except the CodeMirror bundle in `webview-build/`).
+* Comments are in English, source files use 4-space indentation and test files use tabs.
 
 ## Run tests
 
-* Install the [Extension Test Runner](https://marketplace.visualstudio.com/items?itemName=ms-vscode.extension-test-runner)
-* Open the Testing view from the activity bar and click the Run Test" button, or use the hotkey `Ctrl/Cmd + ; A`
-* See the output of the test result in the Test Results view.
-* Make changes to `test/extension.test.js` or create new test files inside the `test` folder.
-  * The provided test runner will only consider files matching the name pattern `**.test.js`.
-  * You can create folders inside the `test` folder to structure your tests any way you want.
+* `npm run lint` — ESLint over the repository.
+* `npm run test:unit` — mocha tests without VS Code (the tests that need the `vscode`
+  module are skipped);
+* `npm test` — the full suite inside a real VS Code (downloads VS Code 1.100.0 on first run);
+* `npm run build` then `npm run test:e2e` — real webview pages in headless Chromium with
+  Playwright (`npx playwright install chromium` once);
+* live SQL Server tests are opt-in through `SQLWAYFARER_TEST_SQL`; see AGENTS.md for the
+  connection JSON and the temporary SQL login needed on Windows.
 
-## Go further
+## Learn more
 
- * [Follow UX guidelines](https://code.visualstudio.com/api/ux-guidelines/overview) to create extensions that seamlessly integrate with VS Code's native interface and patterns.
- * [Publish your extension](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) on the VS Code extension marketplace.
- * Automate builds by setting up [Continuous Integration](https://code.visualstudio.com/api/working-with-extensions/continuous-integration).
- * Integrate to the [report issue](https://code.visualstudio.com/api/get-started/wrapping-up#issue-reporting) flow to get issue and feature requests reported by users.
+* [AGENTS.md](AGENTS.md) — repository conventions, build/test commands, local SQL Server
+  notes and live-test setup.
+* [README.md](README.md) — what the extension does, for users.
+* [CHANGELOG.md](CHANGELOG.md) — release history.
