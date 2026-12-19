@@ -45,3 +45,7 @@ sqldemo/
 # The instance, the account and the databases of this workstation: local
 # notes for the agent, kept out of version control
 AGENTS.local.md
+
+# The working documents of the repository (the audits, the reviews, the
+# evaluation of the editor): private notes, never published
+docs/
