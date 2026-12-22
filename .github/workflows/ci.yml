@@ -185,18 +185,25 @@ jobs:
   # The tests that need a real SQL Server. They are opt-in (they read the
   # connection from SQLWAYFARER_TEST_SQL) and they create the databases they
   # need, so a throwaway instance is enough.
+  # Every version the extension supports: what the Management and Agent tabs
+  # offer depends on it, and each of their actions is run on each of them.
   sql-integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sqlserver: ['2017', '2019', '2022', '2025']
     services:
       mssql:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+        image: mcr.microsoft.com/mssql/server:${{ matrix.sqlserver }}-latest
         env:
           ACCEPT_EULA: Y
           MSSQL_SA_PASSWORD: Sqlwayfarer2026
+          MSSQL_AGENT_ENABLED: 'true'
         ports:
           - 1433:1433
         options: >-
-          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Sqlwayfarer2026 -C -Q 'SELECT 1'"
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Sqlwayfarer2026 -C -Q 'SELECT 1' || /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P Sqlwayfarer2026 -Q 'SELECT 1'"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 30

@@ -116,6 +116,15 @@ npm test
 A SQL login is required (see the `mssql` gotcha above). The live suite
 creates its own scratch database and drops it in its teardown.
 
+`test/liveManagement.test.js` and `test/liveAgent.test.js` drive every action
+of the two tabs: the form is filled in like the page does (`test/support/liveTabs.js`),
+the script is really run on objects of their own (`WayfarerMgmt*`,
+`WayfarerLive*`), and an action nobody drives fails the suite. The CI runs them
+on SQL Server 2017, 2019, 2022 and 2025. What depends on the version or the
+edition is written in the catalogue (`minVersion`, `maxVersion`, `editions`,
+`notOnAzureSql`, on an action or on one value of a list) and the tab greys it
+out or leaves it out: see `unavailableOn` in `webview/managementManager.js`.
+
 ### A database of the size of a real legacy one
 
 `test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch

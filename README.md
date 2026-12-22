@@ -52,7 +52,7 @@ Where the analysis is unsure (dynamic SQL, an ambiguous name, a definition that 
 
 The dependency analysis needs a local index. It is never built behind your back: the Explorer offers **Build index** and says what it costs. Everything else works without it.
 
-Needs VS Code 1.100+ and SQL Server 2017+ or Azure SQL. `db_datareader` is enough to browse; `VIEW DEFINITION` for code and dependencies.
+Needs VS Code 1.100+ and SQL Server 2017+ or Azure SQL. The Management and Agent tabs offer what your version and edition have: every one of their scripts is run by the CI on SQL Server 2017, 2019, 2022 and 2025. `db_datareader` is enough to browse; `VIEW DEFINITION` for code and dependencies.
 
 ## Privacy
 
