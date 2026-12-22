@@ -24,9 +24,11 @@ const agentEscape = AGENT_BASE_MODULE ? AGENT_BASE_MODULE.escapeHtml : escapeHtm
 // The report the tab opens on: every job, what needs a look first.
 const AGENT_OVERVIEW = 'JOB1';
 
-// SERVERPROPERTY('EngineEdition') of Azure SQL Database and of Azure SQL Managed Instance.
+// SERVERPROPERTY('EngineEdition') of Azure SQL Database, of Azure SQL Managed Instance and of Express.
 const AGENT_AZURE_SQL_DATABASE = 5;
 const AGENT_AZURE_SQL_MANAGED_INSTANCE = 8;
+// The Express edition has the tables of msdb but no Agent service.
+const AGENT_EXPRESS = 4;
 
 // === Validation of the Agent actions ========================================
 // Beyond the required fields, masks and ranges checked for every tab, an Agent
@@ -274,6 +276,7 @@ class AgentManager extends AgentBaseManager {
             ids: {
                 filter: 'agentFilter',
                 database: 'agentDatabase',
+                engine: 'agentEngine',
                 catalog: 'agentCatalog',
                 title: 'agentReportTitle',
                 note: 'agentReportNote',
@@ -397,7 +400,8 @@ class AgentManager extends AgentBaseManager {
         if (this.engineEdition === AGENT_AZURE_SQL_MANAGED_INSTANCE && action.notOnAzureSqlMi) {
             return 'Multi-server administration (MSX) is not supported on Azure SQL Managed Instance.';
         }
-        return null;
+        if (this.engineEdition === AGENT_EXPRESS) return 'The Express edition has no SQL Server Agent.';
+        return super.blockedReason(action);
     }
 
     validateAction(action, params) {

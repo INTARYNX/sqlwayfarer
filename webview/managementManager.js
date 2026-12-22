@@ -22,6 +22,8 @@ const MANAGEMENT_CATEGORY_LIST = (typeof module !== 'undefined' && module.export
 // unit-tested without a page.
 
 const IDENTIFIER_MAX = 128;
+// SERVERPROPERTY('EngineEdition') of Azure SQL Database.
+const AZURE_SQL_DATABASE = 5;
 const DATETIME_PLACEHOLDER = 'yyyy-mm-dd hh:mm:ss';
 
 function maskOf(def) {
@@ -133,6 +135,42 @@ function resolveParam(param, values) {
     return { def, visible };
 }
 
+// === Version of the server ==================================================
+// What an action, a parameter or a value of a list needs of the server: the catalogue
+// writes `minVersion` / `maxVersion` (major versions: 15 is SQL Server 2019), `notOnAzureSql`
+// or `editions` (engine editions). A server that has not answered yet, and Azure SQL whose
+// version number says nothing, have every feature.
+
+const VERSION_NAMES = { 12: '2014', 13: '2016', 14: '2017', 15: '2019', 16: '2022', 17: '2025' };
+
+// Why the server cannot do it, or null when it can.
+function unavailableOn(needs, engine) {
+    const server = engine || {};
+    if (needs.notOnAzureSql && server.engineEdition === AZURE_SQL_DATABASE) return 'Not available on Azure SQL Database.';
+    if (needs.editions && server.engineEdition != null && !needs.editions.includes(server.engineEdition)) {
+        return `Not available in the ${String(server.edition || 'current').replace(/ \(.*$/, '').replace(/ Edition$/, '')} edition.`;
+    }
+    if (server.version == null) return null;
+    if (needs.minVersion && server.version < needs.minVersion) return `Needs SQL Server ${VERSION_NAMES[needs.minVersion] || needs.minVersion} or later.`;
+    if (needs.maxVersion && server.version > needs.maxVersion) return `Not available after SQL Server ${VERSION_NAMES[needs.maxVersion] || needs.maxVersion}.`;
+    return null;
+}
+
+// The options of a closed list the server knows.
+function optionsFor(options, engine) {
+    return (options || []).filter(option => !(option && typeof option === 'object') || !unavailableOn(option, engine));
+}
+
+// "SQL Server 2022 · Developer", what the lists of the tab are made for.
+function engineLabel(engine) {
+    const server = engine || {};
+    if (server.engineEdition == null) return '';
+    if (server.engineEdition === AZURE_SQL_DATABASE) return 'Azure SQL Database';
+    if (server.engineEdition === 8) return 'Azure SQL Managed Instance';
+    const edition = String(server.edition || '').replace(/ \(.*$/, '').replace(/ Edition$/, '');
+    return 'SQL Server' + (server.version ? ' ' + (VERSION_NAMES[server.version] || server.version) : '') + (edition ? ' · ' + edition : '');
+}
+
 function validateParams(action, params) {
     const values = params || {};
     for (const param of action.params || []) {
@@ -174,12 +212,17 @@ function validateParams(action, params) {
     return null;
 }
 
+// A database name can hold characters a file name cannot.
+function fileNamePart(text) {
+    return text.replace(/[<>:"/\\|?*]/g, '_');
+}
+
 function resolveFileName(template, values, database) {
     return String(template || '').replace(/\{(\w+)\}/g, function (match, token) {
         const raw = values && values[token] != null ? String(values[token]).trim() : '';
-        if (raw) return raw;
-        if (token === 'database') return database || 'database';
-        if (token === 'target') return (database || 'database') + '_copy';
+        if (raw) return fileNamePart(raw);
+        if (token === 'database') return fileNamePart(database || 'database');
+        if (token === 'target') return fileNamePart(database || 'database') + '_copy';
         return token;
     });
 }
@@ -192,8 +235,29 @@ function buildDefaultPath(file, values, paths, database) {
     if (!dir && !name) return '';
     if (!dir) return name;
     if (!name) return dir;
-    const last = dir.slice(-1);
-    return dir + (last === '\\' || last === '/' ? '' : '\\') + name;
+    return withSeparator(dir) + name;
+}
+
+// A folder of the server with its separator: SQL Server on Linux uses /.
+function withSeparator(dir) {
+    if (/[\\/]$/.test(dir)) return dir;
+    return dir + (dir.startsWith('/') ? '/' : '\\');
+}
+
+// The path a file field holds before the user types one: the folder of the server, and the
+// file name once what it is made of is known. '' when there is nothing sensible to propose.
+function proposePath(def, values, paths, database) {
+    const file = def.file;
+    const dir = file && paths && paths[file.defaultDir || 'backup'];
+    if (!dir) return '';
+    const given = name => String(values && values[name] != null ? values[name] : '').trim();
+    if (file.needs && !given(file.needs)) return '';
+    if (file.mode === 'folder') return String(dir);
+    // The file to read is not known: its folder is, and only its name is left to add.
+    if (!file.defaultName) return def.required ? withSeparator(String(dir)) : '';
+    if (file.defaultName.includes('{target}') && !given('target')) return '';
+    if (file.defaultName.includes('{database}') && !database) return '';
+    return buildDefaultPath(file, values, paths, database);
 }
 
 function escapeHtml(value) {
@@ -256,11 +320,9 @@ function nextSort(sort, column) {
 }
 
 // Option lists that do not depend on the selected database: one cache entry serves every database.
-const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'engine']);
+const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'oledbProviders', 'engine']);
 // A list read from the server stays valid this long; after that it is read again when its action is on screen.
 const OPTION_TTL_MS = 5 * 60 * 1000;
-// SERVERPROPERTY('EngineEdition') of Azure SQL Database.
-const AZURE_SQL_DATABASE = 5;
 
 // === Management tab manager =================================================
 class ManagementManager {
@@ -271,6 +333,7 @@ class ManagementManager {
         const ids = Object.assign({
             filter: 'managementFilter',
             database: 'managementDatabase',
+            engine: 'managementEngine',
             catalog: 'managementCatalog',
             title: 'managementReportTitle',
             note: 'managementReportNote',
@@ -298,6 +361,7 @@ class ManagementManager {
         this.el = {
             filter: byId(ids.filter),
             database: byId(ids.database),
+            engine: byId(ids.engine),
             catalog: catalog,
             title: byId(ids.title),
             note: byId(ids.note),
@@ -338,7 +402,8 @@ class ManagementManager {
         this.optionsDatabase = undefined;
         this.paths = null;
         this.fileRequestId = 0;
-        this.engineEdition = null;
+        // The server: { engineEdition, version, edition }, null until it has answered.
+        this.engine = null;
         // The accordion: the group that is open and the action that is unfolded.
         this.openedGroup = null;
         this.expandedAction = null;
@@ -611,6 +676,17 @@ class ManagementManager {
         return wrapper;
     }
 
+    // The parameter as it is on screen: its variant, and only the values this server knows.
+    resolve(param, values) {
+        const resolved = resolveParam(param, values);
+        if (resolved.def.options) resolved.def.options = optionsFor(resolved.def.options, this.engine);
+        return resolved;
+    }
+
+    get engineEdition() {
+        return this.engine ? this.engine.engineEdition : null;
+    }
+
     currentValues(actionId) {
         const row = this.rows.get(actionId);
         const values = {};
@@ -651,7 +727,7 @@ class ManagementManager {
 
     renderParamControl(action, param, wrapper) {
         const values = this.currentValues(action.id);
-        const resolved = resolveParam(param, values);
+        const resolved = this.resolve(param, values);
         const def = resolved.def;
         const visible = resolved.visible;
         const label = wrapper.querySelector('.mgmt-param-label');
@@ -669,7 +745,14 @@ class ManagementManager {
         const signature = this.controlSignature(def);
         const existing = host.querySelector('[data-param]');
         if (existing && wrapper.dataset.signature === signature) return;
-        const previous = existing ? existing.value : '';
+        // A path that was only proposed does not outlive the field it was proposed for.
+        const proposed = existing && existing.dataset.auto !== undefined && existing.dataset.auto === existing.value;
+        // Nor does the value of a closed list outlive what it was a value of: AUTO_SHRINK does not
+        // start at ON because READ_COMMITTED_SNAPSHOT was at ON.
+        const variant = param.variants ? String(values[param.variants.by] || '') : '';
+        const ofAnother = existing && def.type === 'select' && !def.source && wrapper.dataset.variant !== variant;
+        const previous = existing && !proposed && !ofAnother ? existing.value : '';
+        wrapper.dataset.variant = variant;
         host.innerHTML = '';
         let field;
         if (def.file) {
@@ -815,7 +898,7 @@ class ManagementManager {
         const wrapper = row.querySelector('[data-param-wrapper="' + paramName + '"]');
         if (!param || !wrapper || wrapper.hidden) return;
         const values = this.currentValues(actionId);
-        const def = resolveParam(param, values).def;
+        const def = this.resolve(param, values).def;
         if (!def.source) return;
         const select = wrapper.querySelector('select[data-param]');
         if (!select) return;
@@ -874,7 +957,7 @@ class ManagementManager {
         for (const param of action.params || []) {
             const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
             if (!wrapper || wrapper.hidden) continue;
-            const def = resolveParam(param, values).def;
+            const def = this.resolve(param, values).def;
             if (def.source) {
                 const context = def.dependsOn ? String(values[def.dependsOn] == null ? '' : values[def.dependsOn]).trim() : '';
                 if (def.dependsOn && !context) continue;
@@ -918,24 +1001,29 @@ class ManagementManager {
         this.pendingOptions.clear();
         this.acceptedOptionRequests.clear();
         this.paths = null;
-        this.engineEdition = null;
+        this.engine = null;
         this.optionsDatabase = undefined;
         this.applyEngine();
         this.ensureOptions();
     }
 
-    // Why the connected engine cannot run an action, or null when it can. The base
-    // rule is Azure SQL Database, which has no backups, attach / detach or sp_configure.
+    // Why the connected server cannot run an action, or null when it can: its version, its
+    // edition, or Azure SQL Database, which has no backups, attach / detach or sp_configure.
     blockedReason(action) {
-        if (action.notOnAzureSql && this.engineEdition === AZURE_SQL_DATABASE) return 'Not available on Azure SQL Database.';
-        return null;
+        return unavailableOn(action, this.engine);
     }
 
     // Actions the connected engine cannot run are greyed out, with the reason written under them.
     applyEngine() {
+        if (this.el.engine) this.el.engine.textContent = engineLabel(this.engine);
         for (const [actionId, action] of this.actions) {
             const row = this.rows.get(actionId);
             if (!row) continue;
+            // A closed list only offers what this server knows.
+            for (const param of action.params || []) {
+                const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
+                if (wrapper && (param.options || param.variants)) this.renderParamControl(action, param, wrapper);
+            }
             const reason = this.blockedReason(action);
             const blocked = !!reason;
             row.classList.toggle('unavailable', blocked);
@@ -960,7 +1048,7 @@ class ManagementManager {
             for (const param of action.params || []) {
                 const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
                 if (!wrapper || wrapper.hidden) continue;
-                const def = resolveParam(param, values).def;
+                const def = this.resolve(param, values).def;
                 if (!def.source) continue;
                 if (!wrapper.querySelector('select[data-param]')) continue;
                 this.populateSelect(actionId, param.name);
@@ -978,7 +1066,7 @@ class ManagementManager {
         for (const param of action.params || []) {
             const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
             if (!wrapper || wrapper.hidden) continue;
-            const def = resolveParam(param, values).def;
+            const def = this.resolve(param, values).def;
             if (!def.source || def.dependsOn !== changedParam) continue;
             const select = wrapper.querySelector('select[data-param]');
             if (select) {
@@ -1058,7 +1146,7 @@ class ManagementManager {
         const wrapper = row.querySelector('[data-param-wrapper="' + paramName + '"]');
         if (!param || !wrapper || wrapper.hidden) return;
         const values = this.currentValues(actionId);
-        const def = resolveParam(param, values).def;
+        const def = this.resolve(param, values).def;
         if (!def.file) return;
         const database = appState.currentDatabase || null;
         const cached = this.optionCache.get(this.optionKey('paths', database, ''));
@@ -1100,7 +1188,7 @@ class ManagementManager {
             this.pendingOptions.delete(key);
             if (result && result.paths) this.paths = result.paths;
             if (result && result.engineEdition !== undefined) {
-                this.engineEdition = result.engineEdition;
+                this.engine = { engineEdition: result.engineEdition, version: result.version == null ? null : result.version, edition: result.edition || null };
                 this.applyEngine();
             }
         }
@@ -1133,7 +1221,7 @@ class ManagementManager {
             const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
             const field = wrapper ? wrapper.querySelector('[data-param]') : null;
             const visible = !wrapper || !wrapper.hidden;
-            params[param.name] = visible && field ? maskedValue(maskOf(resolveParam(param, values).def), field.value) : '';
+            params[param.name] = visible && field ? maskedValue(maskOf(this.resolve(param, values).def), field.value) : '';
         }
         return params;
     }
@@ -1631,7 +1719,7 @@ ManagementManager.validateParams = validateParams;
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         ManagementManager, MANAGEMENT_GROUPS: MANAGEMENT_CATALOG, MANAGEMENT_CATEGORIES: MANAGEMENT_CATEGORY_LIST,
-        validateParams, resolveParam, buildDefaultPath, maskOf, applyMask, maskedValue, validateMasked, isWideParam, groupActions,
+        validateParams, resolveParam, buildDefaultPath, proposePath, unavailableOn, optionsFor, engineLabel, maskOf, applyMask, maskedValue, validateMasked, isWideParam, groupActions,
         compareCells, sortRows, filterRows, nextSort, escapeHtml, cellText
     };
 }

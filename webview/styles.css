@@ -5133,6 +5133,21 @@ table.fp-cols .fp-center { text-align: center; }
     text-overflow: ellipsis;
 }
 
+/* The version the lists of the tab are made for. */
+.mgmt-engine {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    border-radius: 9px;
+    font-size: 11px;
+    white-space: nowrap;
+    color: var(--vscode-badge-foreground);
+    background: var(--vscode-badge-background);
+}
+
+.mgmt-engine:empty {
+    display: none;
+}
+
 .management-db-label.missing {
     font-style: italic;
 }

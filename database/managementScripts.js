@@ -85,8 +85,9 @@ function fromMaster(body) {
     return `USE [master];\nGO\n${body}`;
 }
 
-function backupScript(keyword, database, path, extra) {
-    const withList = extra ? `${extra}, INIT, COMPRESSION, CHECKSUM, STATS = 10` : 'INIT, COMPRESSION, CHECKSUM, STATS = 10';
+// `compression` is false on the editions that cannot write a compressed backup.
+function backupScript(keyword, database, path, compression, extra) {
+    const withList = [extra, 'INIT', compression === false ? null : 'COMPRESSION', 'CHECKSUM', 'STATS = 10'].filter(Boolean).join(', ');
     return `${keyword} ${databaseName(database)} TO DISK = ${literal(required(path, 'Backup file'))}\nWITH ${withList};`;
 }
 
@@ -228,7 +229,7 @@ function buildManagementScript(action, database, params, context) {
             if (!/^[A-Z_][A-Z0-9_]*$/.test(option)) throw new Error('The database option must be one word (for example RECOVERY or READ_COMMITTED_SNAPSHOT).');
             const value = required(p.value, 'Value').toUpperCase();
             if (!/^[A-Z0-9_]+$/.test(value)) throw new Error('The value must be a word or a number.');
-            const separator = /^(COMPATIBILITY_LEVEL|DELAYED_DURABILITY)$/.test(option) ? ' = ' : ' ';
+            const separator = /^(COMPATIBILITY_LEVEL|DELAYED_DURABILITY|ACCELERATED_DATABASE_RECOVERY|OPTIMIZED_LOCKING)$/.test(option) ? ' = ' : ' ';
             return `-- Common options:
 --   SET RECOVERY SIMPLE | FULL | BULK_LOGGED
 --   SET COMPATIBILITY_LEVEL = 150
@@ -239,13 +240,13 @@ function buildManagementScript(action, database, params, context) {
 ${warning('changes a database setting; some options need exclusive access.', `ALTER DATABASE ${databaseName(database)} SET ${option}${separator}${value};`)}`;
         }
         case 'B4': {
-            const script = backupScript('BACKUP DATABASE', database, p.path);
+            const script = backupScript('BACKUP DATABASE', database, p.path, c.compression);
             return script.replace(/;$/, '\n    -- , COPY_ONLY  -- keeps this backup out of the differential base\n;');
         }
         case 'B5':
-            return backupScript('BACKUP DATABASE', database, p.path, 'DIFFERENTIAL');
+            return backupScript('BACKUP DATABASE', database, p.path, c.compression, 'DIFFERENTIAL');
         case 'B6': {
-            const body = backupScript('BACKUP LOG', database, p.path);
+            const body = backupScript('BACKUP LOG', database, p.path, c.compression);
             return String(c.recoveryModel || '').toUpperCase() === 'SIMPLE'
                 ? warning(`${text(database)} uses the SIMPLE recovery model; log backups need FULL or BULK_LOGGED.`, body)
                 : body;
@@ -365,7 +366,9 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
         case 'S18': {
             const name = required(p.name, 'Linked server name');
             const dataSource = required(p.dataSource, 'Data source');
-            const provider = choice(p.provider, 'Provider', ['MSOLEDBSQL', 'MSOLEDBSQL19', 'SQLNCLI11', 'MSDASQL'], 'MSOLEDBSQL');
+            // The list of the form is that of the providers installed on the server.
+            const provider = text(p.provider) || 'MSOLEDBSQL';
+            if (!/^[\w. -]{1,128}$/.test(provider)) throw new Error('Provider must be the name of an OLE DB provider.');
             const auth = choice(p.auth, 'Login', ['CURRENT', 'SQL'], 'CURRENT');
             const rpcOut = choice(p.rpcOut, 'RPC out', ['NO', 'YES'], 'NO') === 'YES';
             const server = literal(name);

@@ -190,11 +190,11 @@ suite('Agent catalogue', () => {
 
 	test('the actions Azure SQL cannot run are known: all of them on Azure SQL Database, MSX on Managed Instance', () => {
 		const fake = Object.create(AgentManager.prototype);
-		fake.engineEdition = 5;
+		fake.engine = { engineEdition: 5 };
 		for (const action of actions) {
 			assert.strictEqual(fake.blockedReason(action), 'SQL Server Agent is not available on Azure SQL Database.', action.id);
 		}
-		fake.engineEdition = 8;
+		fake.engine = { engineEdition: 8 };
 		for (const action of actions) {
 			const blocked = fake.blockedReason(action);
 			if (action.notOnAzureSqlMi) assert.strictEqual(blocked, 'Multi-server administration (MSX) is not supported on Azure SQL Managed Instance.', action.id);
@@ -202,9 +202,11 @@ suite('Agent catalogue', () => {
 		}
 		assert.deepStrictEqual(actions.filter(action => action.notOnAzureSqlMi).map(action => action.id),
 			['MSX1', 'MSX2', 'MSX3', 'MSX4', 'MSX5', 'MSX6', 'MSX7', 'MSX8', 'MSX9']);
-		fake.engineEdition = 3;
+		fake.engine = { engineEdition: 4, version: 16, edition: 'Express Edition (64-bit)' };
+		assert.strictEqual(fake.blockedReason(actions[0]), 'The Express edition has no SQL Server Agent.');
+		fake.engine = { engineEdition: 3, version: 14 };
 		for (const action of actions) assert.strictEqual(fake.blockedReason(action), null, action.id);
-		fake.engineEdition = null;
+		fake.engine = null;
 		for (const action of actions) assert.strictEqual(fake.blockedReason(action), null, action.id);
 	});
 

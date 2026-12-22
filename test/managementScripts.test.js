@@ -383,7 +383,7 @@ suite('Management scripts: linked servers', () => {
 		assert.ok(sql.endsWith("-- Then test it: EXEC sp_testlinkedserver N'R';"));
 		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: 'h', auth: 'SQL' }), 'Remote login is required');
 		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: '' }), 'Data source is required');
-		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: 'h', provider: 'EVIL' }), 'Provider must be one of');
+		rejects(() => buildManagementScript('S18', null, { name: 'R', dataSource: 'h', provider: "EVIL'; --" }), 'Provider must be the name');
 	});
 
 	test('S19 tests the linked server and answers one row, S20 drops it with a warning', () => {

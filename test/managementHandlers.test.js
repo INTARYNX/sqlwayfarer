@@ -77,7 +77,7 @@ function paramsFor(action) {
 				else if (def.value !== undefined) params[param.name] = String(def.value);
 				else params[param.name] = '';
 			} else {
-				const options = (def.options || []).map(option => String(option));
+				const options = (def.options || []).map(option => String(option.value || option));
 				if (values[param.name] !== undefined && !['option', 'value'].includes(param.name)) params[param.name] = values[param.name];
 				else if (def.value !== undefined && options.includes(String(def.value))) params[param.name] = String(def.value);
 				else params[param.name] = options[0] || '';
@@ -732,7 +732,51 @@ suite('Management option lists', () => {
 		const { handlers, posts, connection } = optionSetup();
 		connection.executeQuery = async sql => sql.includes("SERVERPROPERTY('EngineEdition')") ? { recordset: [{ engine_edition: 5 }] } : { recordset: [] };
 		await handlers.handleOptions('Demo', [{ key: 'engine||', kind: 'engine', tableName: null }], 11);
-		assert.deepStrictEqual(posts[posts.length - 1].results['engine||'], { engineEdition: 5 });
+		assert.deepStrictEqual(posts[posts.length - 1].results['engine||'], { engineEdition: 5, version: null, edition: null });
+	});
+
+	test('the engine list says the version and the edition', async () => {
+		const { handlers, posts, connection } = optionSetup();
+		connection.executeQuery = async () => ({ recordset: [{ engine_edition: 2, product_version: '15.0.4123.1', edition: 'Standard Edition (64-bit)' }] });
+		await handlers.handleOptions(null, [{ key: 'engine||', kind: 'engine', tableName: null }], 11);
+		assert.deepStrictEqual(posts[0].results['engine||'], { engineEdition: 2, version: 15, edition: 'Standard Edition (64-bit)' });
+	});
+
+	test('the backup folder comes from the registry when it is not a server property', async () => {
+		const { handlers, posts, connection } = optionSetup();
+		connection.executeQuery = async sql => {
+			if (!/xp_instance_regread/.test(sql)) return { recordset: [{ backup_path: null, data_path: 'C:\\Data\\', log_path: 'C:\\Log\\' }] };
+			assert.ok(sql.includes("N'Software\\Microsoft\\MSSQLServer\\MSSQLServer'"), sql);
+			return { recordset: [{ Value: 'BackupDirectory', Data: 'D:\\Backup' }] };
+		};
+		await handlers.handleOptions(null, [{ key: 'k', kind: 'paths' }], 1);
+		assert.strictEqual(posts[0].results.k.paths.backup, 'D:\\Backup');
+		const original = connection.executeQuery;
+		connection.executeQuery = async sql => { if (/regread/.test(sql)) throw new Error('denied'); return original(sql); };
+		await handlers.handleOptions(null, [{ key: 'k', kind: 'paths' }], 2);
+		assert.deepStrictEqual(posts[1].results.k.paths, { backup: null, data: 'C:\\Data\\', log: 'C:\\Log\\' });
+	});
+
+	test('the providers of a linked server are those of the server, the SQL Server ones first', async () => {
+		const { handlers, posts, connection } = optionSetup();
+		connection.executeQuery = async () => ({ recordset: [{ 'Provider Name': 'MSDASQL' }, { 'Provider Name': 'SQLNCLI11' }, { 'Provider Name': 'MSOLEDBSQL' }] });
+		await handlers.handleOptions(null, [{ key: 'k', kind: 'oledbProviders' }], 1);
+		assert.deepStrictEqual(posts[0].results.k.options.map(option => option.value), ['MSOLEDBSQL', 'SQLNCLI11', 'MSDASQL']);
+		connection.executeQuery = async sql => { if (/enum_oledb/.test(sql)) throw new Error('denied'); return { recordset: [{ engine_edition: 3, product_version: '14.0.1' }] }; };
+		await handlers.handleOptions(null, [{ key: 'k', kind: 'oledbProviders' }], 2);
+		assert.ok(posts[1].results.k.options.some(option => option.value === 'SQLNCLI11'));
+	});
+
+	test('a backup is not compressed on an edition that cannot', async () => {
+		for (const [row, compressed] of [[{ engine_edition: 4, edition: 'Express Edition (64-bit)' }, false], [{ engine_edition: 2, edition: 'Web Edition (64-bit)' }, false], [{ engine_edition: 2, edition: 'Standard Edition (64-bit)' }, true]]) {
+			for (const id of ['B4', 'B5', 'B6']) {
+				const { handlers, posts, connection } = optionSetup();
+				connection.executeQuery = async sql => ({ recordset: sql.includes("SERVERPROPERTY('EngineEdition')") ? [row] : [] });
+				await handlers.handleScript(id, 'Demo', { path: 'C:\\b.bak' });
+				assert.strictEqual(/COMPRESSION/.test(posts[0].script), compressed, id + ' ' + row.edition);
+				assert.ok(posts[0].script.includes('INIT') && posts[0].script.includes('CHECKSUM'));
+			}
+		}
 	});
 
 	test('option errors stay per list and database lists need a selected database', async () => {

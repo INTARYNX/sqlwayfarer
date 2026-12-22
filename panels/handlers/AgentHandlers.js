@@ -2,6 +2,7 @@
 
 const { buildAgentScript } = require('../../database/agentScripts');
 const AgentReports = require('../../database/agentReports');
+const { ENGINE_SQL, describeEngine } = require('../../database/serverVersion');
 
 // === Agent handler =========================================================
 // Reports (database/agentReports.js) are read-only queries on msdb / master
@@ -136,9 +137,7 @@ class AgentHandlers {
                 return { options: this._optionRows(rows) };
             }
             case 'engine': {
-                const rows = await this._rows(null, "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition");
-                const edition = rows[0] ? Number(rows[0].engine_edition) : NaN;
-                return { engineEdition: Number.isFinite(edition) ? edition : null };
+                return describeEngine((await this._rows(null, ENGINE_SQL))[0]);
             }
             case 'logins': {
                 const rows = await this._rows(null, `

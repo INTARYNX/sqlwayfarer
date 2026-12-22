@@ -1,7 +1,8 @@
 const assert = require('assert');
 const {
 	MANAGEMENT_GROUPS, MANAGEMENT_CATEGORIES, validateParams, resolveParam, buildDefaultPath,
-	applyMask, maskedValue, validateMasked, isWideParam, groupActions, compareCells, sortRows, filterRows, nextSort
+	applyMask, maskedValue, validateMasked, isWideParam, groupActions, compareCells, sortRows, filterRows, nextSort,
+	proposePath, unavailableOn, optionsFor, engineLabel
 } = require('../webview/managementManager');
 
 const actions = MANAGEMENT_GROUPS.flatMap(group => group.actions.map(action => ({ ...action, group: group.id })));
@@ -54,7 +55,7 @@ suite('Management catalogue', () => {
 				assert.strictEqual(kinds.length, 1, label + ' must have exactly one control (' + kinds.join(',') + ')');
 				if (def.type === 'select' && !def.source) {
 					assert.ok(Array.isArray(def.options) && def.options.length > 0, label);
-					if (def.value !== undefined) assert.ok(def.options.includes(def.value), label);
+					if (def.value !== undefined) assert.ok(def.options.some(option => (option.value || option) === def.value), label);
 				}
 				if (def.source) {
 					assert.ok(typeof def.source === 'string' && def.source.length > 0, label);
@@ -117,7 +118,11 @@ suite('Management catalogue', () => {
 		assert.strictEqual(resolveParam(principal, { kind: 'ROLE' }).def.source, 'userDefinedRoles');
 		const b2 = actionById.get('B2');
 		const value = b2.params.find(param => param.name === 'value');
-		assert.deepStrictEqual(resolveParam(value, { option: 'COMPATIBILITY_LEVEL' }).def.options, ['110', '120', '130', '140', '150', '160']);
+		const levels = version => optionsFor(resolveParam(value, { option: 'COMPATIBILITY_LEVEL' }).def.options, { engineEdition: 3, version }).map(option => option.value || option);
+		assert.deepStrictEqual(levels(14), ['140', '130', '120', '110', '100']);
+		assert.strictEqual(levels(15)[0], '150', 'the first level is the one of the server');
+		assert.strictEqual(levels(17)[0], '170');
+		assert.strictEqual(levels(null).length, 8, 'a server that has not answered has every level');
 		const b10 = actionById.get('B10');
 		const standby = b10.params.find(param => param.name === 'standbyFile');
 		assert.strictEqual(resolveParam(standby, { recovery: 'RECOVERY' }).visible, false);

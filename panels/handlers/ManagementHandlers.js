@@ -5,6 +5,7 @@ const { readSchemaModel } = require('../../database/schemaCatalog');
 const { buildDatabaseScript } = require('../../database/databaseScript');
 const ManagementReports = require('../../database/managementReports');
 const { ActivitySampler } = require('../../database/managementActivity');
+const { ENGINE_SQL, describeEngine, writesCompressedBackups } = require('../../database/serverVersion');
 const { choiceParam } = ManagementReports;
 
 // === Management handler ====================================================
@@ -127,10 +128,22 @@ class ManagementHandlers {
                 return { paths: { backup: row.backup_path || null, data: row.data_path || null, log: row.log_path || null } };
             }
             case 'engine': {
-                // Azure SQL Database (5) lacks backups, attach / detach and sp_configure: the tab greys those out.
-                const rows = await this._rows(null, "SELECT CAST(SERVERPROPERTY('EngineEdition') AS int) AS engine_edition");
-                const edition = rows[0] ? Number(rows[0].engine_edition) : NaN;
-                return { engineEdition: Number.isFinite(edition) ? edition : null };
+                // The tab greys out what this version, this edition or Azure SQL does not have.
+                return this._engine();
+            }
+            case 'oledbProviders': {
+                let names = [];
+                try {
+                    names = (await this._rows(null, 'EXEC master.dbo.xp_enum_oledb_providers')).map(row => String(row['Provider Name'] || '')).filter(Boolean);
+                } catch {
+                    // Not allowed, or not there (Linux): the providers setup installs.
+                }
+                if (!names.length) {
+                    const { version } = await this._engine();
+                    names = version !== null && version < 16 ? ['SQLNCLI11', 'MSOLEDBSQL', 'MSDASQL'] : ['MSOLEDBSQL', 'MSOLEDBSQL19', 'MSDASQL'];
+                }
+                const forSqlServer = names.filter(name => /^(MSOLEDBSQL|SQLNCLI)/i.test(name)).sort();
+                return { options: this._optionRows([...forSqlServer, ...names.filter(name => !forSqlServer.includes(name)).sort()].map(name => ({ name }))) };
             }
             case 'linkedServers': {
                 const rows = await this._rows(null, 'SELECT name FROM sys.servers WHERE is_linked = 1 ORDER BY name');
@@ -306,6 +319,27 @@ class ManagementHandlers {
         }
     }
 
+    // Before SQL Server 2019 the backup folder is not a server property, only a registry value.
+    async _registryBackupPath() {
+        try {
+            const rows = await this._rows(null, `
+                EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE',
+                    N'Software\\Microsoft\\MSSQLServer\\MSSQLServer', N'BackupDirectory'`);
+            return (rows[0] && rows[0].Data) || null;
+        } catch {
+            return null;
+        }
+    }
+
+    async _engine() {
+        return describeEngine((await this._rows(null, ENGINE_SQL))[0]);
+    }
+
+    // Without a path there is no script to write: the server is not asked.
+    async _compressedBackup(params) {
+        return !String(params.path || '').trim() || writesCompressedBackups(await this._engine());
+    }
+
     _requireDatabase(database) {
         return this._reports.requireDatabase(database);
     }
@@ -384,11 +418,16 @@ class ManagementHandlers {
                 }
                 return { script: buildManagementScript('P10', db, p, { definition }), database: db };
             }
+            case 'B4':
+            case 'B5': {
+                const db = this._requireDatabase(database);
+                return { script: buildManagementScript(action, db, p, { compression: await this._compressedBackup(p) }), database: null };
+            }
             case 'B6': {
                 const db = this._requireDatabase(database);
                 const rows = await this._rows(null, 'SELECT recovery_model_desc FROM sys.databases WHERE name = @database', { database: db });
                 const recoveryModel = rows[0] ? rows[0].recovery_model_desc : null;
-                return { script: buildManagementScript('B6', db, p, { recoveryModel }), database: null };
+                return { script: buildManagementScript('B6', db, p, { recoveryModel, compression: await this._compressedBackup(p) }), database: null };
             }
             case 'B20': {
                 const db = this._requireDatabase(database);

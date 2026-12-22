@@ -13,6 +13,9 @@
 // report runs a read-only SELECT / DMV and shows its rows in this tab; a
 // script only writes T-SQL to a new query tab - nothing is run from here.
 
+// Engine editions that rebuild an index online: Enterprise (and Developer), Azure SQL.
+const ONLINE_EDITIONS = [3, 5, 8];
+
 const MANAGEMENT_GROUPS = [
     {
         id: 'server',
@@ -37,7 +40,7 @@ const MANAGEMENT_GROUPS = [
             { id: 'S18', notOnAzureSql: true, label: 'Script CREATE linked server', kind: 'script', priority: 'P2', description: 'sp_addlinkedserver and the login mapping: each login with its own credentials, or one remote SQL login with a password placeholder.', params: [
                 { name: 'name', label: 'Linked server', placeholder: 'REMOTE01', required: true },
                 { name: 'dataSource', label: 'Data source', placeholder: 'remote-host\\instance', required: true },
-                { name: 'provider', label: 'Provider', type: 'select', value: 'MSOLEDBSQL', options: ['MSOLEDBSQL', 'MSOLEDBSQL19', 'SQLNCLI11', 'MSDASQL'] },
+                { name: 'provider', label: 'Provider', type: 'select', value: 'MSOLEDBSQL' },
                 { name: 'auth', label: 'Login', type: 'select', value: 'CURRENT', options: ['CURRENT', 'SQL'] },
                 { name: 'remoteUser', label: 'Remote login', placeholder: 'remote_user' },
                 { name: 'rpcOut', label: 'RPC out', type: 'select', value: 'NO', options: ['NO', 'YES'] }
@@ -97,7 +100,7 @@ const MANAGEMENT_GROUPS = [
                 { name: 'value', label: 'Value', placeholder: 'SIMPLE', required: true }
             ] },
             { id: 'B3', label: 'Database disk usage', kind: 'report', priority: 'P1', description: 'Per file: size, used, free, free percent and autogrowth.' },
-            { id: 'B4', notOnAzureSql: true, label: 'Full backup', kind: 'script', priority: 'P1', description: 'BACKUP DATABASE … WITH INIT, COMPRESSION, CHECKSUM, STATS = 10.', params: [
+            { id: 'B4', notOnAzureSql: true, label: 'Full backup', kind: 'script', priority: 'P1', description: 'BACKUP DATABASE … WITH INIT, COMPRESSION (in the editions that have it), CHECKSUM, STATS = 10.', params: [
                 { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_full.bak', required: true }
             ] },
             { id: 'B5', notOnAzureSql: true, label: 'Differential backup', kind: 'script', priority: 'P2', description: 'BACKUP DATABASE … WITH DIFFERENTIAL.', params: [
@@ -371,7 +374,7 @@ const MANAGEMENT_GROUPS = [
             ] },
             { id: 'SEC18', notOnAzureSql: true, label: 'Encryption (TDE)', kind: 'report', priority: 'P2', description: 'Which databases are encrypted, the state, the key and the certificate with its expiry and the last backup of its private key.' },
             { id: 'SEC19', label: 'Data classification', kind: 'report', priority: 'P2', description: 'Columns classified with a sensitivity label and information type, and the unclassified columns whose name looks like personal data. Click a candidate to open the script that classifies it.' },
-            { id: 'SEC20', label: 'Script data classification', kind: 'script', priority: 'P3', description: 'ADD SENSITIVITY CLASSIFICATION TO a column with its label, information type and rank (SQL Server 2022 / Azure SQL for the rank), or DROP it.', params: [
+            { id: 'SEC20', minVersion: 15, label: 'Script data classification', kind: 'script', priority: 'P3', description: 'ADD SENSITIVITY CLASSIFICATION TO a column with its label, information type and rank, or DROP it (SQL Server 2019+).', params: [
                 { name: 'mode', label: 'Action', type: 'select', value: 'ADD', options: ['ADD', 'DROP'] },
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Customers', required: true },
                 { name: 'columnName', label: 'Column', placeholder: 'Email', required: true },
@@ -419,7 +422,7 @@ const MANAGEMENT_GROUPS = [
                 { name: 'reorganizeAbove', label: 'Reorganize above (%)', placeholder: '5', value: '5' },
                 { name: 'rebuildAbove', label: 'Rebuild above (%)', placeholder: '30', value: '30' },
                 { name: 'minPages', label: 'Minimum pages', placeholder: '1000', value: '1000' },
-                { name: 'online', label: 'Rebuild online', type: 'select', value: 'NO', options: ['NO', 'YES'] }
+                { name: 'online', label: 'Rebuild online', type: 'select', value: 'NO', options: ['NO', { value: 'YES', editions: ONLINE_EDITIONS }] }
             ] }
         ]
     }
@@ -434,7 +437,8 @@ const MANAGEMENT_GROUPS = [
 
 const B2_OPTION_VALUES = {
     RECOVERY: { options: ['FULL', 'SIMPLE', 'BULK_LOGGED'], value: 'FULL' },
-    COMPATIBILITY_LEVEL: { options: ['110', '120', '130', '140', '150', '160'], value: '160' },
+    // The first one the server knows is its own level.
+    COMPATIBILITY_LEVEL: { options: [{ value: '170', minVersion: 17 }, { value: '160', minVersion: 16 }, { value: '150', minVersion: 15 }, '140', '130', '120', '110', '100'], value: null },
     READ_COMMITTED_SNAPSHOT: { options: ['ON', 'OFF'], value: 'ON' },
     AUTO_CLOSE: { options: ['OFF', 'ON'], value: 'OFF' },
     AUTO_SHRINK: { options: ['OFF', 'ON'], value: 'OFF' },
@@ -445,7 +449,9 @@ const B2_OPTION_VALUES = {
     RECURSIVE_TRIGGERS: { options: ['OFF', 'ON'], value: 'OFF' },
     ALLOW_SNAPSHOT_ISOLATION: { options: ['ON', 'OFF'], value: 'ON' },
     PARAMETERIZATION: { options: ['SIMPLE', 'FORCED'], value: 'SIMPLE' },
-    DELAYED_DURABILITY: { options: ['DISABLED', 'ALLOWED', 'FORCED'], value: 'DISABLED' }
+    DELAYED_DURABILITY: { options: ['DISABLED', 'ALLOWED', 'FORCED'], value: 'DISABLED' },
+    ACCELERATED_DATABASE_RECOVERY: { options: ['ON', 'OFF'], value: 'ON' },
+    OPTIMIZED_LOCKING: { options: ['ON', 'OFF'], value: 'ON' }
 };
 
 const PARAM_CONTROLS = {
@@ -456,7 +462,12 @@ const PARAM_CONTROLS = {
 
     'B2.option': {
         type: 'select', value: 'RECOVERY',
-        options: ['RECOVERY', 'COMPATIBILITY_LEVEL', 'READ_COMMITTED_SNAPSHOT', 'AUTO_CLOSE', 'AUTO_SHRINK', 'PAGE_VERIFY', 'TRUSTWORTHY', 'AUTO_CREATE_STATISTICS', 'AUTO_UPDATE_STATISTICS', 'RECURSIVE_TRIGGERS', 'ALLOW_SNAPSHOT_ISOLATION', 'PARAMETERIZATION', 'DELAYED_DURABILITY']
+        options: [
+            { value: 'RECOVERY', notOnAzureSql: true }, 'COMPATIBILITY_LEVEL', 'READ_COMMITTED_SNAPSHOT', { value: 'AUTO_CLOSE', notOnAzureSql: true }, 'AUTO_SHRINK',
+            { value: 'PAGE_VERIFY', notOnAzureSql: true }, { value: 'TRUSTWORTHY', notOnAzureSql: true }, 'AUTO_CREATE_STATISTICS', 'AUTO_UPDATE_STATISTICS',
+            'RECURSIVE_TRIGGERS', 'ALLOW_SNAPSHOT_ISOLATION', 'PARAMETERIZATION', 'DELAYED_DURABILITY',
+            { value: 'ACCELERATED_DATABASE_RECOVERY', minVersion: 15, notOnAzureSql: true }, { value: 'OPTIMIZED_LOCKING', minVersion: 17, notOnAzureSql: true }
+        ]
     },
     'B2.value': {
         type: 'select', options: ['FULL', 'SIMPLE', 'BULK_LOGGED'], value: 'FULL',
@@ -550,6 +561,8 @@ const PARAM_CONTROLS = {
     'SEC10.principal': { type: 'select', source: 'databasePrincipals' },
     'S23.port': { type: 'number', min: 1, max: 65535, step: 1, value: '25' },
     'S18.name': { mask: 'identifier' },
+    // The providers installed on the server.
+    'S18.provider': { source: 'oledbProviders', required: true },
     'S18.remoteUser': { required: true, when: { param: 'auth', equals: ['SQL'] } },
     'S19.name': { type: 'select', source: 'linkedServers' },
     'S20.name': { type: 'select', source: 'linkedServers' },
