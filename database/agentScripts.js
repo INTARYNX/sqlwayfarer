@@ -75,6 +75,12 @@ function procCall(name, args) {
     return 'EXEC ' + name + '\n    ' + kept.join(',\n    ') + ';';
 }
 
+// A job without a target server never runs, and nothing says so: sp_add_job leaves it that way.
+function localTarget(jobName) {
+    return '-- The job runs on this server: without a target server it never starts.\n'
+        + procCall('msdb.dbo.sp_add_jobserver', [arg('job_name', literal(jobName)), arg('server_name', literal('(local)'))]);
+}
+
 function commented(block) {
     return String(block).split('\n').map(line => (line ? '-- ' + line : '--')).join('\n');
 }
@@ -316,6 +322,7 @@ function buildAgentScript(action, database, params, context) {
             const enabled = boolInt(p.enabled, 'Agent XPs enabled', '1');
             return header(action)
                 + '-- Agent XPs normally follows the state of the SQL Server Agent service (started = 1).\n'
+                + 'EXEC master.sys.sp_configure N\'show advanced options\', 1;\nRECONFIGURE;\n'
                 + 'EXEC master.sys.sp_configure N\'Agent XPs\', ' + enabled + ';\n'
                 + 'RECONFIGURE;\n';
         }
@@ -415,6 +422,8 @@ function buildAgentScript(action, database, params, context) {
                 ]));
                 lines.push('');
             }
+            if (schedules.length === 0) lines.push('');
+            lines.push(localTarget(newName));
             return header(action) + lines.join('\n').replace(/\n+$/, '') + '\n';
         }
         case 'JOB7': {
@@ -433,6 +442,7 @@ function buildAgentScript(action, database, params, context) {
             return header(action)
                 + procCall('msdb.dbo.sp_add_job', jobArgs) + '\n\n'
                 + procCall('msdb.dbo.sp_add_jobstep', step) + '\n\n'
+                + localTarget(jobName) + '\n\n'
                 + '-- Schedule: create it with SCH2 (sp_add_schedule), then attach it:\n'
                 + commented(procCall('msdb.dbo.sp_attach_schedule', [
                     arg('job_name', literal(jobName)),

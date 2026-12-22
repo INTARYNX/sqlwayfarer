@@ -167,6 +167,7 @@ suite('Agent scripts: catalogue and service', () => {
 		assert.strictEqual(buildAgentScript('SVC3', null, { enabled: '1' }),
 			HEADER('SVC3')
 			+ '-- Agent XPs normally follows the state of the SQL Server Agent service (started = 1).\n'
+			+ "EXEC master.sys.sp_configure N'show advanced options', 1;\nRECONFIGURE;\n"
 			+ "EXEC master.sys.sp_configure N'Agent XPs', 1;\nRECONFIGURE;\n");
 		assert.ok(buildAgentScript('SVC3', null, { enabled: '0' }).includes("EXEC master.sys.sp_configure N'Agent XPs', 0;"));
 		rejects(() => buildAgentScript('SVC3', null, { enabled: '2' }), 'Agent XPs enabled must be 1 (yes) or 0 (no).');

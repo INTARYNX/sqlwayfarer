@@ -161,11 +161,11 @@ suite('e2e: the Agent tab', function () {
 			check((await p.getAttribute('#agentTab .mgmt-action[data-action=JOB10] [data-param=stepName]', 'title')) === 'Choose a job first.', theme + ': JOB10 step list hint names its job dependency');
 			await p.selectOption('#agentTab .mgmt-action[data-action=JOB10] [data-param=jobName]', 'Nightly load');
 			await p.waitForTimeout(120);
-			const stepRequest = (await sent()).find(m => m.command === 'agentOptions' && m.requests.some(r => r.kind === 'jobSteps' && r.tableName === 'Nightly load'));
+			const stepRequest = (await sent()).find(m => m.command === 'agentOptions' && m.requests.some(r => r.kind === 'jobStepNames' && r.tableName === 'Nightly load'));
 			check(!!stepRequest, theme + ': choosing a job asks for its steps');
 			if (stepRequest) {
-				check(stepRequest.requests[0].key === 'jobSteps|Nightly load', theme + ': the step list has its own key (' + (stepRequest.requests[0] && stepRequest.requests[0].key) + ')');
-				await post({ command: 'agentOptionsResult', requestId: stepRequest.requestId, database: 'Demo', results: { 'jobSteps|Nightly load': STEPS } });
+				check(stepRequest.requests[0].key === 'jobStepNames|Nightly load', theme + ': the step list has its own key (' + (stepRequest.requests[0] && stepRequest.requests[0].key) + ')');
+				await post({ command: 'agentOptionsResult', requestId: stepRequest.requestId, database: 'Demo', results: { 'jobStepNames|Nightly load': STEPS } });
 			}
 			check((await p.locator('#agentTab .mgmt-action[data-action=JOB10] select[data-param=stepName] option').allTextContents()).includes('1 — Step 1'), theme + ': JOB10 step list is filled for the chosen job');
 

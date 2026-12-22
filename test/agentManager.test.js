@@ -9,7 +9,7 @@ const actions = AGENT_GROUPS.flatMap(group => group.actions.map(action => ({ ...
 const actionById = new Map(actions.map(action => [action.id, action]));
 
 const SAMPLE_SOURCES = new Set([
-	'databases', 'logins', 'jobs', 'jobSteps', 'operators', 'alerts', 'proxies', 'credentials',
+	'databases', 'logins', 'jobs', 'jobSteps', 'jobStepNames', 'operators', 'alerts', 'proxies', 'credentials',
 	'schedules', 'subsystems', 'jobCategories', 'alertCategories', 'operatorCategories',
 	'targetServers', 'targetGroups'
 ]);
@@ -184,7 +184,7 @@ suite('Agent catalogue', () => {
 		assert.strictEqual(isWideParam(defOf('SVC4', 'action')), false);
 		assert.strictEqual(isWideParam(defOf('JOB2', 'jobName')), true);
 		assert.strictEqual(defOf('JOB2', 'jobName').source, 'jobs');
-		assert.strictEqual(defOf('JOB10', 'stepName').source, 'jobSteps');
+		assert.strictEqual(defOf('JOB10', 'stepName').source, 'jobStepNames');
 		assert.strictEqual(defOf('JOB10', 'stepName').dependsOn, 'jobName');
 	});
 

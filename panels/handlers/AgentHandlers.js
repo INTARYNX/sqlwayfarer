@@ -151,6 +151,8 @@ class AgentHandlers {
                 const rows = await this._rows(null, 'SELECT name FROM msdb.dbo.sysjobs_view ORDER BY name');
                 return { options: this._optionRows(rows) };
             }
+            // sp_start_job names the step, the other procedures number it.
+            case 'jobStepNames':
             case 'jobSteps': {
                 if (!jobName) throw new Error('Select a job first.');
                 const rows = await this._rows(null, `
@@ -161,7 +163,7 @@ class AgentHandlers {
                     ORDER BY s.step_id`, { job: jobName });
                 return {
                     options: (rows || []).map(row => ({
-                        value: String(row.step_id),
+                        value: String(kind === 'jobStepNames' ? row.step_name : row.step_id),
                         label: row.step_id + ' — ' + row.step_name
                     }))
                 };

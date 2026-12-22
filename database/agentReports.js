@@ -640,6 +640,8 @@ class AgentReports {
             case 'JAM1': {
                 const jobsSql = [
                     'SELECT j.name AS job_name, j.enabled, c.name AS category_name,',
+                    '       CASE WHEN a.start_execution_date IS NOT NULL AND a.stop_execution_date IS NULL',
+                    '             AND a.session_id = (SELECT MAX(session_id) FROM msdb.dbo.syssessions) THEN 1 ELSE 0 END AS running,',
                     '       a.last_executed_step_id AS current_step,',
                     '       CONVERT(varchar(19), a.start_execution_date, 120) AS started,',
                     '       CONVERT(varchar(19), a.stop_execution_date, 120) AS stopped,',
@@ -648,7 +650,7 @@ class AgentReports {
                     'FROM msdb.dbo.sysjobs_view j',
                     'LEFT JOIN msdb.dbo.syscategories c ON c.category_id = j.category_id',
                     'OUTER APPLY (',
-                    '    SELECT TOP (1) ja.last_executed_step_id, ja.start_execution_date, ja.stop_execution_date',
+                    '    SELECT TOP (1) ja.session_id, ja.last_executed_step_id, ja.start_execution_date, ja.stop_execution_date',
                     '    FROM msdb.dbo.sysjobactivity ja',
                     '    WHERE ja.job_id = j.job_id',
                     '    ORDER BY ja.session_id DESC, ja.start_execution_date DESC',
@@ -671,6 +673,7 @@ class AgentReports {
                 const jobs = rawJobs.map(row => ({
                     job_name: row.job_name,
                     enabled: yesNo(row.enabled),
+                    state: Number(row.running) === 1 ? 'Running' : 'Idle',
                     category_name: row.category_name,
                     current_step: row.current_step,
                     started: row.started,
@@ -684,7 +687,8 @@ class AgentReports {
                 const activity = rawActivity.map(row => ({
                     session_id: row.session_id,
                     job_name: row.job_name,
-                    status: outcomeLabel(row.run_status),
+                    // A job that runs has no outcome yet.
+                    status: outcomeLabel(row.run_status) || (row.start_execution_date && !row.stop_execution_date ? outcomeLabel(4) : null),
                     last_step: row.last_executed_step_id,
                     requested: cleanValue(row.run_requested_date),
                     started: cleanValue(row.start_execution_date),
@@ -694,7 +698,7 @@ class AgentReports {
                 }));
                 return {
                     sections: [
-                        section('Jobs', ['job_name', 'enabled', 'category_name', 'current_step', 'started', 'stopped', 'last_run', 'last_outcome', 'last_duration', 'next_run'], jobs),
+                        section('Jobs', ['job_name', 'enabled', 'state', 'category_name', 'current_step', 'started', 'stopped', 'last_run', 'last_outcome', 'last_duration', 'next_run'], jobs),
                         section('Current activity', ['session_id', 'job_name', 'status', 'last_step', 'requested', 'started', 'stopped', 'next_run', 'message'], activity)
                     ],
                     sql: jobsSql + ';\n\nEXEC msdb.dbo.sp_help_jobactivity;',

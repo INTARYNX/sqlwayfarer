@@ -64,11 +64,11 @@ const AGENT_GROUPS = [
             { id: 'JOB5', label: 'Job schedules', kind: 'report', priority: 'P1', description: 'Schedules attached to a job: name, enabled, frequency, active window, last and next run.', params: [
                 { name: 'jobName', label: 'Job', required: true }
             ] },
-            { id: 'JOB6', label: 'Script CREATE for an existing job', kind: 'script', priority: 'P1', description: 'sp_add_job, sp_add_jobstep for each step and the schedules, under a target job name.', params: [
+            { id: 'JOB6', label: 'Script CREATE for an existing job', kind: 'script', priority: 'P1', description: 'sp_add_job, sp_add_jobstep for each step, the schedules and sp_add_jobserver, under a target job name.', params: [
                 { name: 'jobName', label: 'Source job', required: true },
                 { name: 'newJobName', label: 'New job name', required: true, placeholder: 'copy_of_job' }
             ] },
-            { id: 'JOB7', label: 'Script CREATE for a new job', kind: 'script', priority: 'P1', description: 'sp_add_job and its first step; a commented placeholder shows where a schedule goes.', params: [
+            { id: 'JOB7', label: 'Script CREATE for a new job', kind: 'script', priority: 'P1', description: 'sp_add_job, its first step and sp_add_jobserver (this server); a commented placeholder shows where a schedule goes.', params: [
                 { name: 'newJobName', label: 'Job name', required: true, placeholder: 'Nightly load' },
                 { name: 'enabled', label: 'Enabled', required: true },
                 { name: 'description', label: 'Description', placeholder: '(optional)' },
@@ -599,7 +599,7 @@ const AGENT_PARAM_CONTROLS = {
     'JOB9.jobName': SELECT_JOBS,
     'JOB9.enabled': { type: 'select', value: '1', options: AGENT_YES_NO },
     'JOB10.jobName': SELECT_JOBS,
-    'JOB10.stepName': { type: 'select', source: 'jobSteps', dependsOn: 'jobName', emptyLabel: '(first step)' },
+    'JOB10.stepName': { type: 'select', source: 'jobStepNames', dependsOn: 'jobName', emptyLabel: '(first step)' },
     'JOB11.jobName': SELECT_JOBS,
     'JOB12.jobName': SELECT_JOBS,
     'JOB12.deleteHistory': { type: 'select', value: '1', options: AGENT_YES_NO },
