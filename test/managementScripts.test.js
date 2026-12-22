@@ -34,10 +34,11 @@ suite('Management scripts: helpers and server actions', () => {
 	test('S6 changes a server option through sp_configure and RECONFIGURE', () => {
 		const script = buildManagementScript('S6', null, { option: 'max degree of parallelism', value: '4' });
 		assert.strictEqual(script,
-			'-- Warning: changes a server-wide setting; some options need "show advanced options" first.\n' +
+			'-- Warning: changes a server-wide setting.\nEXEC sp_configure N\'show advanced options\', 1;\nRECONFIGURE;\n' +
 			"EXEC sp_configure N'max degree of parallelism', 4;\nRECONFIGURE;");
-		rejects(() => buildManagementScript('S6', null, { option: 'x; DROP TABLE y', value: '4' }), 'unsupported characters');
-		rejects(() => buildManagementScript('S6', null, { option: 'max degree of parallelism', value: '4; DROP' }), 'word or a number');
+		rejects(() => buildManagementScript('S6', null, { option: 'max degree of parallelism', value: '-' }), 'whole number');
+		assert.ok(buildManagementScript('S6', null, { option: "max server memory (MB)'; --", value: '-1' }).includes("N'max server memory (MB)''; --', -1;"), 'the name is a literal, whatever it holds');
+		rejects(() => buildManagementScript('S6', null, { option: 'max degree of parallelism', value: '4; DROP' }), 'whole number');
 		rejects(() => buildManagementScript('S6', null, { option: '', value: '4' }), 'Option is required');
 	});
 

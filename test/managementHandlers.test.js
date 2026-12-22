@@ -814,7 +814,7 @@ suite('Management scripts', () => {
 	});
 
 	test('database-naming and server scripts carry no USE database, database-scoped ones do', async () => {
-		const noUse = new Set(['S6', 'S11', 'S18', 'S19', 'S20', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'B28', 'M4', 'M6', 'M7', 'M8']);
+		const noUse = new Set(['S6', 'S11', 'S18', 'S19', 'S20', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'M4', 'M6', 'M7', 'M8']);
 		for (const action of ACTIONS.filter(item => item.kind === 'script')) {
 			const { handlers, last } = setup();
 			await handlers.handleScript(action.id, 'Demo', paramsFor(action));

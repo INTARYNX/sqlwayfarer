@@ -210,12 +210,13 @@ function buildManagementScript(action, database, params, context) {
         // === Server =========================================================
         case 'S6': {
             const option = required(p.option, 'Option');
-            if (!/^[A-Za-z0-9_ ]+$/.test(option)) throw new Error('The option name contains unsupported characters.');
             const value = required(p.value, 'Value');
-            if (!/^[A-Za-z0-9_]+$/.test(value)) throw new Error('The value must be a word or a number.');
+            if (!/^-?\d+$/.test(value)) throw new Error('The value must be a whole number.');
+            // Most options are advanced ones: sp_configure does not know them until they are shown.
+            const advanced = option.toLowerCase() === 'show advanced options' ? '' : "EXEC sp_configure N'show advanced options', 1;\nRECONFIGURE;\n";
             return warning(
-                'changes a server-wide setting; some options need "show advanced options" first.',
-                `EXEC sp_configure ${literal(option)}, ${value};\nRECONFIGURE;`
+                'changes a server-wide setting.',
+                `${advanced}EXEC sp_configure ${literal(option)}, ${value};\nRECONFIGURE;`
             );
         }
         case 'S11': {
@@ -457,6 +458,8 @@ ${warning('changes a database setting; some options need exclusive access.', `AL
             const size = optionalInteger(p.sizeMb, 'Size (MB)', 1, 16777216) || 256;
             const maxSize = optionalInteger(p.maxSizeMb, 'Max size (MB)', 1, 16777216);
             const growth = optionalInteger(p.growthMb, 'Growth (MB)', 0, 1048576);
+            if (maxSize !== null && maxSize < size) throw new Error('Max size must be at least the size of the file.');
+            if (maxSize !== null && (growth === null ? 256 : growth) > maxSize) throw new Error('Growth cannot be greater than the max size.');
             const file = `(NAME = ${literal(name)}, FILENAME = ${literal(path)}, SIZE = ${size}MB, MAXSIZE = ${maxSize === null ? 'UNLIMITED' : `${maxSize}MB`}, FILEGROWTH = ${growth === null ? 256 : growth}MB)`;
             if (kind === 'LOG') return `ALTER DATABASE ${db} ADD LOG FILE ${file};`;
             const group = text(p.fileGroup) || 'PRIMARY';

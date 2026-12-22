@@ -157,9 +157,9 @@ const MANAGEMENT_GROUPS = [
             ] },
             { id: 'B15', notOnAzureSql: true, label: 'Attach database', kind: 'script', priority: 'P2', description: 'CREATE DATABASE … FOR ATTACH or FOR ATTACH_REBUILD_LOG.', params: [
                 { name: 'databaseName', label: 'Database name', placeholder: 'MyDb', required: true },
+                { name: 'mode', label: 'Mode', type: 'select', value: 'ATTACH', options: ['ATTACH', 'ATTACH_REBUILD_LOG'] },
                 { name: 'mdfPath', label: 'MDF file', placeholder: 'D:\\Data\\MyDb.mdf', required: true },
-                { name: 'ldfPath', label: 'LDF file', placeholder: 'D:\\Data\\MyDb_log.ldf' },
-                { name: 'mode', label: 'Mode', type: 'select', value: 'ATTACH', options: ['ATTACH', 'ATTACH_REBUILD_LOG'] }
+                { name: 'ldfPath', label: 'LDF file', placeholder: 'D:\\Data\\MyDb_log.ldf' }
             ] },
             { id: 'B16', label: 'Recent schema changes', kind: 'report', priority: 'P2', description: 'Objects created or altered during the last N minutes (same source as Compare > Modified since…).', params: [
                 { name: 'minutes', label: 'Minutes', placeholder: '60', value: '60' }
@@ -442,7 +442,7 @@ const B2_OPTION_VALUES = {
     READ_COMMITTED_SNAPSHOT: { options: ['ON', 'OFF'], value: 'ON' },
     AUTO_CLOSE: { options: ['OFF', 'ON'], value: 'OFF' },
     AUTO_SHRINK: { options: ['OFF', 'ON'], value: 'OFF' },
-    PAGE_VERIFY: { options: ['CHECKSUM', 'TORN_PAGE', 'NONE'], value: 'CHECKSUM' },
+    PAGE_VERIFY: { options: ['CHECKSUM', 'TORN_PAGE_DETECTION', 'NONE'], value: 'CHECKSUM' },
     TRUSTWORTHY: { options: ['OFF', 'ON'], value: 'OFF' },
     AUTO_CREATE_STATISTICS: { options: ['ON', 'OFF'], value: 'ON' },
     AUTO_UPDATE_STATISTICS: { options: ['ON', 'OFF'], value: 'ON' },
@@ -494,7 +494,7 @@ const PARAM_CONTROLS = {
         file: { mode: 'save', filters: { 'Standby files': ['tuf'] }, defaultDir: 'backup', defaultName: '{database}_standby.tuf' }
     },
     'B15.mdfPath': { file: { mode: 'open', filters: { 'Database files': ['mdf', 'ndf'] }, defaultDir: 'data' } },
-    'B15.ldfPath': { file: { mode: 'open', filters: { 'Log files': ['ldf'] }, defaultDir: 'log' } },
+    'B15.ldfPath': { required: true, when: { param: 'mode', equals: ['ATTACH'] }, file: { mode: 'open', filters: { 'Log files': ['ldf'] }, defaultDir: 'log' } },
     'B16.minutes': { type: 'number', min: 1, max: 525600, step: 1 },
     'B18.login': { type: 'select', source: 'logins' },
 

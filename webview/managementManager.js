@@ -209,6 +209,12 @@ function validateParams(action, params) {
             };
         }
     }
+    if (action.id === 'B26') {
+        const number = name => (String(values[name] == null ? '' : values[name]).trim() === '' ? null : Number(values[name]));
+        const max = number('maxSizeMb');
+        if (max !== null && max < (number('sizeMb') || 256)) return { message: 'Max size must be at least the size of the file.', names: ['maxSizeMb'] };
+        if (max !== null && (number('growthMb') === null ? 256 : number('growthMb')) > max) return { message: 'Growth cannot be greater than the max size.', names: ['growthMb'] };
+    }
     return null;
 }
 

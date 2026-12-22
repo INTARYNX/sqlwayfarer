@@ -574,7 +574,7 @@ class ManagementHandlers {
         }
 
         // Database scripts name the database explicitly and must not USE it.
-        if (['B2', 'B4', 'B5', 'B12', 'B13', 'B14', 'B17', 'B18', 'B19', 'B23', 'B26', 'B27', 'B28'].includes(action)) {
+        if (['B2', 'B12', 'B13', 'B14', 'B17', 'B18', 'B19', 'B23', 'B26', 'B27'].includes(action)) {
             const db = this._requireDatabase(database);
             return { script: buildManagementScript(action, db, p), database: null };
         }
@@ -590,7 +590,8 @@ class ManagementHandlers {
             return { script: buildManagementScript(action, database, p), database: null };
         }
 
-        // Everything else is database-scoped: the script runs in the selected database.
+        // Everything else is database-scoped: the script runs in the selected database (B28 too: its
+        // DBCC SHRINKFILE only knows the files of the current database).
         const db = this._requireDatabase(database);
         return { script: buildManagementScript(action, db, p), database: db };
     }
