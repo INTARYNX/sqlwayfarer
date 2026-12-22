@@ -138,11 +138,12 @@ class ManagementHandlers {
                 } catch {
                     // Not allowed, or not there (Linux): the providers setup installs.
                 }
-                if (!names.length) {
-                    const { version } = await this._engine();
-                    names = version !== null && version < 16 ? ['SQLNCLI11', 'MSOLEDBSQL', 'MSDASQL'] : ['MSOLEDBSQL', 'MSOLEDBSQL19', 'MSDASQL'];
-                }
+                const { version } = await this._engine();
+                // SQL Server 2017 comes with the Native Client, and on Linux takes nothing else.
+                const native = version !== null && version < 15;
+                if (!names.length) names = native ? ['SQLNCLI11', 'MSDASQL'] : ['MSOLEDBSQL', 'MSOLEDBSQL19', 'MSDASQL'];
                 const forSqlServer = names.filter(name => /^(MSOLEDBSQL|SQLNCLI)/i.test(name)).sort();
+                if (native) forSqlServer.reverse();
                 return { options: this._optionRows([...forSqlServer, ...names.filter(name => !forSqlServer.includes(name)).sort()].map(name => ({ name }))) };
             }
             case 'linkedServers': {

@@ -963,6 +963,7 @@ class ManagementManager {
         const available = new Set(options.map(option => String(option.value)));
         let desired = prior && available.has(String(prior)) ? String(prior) : '';
         if (!desired && def.value != null && available.has(String(def.value))) desired = String(def.value);
+        if (!desired && def.defaultToFirst && options.length) desired = String(options[0].value);
         select.value = desired;
         if (desired && select.dataset) select.dataset.desired = desired;
     }

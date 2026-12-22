@@ -858,6 +858,11 @@ suite('e2e: the Management tab', function () {
 		await engine({ engineEdition: 3, version: 17, edition: 'Enterprise Developer Edition (64-bit)' });
 		check((await values('value')).includes('170') && (await values('option')).includes('OPTIMIZED_LOCKING'), '2025: its level and its options are there');
 		check(await p.isEnabled('.mgmt-action[data-action=SEC20] .mgmt-run-btn') && (await p.locator('.mgmt-action[data-action=M11] [data-param=online] option').count()) === 2, '2025 Developer: everything is available');
+		// The provider to use first is chosen.
+		await p.evaluate(() => { window.__sent.length = 0; window.managementManager.reveal('S18'); });
+		await p.waitForTimeout(80);
+		await p.lists({ oledbProviders: { options: [{ value: 'SQLNCLI11', label: 'SQLNCLI11' }, { value: 'MSOLEDBSQL', label: 'MSOLEDBSQL' }] } });
+		check(await p.inputValue('.mgmt-action[data-action=S18] [data-param=provider]') === 'SQLNCLI11', 'S18: the first provider of the server is chosen');
 		// A value does not go from one option to the next.
 		await p.selectOption('.mgmt-action[data-action=B2] [data-param=option]', 'READ_COMMITTED_SNAPSHOT');
 		await p.selectOption('.mgmt-action[data-action=B2] [data-param=option]', 'AUTO_SHRINK');

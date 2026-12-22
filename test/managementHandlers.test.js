@@ -759,12 +759,12 @@ suite('Management option lists', () => {
 
 	test('the providers of a linked server are those of the server, the SQL Server ones first', async () => {
 		const { handlers, posts, connection } = optionSetup();
-		connection.executeQuery = async () => ({ recordset: [{ 'Provider Name': 'MSDASQL' }, { 'Provider Name': 'SQLNCLI11' }, { 'Provider Name': 'MSOLEDBSQL' }] });
+		connection.executeQuery = async () => ({ recordset: [{ 'Provider Name': 'MSDASQL' }, { 'Provider Name': 'SQLNCLI11' }, { 'Provider Name': 'MSOLEDBSQL' }] }); // the version is not known
 		await handlers.handleOptions(null, [{ key: 'k', kind: 'oledbProviders' }], 1);
 		assert.deepStrictEqual(posts[0].results.k.options.map(option => option.value), ['MSOLEDBSQL', 'SQLNCLI11', 'MSDASQL']);
 		connection.executeQuery = async sql => { if (/enum_oledb/.test(sql)) throw new Error('denied'); return { recordset: [{ engine_edition: 3, product_version: '14.0.1' }] }; };
 		await handlers.handleOptions(null, [{ key: 'k', kind: 'oledbProviders' }], 2);
-		assert.ok(posts[1].results.k.options.some(option => option.value === 'SQLNCLI11'));
+		assert.strictEqual(posts[1].results.k.options[0].value, 'SQLNCLI11', 'SQL Server 2017 comes with the Native Client');
 	});
 
 	test('a backup is not compressed on an edition that cannot', async () => {

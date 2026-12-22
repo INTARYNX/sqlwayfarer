@@ -236,7 +236,7 @@ suite('live SQL Server: the Management tab', function () {
 	});
 
 	test('logins, users, roles and permissions', async () => {
-		const password = text => text.replace(/<password>|<new_password>|<replace with a strong password>/, PASSWORD);
+		const password = text => text.replace(/<password>|<new_password>|<replace with a strong password>/g, PASSWORD);
 		await tab.run('SEC2', { loginName: LOGIN }, null, password);
 		await tab.check('SEC2', { loginName: 'DOMAIN\\someone', authType: 'WINDOWS' });
 		for (const mode of ['DISABLE', 'ENABLE', 'CHECK_POLICY_OFF', 'CHECK_POLICY_ON', 'CHANGE_PASSWORD']) await tab.run('SEC3', { loginName: LOGIN, mode }, null, password);

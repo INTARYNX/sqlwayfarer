@@ -40,7 +40,7 @@ const MANAGEMENT_GROUPS = [
             { id: 'S18', notOnAzureSql: true, label: 'Script CREATE linked server', kind: 'script', priority: 'P2', description: 'sp_addlinkedserver and the login mapping: each login with its own credentials, or one remote SQL login with a password placeholder.', params: [
                 { name: 'name', label: 'Linked server', placeholder: 'REMOTE01', required: true },
                 { name: 'dataSource', label: 'Data source', placeholder: 'remote-host\\instance', required: true },
-                { name: 'provider', label: 'Provider', type: 'select', value: 'MSOLEDBSQL' },
+                { name: 'provider', label: 'Provider', type: 'select' },
                 { name: 'auth', label: 'Login', type: 'select', value: 'CURRENT', options: ['CURRENT', 'SQL'] },
                 { name: 'remoteUser', label: 'Remote login', placeholder: 'remote_user' },
                 { name: 'rpcOut', label: 'RPC out', type: 'select', value: 'NO', options: ['NO', 'YES'] }
@@ -561,8 +561,8 @@ const PARAM_CONTROLS = {
     'SEC10.principal': { type: 'select', source: 'databasePrincipals' },
     'S23.port': { type: 'number', min: 1, max: 65535, step: 1, value: '25' },
     'S18.name': { mask: 'identifier' },
-    // The providers installed on the server.
-    'S18.provider': { source: 'oledbProviders', required: true },
+    // The providers installed on the server, the one to use first.
+    'S18.provider': { source: 'oledbProviders', required: true, defaultToFirst: true },
     'S18.remoteUser': { required: true, when: { param: 'auth', equals: ['SQL'] } },
     'S19.name': { type: 'select', source: 'linkedServers' },
     'S20.name': { type: 'select', source: 'linkedServers' },
