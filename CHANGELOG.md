@@ -4,6 +4,34 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.33] - 2026-12-23
+
+### Added
+
+- **The Management and Agent tabs know your server.** They say which version and edition they are connected to, and offer what it has: an action it cannot run is greyed out with the reason, and a list only holds the values it accepts - the compatibility levels up to its own, `ACCELERATED_DATABASE_RECOVERY` from SQL Server 2019, `OPTIMIZED_LOCKING` from 2025, the online rebuild where the edition allows it, the OLE DB providers that are installed. A backup asks for `COMPRESSION` only where the edition can write it, and the Agent tab says when an Express edition has no Agent.
+- **The paths are filled in.** The backup, data and log folders of the server are read and proposed with a file name - `Demo_full.bak`, `Demo_copy.mdf` - and they follow the database and the target until you type your own. This works before SQL Server 2019 too, where the backup folder is only in the registry.
+- **A report says when it was read.**
+
+### Changed
+
+- **Every action of the two tabs is run on SQL Server 2017, 2019, 2022 and 2025 before a release.** The form is filled in the way you would, and the script is really executed.
+- **The reports stay up to date.** Coming back to the tab reads the report and the lists again, and a report of the database follows the database of the toolbar. The ones that take long are left to you.
+- **"Use in MOVE restore" copies the backup file too**, with the logical names.
+
+### Fixed
+
+- **The auto refresh no longer stops by itself.** It stopped as soon as a script was written, or when a parameter was being typed. It reads at once when it is chosen, goes on after a failure, and keeps the rows on screen when a read fails.
+- **The activity monitor survives a sample that fails.** It gives up after three in a row, or when a permission is missing.
+- **A job created by the Agent tab runs.** The job, or the copy of a job, had no target server: SQL Server Agent never started it.
+- **A job starts at the step you choose.** The script gave the number of the step where the server wants its name.
+- **The job activity says which jobs are running.**
+- **The script of a server option runs as it is.** The advanced options are shown first, and the names with parentheses, such as `max server memory (MB)`, are accepted.
+- **`PAGE_VERIFY` proposes `TORN_PAGE_DETECTION`**, the name the server knows.
+- **A file is added with a growth and a max size that go together**, and the script that removes a file runs in its database.
+- **Attaching a database asks for its log file**, or rebuilds it: the script without one was refused.
+- **A value does not go from one database option to the next.** `AUTO_SHRINK` could start at `ON` because the option before it was.
+- **The encryption report works on SQL Server 2017.**
+
 ## [0.99.32] - 2026-12-18
 
 ### Added
