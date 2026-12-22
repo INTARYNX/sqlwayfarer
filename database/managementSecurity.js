@@ -103,7 +103,10 @@ WHERE dp.sid = SUSER_SID(@login) AND dp.type IN ('S', 'U', 'G')`;
 
 async function encryption(reports) {
     const sql = `SELECT d.name AS database_name, d.is_encrypted,
-       ISNULL(k.encryption_state_desc, 'NOT ENCRYPTED') AS encryption_state,
+       -- encryption_state_desc only exists since SQL Server 2019
+       CASE k.encryption_state WHEN 1 THEN 'UNENCRYPTED' WHEN 2 THEN 'ENCRYPTION_IN_PROGRESS' WHEN 3 THEN 'ENCRYPTED'
+            WHEN 4 THEN 'ENCRYPTION_KEY_CHANGE_IN_PROGRESS' WHEN 5 THEN 'DECRYPTION_IN_PROGRESS'
+            WHEN 6 THEN 'PROTECTION_CHANGE_IN_PROGRESS' ELSE 'NOT ENCRYPTED' END AS encryption_state,
        k.percent_complete, k.key_algorithm, k.key_length, k.encryptor_type,
        c.name AS certificate_name,
        CONVERT(varchar(19), c.expiry_date, 120) AS certificate_expiry,
