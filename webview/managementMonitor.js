@@ -19,6 +19,8 @@
 const MONITOR_HISTORY = 60;
 const MONITOR_INTERVALS = [2, 5, 10, 30];
 const MONITOR_DEFAULT_INTERVAL = 5;
+// A sample that fails once (a deadlock, a timeout) does not end the monitor; this many in a row do.
+const MONITOR_MAX_FAILURES = 3;
 
 const MONITOR_METRICS = [
     { key: 'cpu', label: 'CPU', unit: '%', field: 'cpu', max: 100, digits: 1 },
@@ -97,6 +99,7 @@ class ActivityMonitor {
         this.pending = false;
         this.requestId = 0;
         this.firstSample = true;
+        this.failures = 0;
     }
 
     get el() {
@@ -109,6 +112,7 @@ class ActivityMonitor {
         this.paused = false;
         this.history = [];
         this.firstSample = true;
+        this.failures = 0;
         this.manager.beginLive(action);
         this.el.hidden = false;
         this.el.innerHTML = this.tilesHtml();
@@ -163,10 +167,17 @@ class ActivityMonitor {
         if (!this.active || message.requestId !== this.requestId) return;
         this.pending = false;
         if (message.error) {
+            this.failures += 1;
+            // A right that is missing does not come back by itself.
+            if (this.failures < MONITOR_MAX_FAILURES && !/permission/i.test(message.error)) {
+                this.manager.setNote(`A sample failed, the monitor tries again: ${message.error}`, 'error');
+                return;
+            }
             this.manager.setNote(`Activity monitor stopped: ${message.error}`, 'error');
             this.stop();
             return;
         }
+        this.failures = 0;
         this.history = pushSample(this.history, message.sample, MONITOR_HISTORY);
         this.draw(message.sample);
     }

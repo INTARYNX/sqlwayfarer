@@ -795,6 +795,17 @@ suite('Management option lists', () => {
 	});
 });
 
+suite('Management reports and the selected database', () => {
+	test('the reports said to be of the server run without a database, the others need one', async () => {
+		for (const action of ACTIONS.filter(item => item.kind === 'report')) {
+			const { handlers, last } = setup();
+			await handlers.handleReport(action.id, null, paramsFor(action), 1);
+			const needsDatabase = /Select a database/.test(last().error || '');
+			assert.strictEqual(needsDatabase, !action.serverLevel, action.id + ': ' + (last().error || 'no error'));
+		}
+	});
+});
+
 suite('Management scripts', () => {
 	test('every script of the catalogue posts scriptGenerated and never writes to the server', async () => {
 		const scripts = ACTIONS.filter(action => action.kind === 'script');

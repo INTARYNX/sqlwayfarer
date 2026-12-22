@@ -183,6 +183,9 @@ function validateParams(action, params) {
         }
         const maskProblem = validateMasked(maskOf(def), def.label, raw);
         if (maskProblem) return { message: maskProblem, names: [param.name] };
+        if (raw && def.file && def.file.mode !== 'folder' && /[\\/]$/.test(raw)) {
+            return { message: def.label + ' must name a file, not only its folder.', names: [param.name] };
+        }
         if (raw && def.type === 'number') {
             if (!/^-?\d+$/.test(raw)) {
                 return { message: def.label + ' must be a whole number.', names: [param.name] };
@@ -349,6 +352,7 @@ class ManagementManager {
             useLogical: 'managementUseLogicalBtn',
             monitor: 'managementMonitor',
             refresh: 'managementRefreshBtn',
+            time: 'managementReportTime',
             autoRefresh: 'managementAutoRefresh',
             kindFilter: 'managementKindFilter'
         }, opts.ids || {});
@@ -377,6 +381,7 @@ class ManagementManager {
             useLogical: byId(ids.useLogical),
             monitor: byId(ids.monitor),
             refresh: byId(ids.refresh),
+            time: byId(ids.time),
             autoRefresh: byId(ids.autoRefresh),
             groupButtons: Array.from(root.querySelectorAll('.mgmt-segment-btn')),
             kindFilter: byId(ids.kindFilter)
@@ -387,6 +392,11 @@ class ManagementManager {
         this.activeAction = null;
         this.report = null;
         this.reportDatabase = null;
+        // The action whose rows are on screen, and the request that asked for them ({ action,
+        // params, database }): a script run since then does not change what a refresh reads.
+        this.reportAction = null;
+        this.shown = null;
+        this.silentRequest = false;
         // The database the report on screen was asked for: an answer for
         // another one is not ours.
         this.requestedDatabase = null;
@@ -498,7 +508,18 @@ class ManagementManager {
             this.onSectionClick(event);
         });
         if (this.el.refresh) this.el.refresh.addEventListener('click', () => this.refreshReport());
-        if (this.el.autoRefresh) this.el.autoRefresh.addEventListener('change', () => this.setAutoRefresh(Number(this.el.autoRefresh.value)));
+        if (this.el.autoRefresh) this.el.autoRefresh.addEventListener('change', () => {
+            this.setAutoRefresh(Number(this.el.autoRefresh.value));
+            if (this.autoRefreshTimer) this.refreshReport({ automatic: true });
+        });
+        // Back on the VS Code tab: an auto refresh does not wait for its next turn.
+        if (typeof document.addEventListener === 'function') {
+            document.addEventListener('visibilitychange', () => {
+                if (!this.isOnScreen()) return;
+                if (this.monitor) this.monitor.tick();
+                if (this.autoRefreshTimer) this.refreshReport({ automatic: true });
+            });
+        }
         if (this.el.openQuery) this.el.openQuery.addEventListener('click', () => this.openInQuery());
         if (this.el.openCompare) this.el.openCompare.addEventListener('click', () => this.openInCompare());
         if (this.el.useLogical) this.el.useLogical.addEventListener('click', () => this.useLogicalNames());
@@ -644,7 +665,10 @@ class ManagementManager {
         this.expandedAction = actionId;
         if (!actionId) return;
         mark(actionId, true);
+        // A list that could not be read is asked again when its action is opened.
+        for (const entry of this.optionCache.values()) if (entry.error) entry.at = 0;
         this.ensureActionOptions(actionId);
+        this.prefillPaths(actionId);
     }
 
     toggleAction(actionId) {
@@ -777,7 +801,8 @@ class ManagementManager {
             browse.dataset.action = action.id;
             browse.dataset.param = param.name;
             browse.textContent = 'Browse...';
-            browse.title = def.file.mode === 'save' ? 'Choose where to save' : (def.file.mode === 'folder' ? 'Choose a folder' : 'Choose a file');
+            browse.title = (def.file.mode === 'save' ? 'Choose where to save' : (def.file.mode === 'folder' ? 'Choose a folder' : 'Choose a file'))
+                + ' - on this computer: when the server is another one, type the path it sees';
             group.appendChild(field);
             group.appendChild(browse);
             host.appendChild(group);
@@ -867,6 +892,41 @@ class ManagementManager {
         if (typeof field.setSelectionRange === 'function') field.setSelectionRange(masked.length, masked.length);
     }
 
+    // Puts the folder of the server (and the file name) in the file fields the user has not
+    // touched, and keeps them in step with the database and the target.
+    prefillPaths(actionId) {
+        const row = this.rows.get(actionId);
+        const action = this.actions.get(actionId);
+        if (!row || !action || !this.paths) return;
+        const values = this.currentValues(actionId);
+        for (const param of action.params || []) {
+            const def = this.resolve(param, values).def;
+            if (!def.file) continue;
+            const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
+            const field = wrapper && !wrapper.hidden ? wrapper.querySelector('[data-param]') : null;
+            if (!field || field.dataset.typed || (field.value !== '' && field.value !== field.dataset.auto)) continue;
+            const path = proposePath(def, values, this.paths, appState.currentDatabase || null);
+            field.value = path;
+            field.dataset.auto = path;
+            this.showPathEnd(field);
+        }
+    }
+
+    // A path is longer than its field: its end, the file name, is what is read.
+    showPathEnd(field) {
+        field.title = field.value;
+        if (field !== document.activeElement) field.scrollLeft = field.scrollWidth;
+    }
+
+    // A value the user, or a report, gave to a field: it is not a proposal any more.
+    setField(field, value) {
+        field.value = value;
+        field.dataset.desired = value;
+        field.dataset.typed = 'true';
+        delete field.dataset.auto;
+        if (field.dataset.mask === 'path') this.showPathEnd(field);
+    }
+
     optionKey(kind, database, tableName) {
         return kind + '|' + (SERVER_LEVEL_LISTS.has(kind) ? '' : (database || '')) + '|' + (tableName || '');
     }
@@ -877,17 +937,28 @@ class ManagementManager {
     }
 
     fillSelect(select, options, def, prior, loadingLabel) {
-        select.innerHTML = '';
-        const placeholder = document.createElement('option');
-        placeholder.value = '';
-        placeholder.textContent = loadingLabel || def.emptyLabel || ('Choose ' + def.label.toLowerCase() + '...');
-        if (def.required) placeholder.disabled = true;
-        select.appendChild(placeholder);
-        for (const option of options) {
-            const opt = document.createElement('option');
-            opt.value = String(option.value);
-            opt.textContent = option.label == null ? String(option.value) : String(option.label);
-            select.appendChild(opt);
+        const first = loadingLabel || def.emptyLabel || ('Choose ' + def.label.toLowerCase() + '...');
+        const items = [{ value: '', label: first, disabled: !!def.required }].concat(options.map(option => ({
+            value: String(option.value),
+            label: option.label == null ? String(option.value) : String(option.label),
+            disabled: false
+        })));
+        // A list read again is most often the same: it is left alone, so that it does not close
+        // under the mouse of the user who has just opened it.
+        const current = Array.from(select.options || []);
+        const same = current.length === items.length && items.every((item, index) => {
+            const option = current[index];
+            return option.value === item.value && option.textContent === item.label && !!option.disabled === item.disabled;
+        });
+        if (!same) {
+            select.innerHTML = '';
+            for (const item of items) {
+                const opt = document.createElement('option');
+                opt.value = item.value;
+                opt.textContent = item.label;
+                if (item.disabled) opt.disabled = true;
+                select.appendChild(opt);
+            }
         }
         const available = new Set(options.map(option => String(option.value)));
         let desired = prior && available.has(String(prior)) ? String(prior) : '';
@@ -951,6 +1022,7 @@ class ManagementManager {
             if (wrapper) this.renderParamControl(action, param, wrapper);
         }
         this.ensureActionOptions(actionId);
+        this.prefillPaths(actionId);
     }
 
     ensureActionOptions(actionId) {
@@ -1096,6 +1168,11 @@ class ManagementManager {
         const paramName = field.dataset.param;
         if (event.type === 'input' && field.dataset.mask) this.maskField(field);
         field.dataset.desired = field.value;
+        if (event.type === 'input') {
+            field.dataset.typed = 'true';
+            delete field.dataset.auto;
+            if (field.dataset.mask === 'path') field.title = field.value;
+        }
         this.clearActionError(actionId);
         this.applyConditions(actionId);
         if (event.type === 'change') this.refreshDependentOptions(actionId, paramName);
@@ -1157,7 +1234,8 @@ class ManagementManager {
         const database = appState.currentDatabase || null;
         const cached = this.optionCache.get(this.optionKey('paths', database, ''));
         const paths = this.paths || (cached && cached.paths) || null;
-        const defaultPath = buildDefaultPath(def.file, values, paths, database);
+        const typed = String(values[paramName] == null ? '' : values[paramName]).trim();
+        const defaultPath = typed || buildDefaultPath(def.file, values, paths, database);
         const mode = def.file.mode === 'save' || def.file.mode === 'folder' ? def.file.mode : 'open';
         this.fileRequestId += 1;
         vscode.postMessage({
@@ -1179,8 +1257,7 @@ class ManagementManager {
         if (typeof message.path !== 'string' || !message.path) return;
         const field = row.querySelector('[data-param="' + message.param + '"]');
         if (!field) return;
-        field.value = message.path;
-        field.dataset.desired = message.path;
+        this.setField(field, message.path);
         this.clearActionError(message.action);
         if (typeof field.focus === 'function') field.focus();
     }
@@ -1199,6 +1276,7 @@ class ManagementManager {
             }
         }
         this.refreshAllOptionFields();
+        if (this.expandedAction) this.prefillPaths(this.expandedAction);
     }
 
     applyFilter() {
@@ -1237,11 +1315,43 @@ class ManagementManager {
         return validateParams(action, params);
     }
 
-    // Runs the report on screen again with the parameters now in its form, keeping the grid as it is.
-    refreshReport() {
-        const action = this.actions.get(this.activeAction);
-        if (!action || action.kind !== 'report' || this.reportInFlight) return;
-        this.run(this.activeAction, { silent: true });
+    // The tab is the one the user looks at.
+    isOnScreen() {
+        return !document.hidden && this.el.body.offsetParent !== null;
+    }
+
+    // Reads the report on screen again, keeping the grid as it is: with the parameters now in its form
+    // for the Refresh button, with those it was read with when the tab does it by itself (a form that
+    // is being filled in must not fail it, nor take the focus).
+    refreshReport(options) {
+        const action = this.shown ? this.actions.get(this.shown.action) : null;
+        if (!action || this.reportInFlight) return;
+        if (!(options && options.automatic)) {
+            this.run(action.id, { silent: true });
+            return;
+        }
+        if (this.isOfAnotherDatabase()) return;
+        this.requestReport(action, this.shown.params, true);
+    }
+
+    // The rows on screen were read in another database than the selected one.
+    isOfAnotherDatabase() {
+        const action = this.shown ? this.actions.get(this.shown.action) : null;
+        return !!action && !action.serverLevel && !this.sameDatabase(this.shown.database, appState.currentDatabase || null);
+    }
+
+    // The selected database changed: its report is read, unless it is about an object of the
+    // database that was left, or long to read. True when the report on screen is another database's.
+    followDatabase() {
+        if (!this.isOfAnotherDatabase()) return false;
+        if (!this.isOnScreen()) return true;
+        const { action: id, params, database } = this.shown;
+        const action = this.actions.get(id);
+        const current = appState.currentDatabase || null;
+        const ofAnObject = (action.params || []).some(param => param.source && !SERVER_LEVEL_LISTS.has(param.source) && params[param.name]);
+        if (current && !ofAnObject && !action.heavy) this.requestReport(action, params, false);
+        else if (!this.reportInFlight) this.setNote(`These rows are those of ${database || 'no database'}${current ? `: run the report again for ${current}.` : '.'}`, '');
+        return true;
     }
 
     // Every `seconds` seconds (0 = never) the report on screen is read again while the tab is shown.
@@ -1250,8 +1360,7 @@ class ManagementManager {
         this.autoRefreshTimer = null;
         if (!(seconds > 0)) return;
         this.autoRefreshTimer = setInterval(() => {
-            if (document.hidden || this.el.body.offsetParent === null) return;
-            this.refreshReport();
+            if (this.isOnScreen()) this.refreshReport({ automatic: true });
         }, seconds * 1000);
     }
 
@@ -1279,22 +1388,7 @@ class ManagementManager {
         }
         if (action.kind === 'report') {
             if (this.monitor) this.monitor.stop();
-            this.requestId += 1;
-            this.reportInFlight = true;
-            this.requestedDatabase = appState.currentDatabase || null;
-            if (!silent) {
-                this.el.title.textContent = `${action.id} — ${action.label}`;
-                this.el.body.innerHTML = '<p class="management-empty">Running the read-only report…</p>';
-                this.resetReportActions();
-                this.setNote('');
-            }
-            vscode.postMessage({
-                command: this.commands.report,
-                action: actionId,
-                database: this.requestedDatabase,
-                params,
-                requestId: this.requestId
-            });
+            this.requestReport(action, params, silent);
             return;
         }
         this.setNote(`Writing the script of ${action.id} — ${action.label} in a new query tab…`, '');
@@ -1304,6 +1398,40 @@ class ManagementManager {
             database: appState.currentDatabase || null,
             params
         });
+    }
+
+    // Asks for a report. A silent request keeps the rows on screen until the new ones are there.
+    requestReport(action, params, silent) {
+        this.requestId += 1;
+        this.setInFlight(true);
+        this.silentRequest = silent && !!this.report;
+        this.requestedDatabase = appState.currentDatabase || null;
+        this.shown = { action: action.id, params, database: this.requestedDatabase };
+        if (!this.silentRequest) {
+            this.report = null;
+            this.reportAction = action.id;
+            this.el.title.textContent = `${action.id} — ${action.label}`;
+            this.el.body.innerHTML = '<p class="management-empty">Running the read-only report…</p>';
+            this.resetReportActions();
+            this.setNote('');
+        }
+        vscode.postMessage({
+            command: this.commands.report,
+            action: action.id,
+            database: this.requestedDatabase,
+            params,
+            requestId: this.requestId
+        });
+    }
+
+    setInFlight(running) {
+        this.reportInFlight = running;
+        if (this.el.refresh) this.el.refresh.classList.toggle('refreshing', running);
+    }
+
+    // When the rows on screen were read: what shows that the auto refresh works.
+    showReadTime(shown) {
+        if (this.el.time) this.el.time.textContent = shown ? 'Read at ' + new Date().toTimeString().slice(0, 8) : '';
     }
 
     // === Answers ============================================================
@@ -1320,12 +1448,15 @@ class ManagementManager {
     // dropped (another request, or a database that is not the one on screen).
     onReportResult(message) {
         if (message.requestId !== undefined && message.requestId !== this.requestId) return false;
+        this.setInFlight(false);
+        const asked = this.actions.get(message.action);
         // The report on screen must be the report of the database on screen:
         // the selection changed while it was running, so the answer is stale
         // and is not shown.
         const current = appState.currentDatabase || null;
-        if (current != null && this.requestedDatabase != null && !this.sameDatabase(current, this.requestedDatabase)) {
-            this.reportInFlight = false;
+        if (!(asked && asked.serverLevel) && current != null && this.requestedDatabase != null && !this.sameDatabase(current, this.requestedDatabase)) {
+            this.report = null;
+            this.showReadTime(false);
             this.setNote('The database changed while the report was running: it was not shown.', '');
             this.el.body.innerHTML = '<p class="management-empty">The report was not run on the selected database.</p>';
             return false;
@@ -1334,17 +1465,24 @@ class ManagementManager {
         // it is not the answer of this request. An answer that names no
         // database (the Agent tab) is taken as it is.
         if (message.database != null && this.requestedDatabase != null && !this.sameDatabase(message.database, this.requestedDatabase)) return false;
-        this.reportInFlight = false;
+        // A refresh that fails leaves the rows it could not replace, and says so.
+        if (message.error && this.silentRequest && this.report) {
+            this.setNote(`The refresh failed, these are the rows read before it: ${message.error}`, 'error');
+            return true;
+        }
         if (message.action !== this.viewAction) {
             this.view = new Map();
             this.viewAction = message.action;
         }
-        const action = this.actions.get(message.action);
+        const action = asked;
         const label = action ? `${action.id} — ${action.label}` : message.action;
+        this.reportAction = message.action;
         this.el.title.textContent = label;
         this.resetReportActions();
         if (message.error) {
             this.report = null;
+            // Refresh is the way to try again.
+            if (this.el.refresh) this.el.refresh.hidden = false;
             this.setNote(message.error, 'error');
             this.el.body.innerHTML = `<p class="management-error">${escapeHtml(message.error)}</p>`;
             return true;
@@ -1352,16 +1490,17 @@ class ManagementManager {
         this.report = message.report || null;
         this.reportDatabase = message.database || null;
         this.renderReport();
+        this.showReadTime(true);
         return true;
     }
 
+    // The error of a script: it is said on its form, and the report on screen stays.
     onError(message) {
-        this.reportInFlight = false;
         const action = this.actions.get(message.action);
         const label = action ? `${action.id} — ${action.label}` : message.action;
         this.setNote(`${label}: ${message.message}`, 'error');
         if (action) this.showActionError(message.action, message.message);
-        if (this.activeAction === message.action) {
+        if (this.activeAction === message.action && !this.report && !this.reportInFlight) {
             this.el.title.textContent = label;
             this.el.body.innerHTML = `<p class="management-error">${escapeHtml(message.message)}</p>`;
             this.resetReportActions();
@@ -1375,6 +1514,7 @@ class ManagementManager {
         if (this.el.refresh) this.el.refresh.hidden = true;
         if (this.el.autoRefresh) this.el.autoRefresh.closest('label').hidden = false;
         this.logicalFiles = null;
+        this.showReadTime(false);
     }
 
     renderReport() {
@@ -1389,8 +1529,14 @@ class ManagementManager {
             const focused = document.activeElement && document.activeElement.closest ? document.activeElement.closest('.mgmt-section-filter') : null;
             const focusedSection = focused ? this.sectionOf(focused) : null;
             const caret = focused ? focused.selectionStart : 0;
+            // So do the places the user had scrolled to.
+            const wraps = () => Array.from(this.el.body.querySelectorAll('.mgmt-table-wrap'));
+            const top = this.el.body.scrollTop;
+            const lefts = wraps().map(wrap => wrap.scrollLeft);
             this.el.body.innerHTML = sections.map((part, index) => this.sectionHtml(part, index)).join('');
             sections.forEach((part, index) => this.updateSection(index));
+            wraps().forEach((wrap, index) => { if (lefts[index]) wrap.scrollLeft = lefts[index]; });
+            if (top) this.el.body.scrollTop = top;
             if (focusedSection) {
                 const again = this.el.body.querySelector(`.mgmt-section[data-section="${focusedSection.index}"] .mgmt-section-filter`);
                 if (again) {
@@ -1403,7 +1549,7 @@ class ManagementManager {
         if (this.el.openQuery) this.el.openQuery.hidden = !report.sql;
         if (this.el.openCompare) this.el.openCompare.hidden = !report.compareLink;
         if (this.el.refresh) this.el.refresh.hidden = !!report.live;
-        if (this.activeAction === 'B9' && this.el.useLogical) {
+        if (this.reportAction === 'B9' && this.el.useLogical) {
             const files = sections.find(part => part.title === 'Files');
             const logical = files ? (files.rows || []).filter(row => row.logical_name) : [];
             if (logical.length) {
@@ -1537,7 +1683,7 @@ class ManagementManager {
 
     exportSection(part) {
         const set = this.sectionSet(part);
-        const slug = `${this.activeAction || 'report'}-${String(part.title || 'rows').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
+        const slug = `${this.reportAction || 'report'}-${String(part.title || 'rows').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
         this.pendingExport = true;
         const request = { command: 'exportCsv', csv: QueryManager.toDelimited(set, ','), defaultName: `${slug}.csv` };
         // The answer is said in this tab: the page keeps the exports in order,
@@ -1586,6 +1732,11 @@ class ManagementManager {
     // The pane is handed to the live action: its title, an empty grid, no auto refresh.
     beginLive(action) {
         this.activeAction = action.id;
+        this.reportAction = action.id;
+        // An answer still on its way is not shown over the live report.
+        this.requestId += 1;
+        this.setInFlight(false);
+        this.shown = null;
         this.report = null;
         this.reportDatabase = null;
         this.view = new Map();
@@ -1662,23 +1813,36 @@ class ManagementManager {
         this.reveal('B8');
         const dataField = row.querySelector('[data-param="logicalData"]');
         const logField = row.querySelector('[data-param="logicalLog"]');
-        if (dataField && data) dataField.value = data.logical_name;
-        if (logField && log) logField.value = log.logical_name;
+        const pathField = row.querySelector('[data-param="path"]');
+        const backup = this.shown && this.shown.params ? this.shown.params.path : '';
+        if (pathField && backup) this.setField(pathField, backup);
+        if (dataField && data) this.setField(dataField, data.logical_name);
+        if (logField && log) this.setField(logField, log.logical_name);
+        this.clearActionError('B8');
+        this.applyConditions('B8');
         row.classList.add('flash');
         setTimeout(() => row.classList.remove('flash'), 1200);
-        this.setNote(`Logical names copied to B8 (MOVE restore): ${data ? data.logical_name : ''}${log ? `, ${log.logical_name}` : ''}.`, 'success');
+        this.setNote(`Backup file and logical names copied to B8 (MOVE restore): ${data ? data.logical_name : ''}${log ? `, ${log.logical_name}` : ''}.`, 'success');
     }
 
     // === Lifecycle ==========================================================
 
+    // Back on the tab, most often after a script was run in a query tab: the lists and the
+    // rows on screen are read again, except the reports that are long to read.
     onActivated() {
         this.updateDatabaseLabel();
+        for (const entry of this.optionCache.values()) entry.at = 0;
         this.ensureOptions();
+        if (this.monitor) this.monitor.tick();
+        if (this.followDatabase()) return;
+        const action = this.shown ? this.actions.get(this.shown.action) : null;
+        if (action && !action.heavy) this.refreshReport({ automatic: true });
     }
 
     onDatabaseChanged() {
         this.updateDatabaseLabel();
         this.ensureOptions();
+        this.followDatabase();
     }
 
     // Reads the lists of the unfolded action (see setExpanded) for the selected database.
@@ -1687,7 +1851,10 @@ class ManagementManager {
         const changed = this.optionsDatabase !== database;
         this.optionsDatabase = database;
         this.requestOptions([{ key: this.optionKey('engine', null, ''), kind: 'engine', tableName: null }]);
-        if (changed) this.refreshAllOptionFields();
+        if (changed) {
+            this.refreshAllOptionFields();
+            for (const actionId of this.rows.keys()) this.prefillPaths(actionId);
+        }
         if (this.expandedAction) this.ensureActionOptions(this.expandedAction);
     }
 
@@ -1699,9 +1866,12 @@ class ManagementManager {
     }
 
     reset() {
-        // A new connection: the answers of the previous one are not ours.
+        // A new connection: the answers of the previous one are not ours, nor its live samples.
+        if (this.monitor) this.monitor.stop();
         this.requestId += 1;
-        this.reportInFlight = false;
+        this.setInFlight(false);
+        this.shown = null;
+        this.reportAction = null;
         this.report = null;
         this.reportDatabase = null;
         this.requestedDatabase = null;

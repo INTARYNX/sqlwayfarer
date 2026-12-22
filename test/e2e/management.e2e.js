@@ -195,7 +195,7 @@ suite('e2e: the Management tab', function () {
 			await p.waitForTimeout(80);
 			check((await p.inputValue('.mgmt-action[data-action=B8] [data-param=logicalData]')) === 'Demo', theme + ': the data logical name is copied to B8');
 			check((await p.inputValue('.mgmt-action[data-action=B8] [data-param=logicalLog]')) === 'Demo_log', theme + ': the log logical name is copied to B8');
-			check((await p.locator('#managementReportNote').textContent()).includes('Logical names copied to B8'), theme + ': the copy is confirmed');
+			check((await p.locator('#managementReportNote').textContent()).includes('logical names copied to B8'), theme + ': the copy is confirmed');
 
 			// Script B4: only the request is posted, the script lands in a new query tab
 			await clear();
@@ -287,7 +287,7 @@ suite('e2e: the Management tab', function () {
 				userDefinedRoles: { options: [{ value: 'app_role', label: 'app_role' }] },
 				databaseUsers: { options: [{ value: 'app_user', label: 'app_user' }] },
 				databasePrincipals: { options: [{ value: 'app_user', label: 'app_user' }] },
-				engine: { engineEdition: 3 }
+				engine: { engineEdition: 3, version: 16, edition: 'Developer Edition (64-bit)' }
 			};
 			const answerOptions = async request => {
 				const results = {};
@@ -426,6 +426,7 @@ suite('e2e: the Management tab', function () {
 			check(b10Request && b10Request.params.target === 'Demo_copy', theme + ': B10: the name goes as typed');
 
 			// Validation blocks the request with a clear message.
+			await p.fill('.mgmt-action[data-action=B4] [data-param=path]', '');
 			await clear();
 			await p.click('.mgmt-action[data-action=B4] .mgmt-run-btn');
 			await p.waitForTimeout(100);
@@ -542,7 +543,12 @@ suite('e2e: the Management tab', function () {
 			await p.click('[data-sql="55"]');
 			await p.waitForTimeout(150);
 			check(await p.isVisible('#queryTab') && (await p.evaluate(() => window.queryManager.input.value)).includes('UPDATE dbo.Orders SET x = 1'), theme + ': SQL opens the text of the query');
+			await p.evaluate(() => { window.__sent.length = 0; });
 			await p.click('[data-tab=management]');
+			await p.waitForTimeout(100);
+			asked = await samples();
+			check(asked.length === 1, theme + ': back on the tab, a sample is asked at once');
+			await post({ command: 'managementActivityResult', requestId: asked[0].requestId, sample: sample('2026-12-17T10:00:18.000Z', 10) });
 
 			// Pause stops the sampling, Resume takes it up again.
 			await p.evaluate(() => { window.__sent.length = 0; });
@@ -556,7 +562,14 @@ suite('e2e: the Management tab', function () {
 			check(asked.length === 1, theme + ': Resume asks for a sample at once');
 			await post({ command: 'managementActivityResult', requestId: asked[0].requestId, sample: sample('2026-12-17T10:00:20.000Z', 10) });
 
-			// An error stops it and says so.
+			// A sample that fails once does not stop it.
+			await p.evaluate(() => window.managementManager.monitor.tick());
+			await p.waitForTimeout(100);
+			asked = await samples();
+			await post({ command: 'managementActivityResult', requestId: asked[asked.length - 1].requestId, error: 'Timeout' });
+			check(await p.isVisible('#managementMonitor') && (await p.locator('#managementReportNote').textContent()).includes('tries again'), theme + ': one failed sample is said, and the monitor goes on');
+
+			// A right that is missing stops it and says so.
 			await p.evaluate(() => window.managementManager.monitor.tick());
 			await p.waitForTimeout(100);
 			asked = await samples();
@@ -708,4 +721,149 @@ suite('e2e: the Management tab', function () {
 			check.done();
 		});
 	}
+
+	// A page connected to Demo, whose engine and paths are answered on demand.
+	const connected = async () => {
+		const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 900 }));
+		p.say = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(80); };
+		p.reports = () => p.evaluate(() => window.__sent.filter(m => m.command === 'managementReport'));
+		p.forget = () => p.evaluate(() => { window.__sent.length = 0; });
+		p.lists = async results => {
+			const asked = await p.evaluate(() => window.__sent.filter(m => m.command === 'managementOptions'));
+			for (const request of asked) {
+				const answers = {};
+				for (const item of request.requests) if (results[item.kind]) answers[item.key] = results[item.kind];
+				await p.say({ command: 'managementOptionsResult', requestId: request.requestId, database: request.database, results: answers });
+			}
+		};
+		p.path = (action, name) => p.inputValue(`.mgmt-action[data-action=${action}] [data-param=${name}]`);
+		await p.say({ command: 'connectionStatus', success: true, message: 'ok' });
+		await p.say({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Demo' });
+		await p.click('[data-tab=management]');
+		return p;
+	};
+	const LISTS = {
+		engine: { engineEdition: 3, version: 16, edition: 'Developer Edition (64-bit)' },
+		paths: { paths: { backup: 'C:\\Backups', data: 'C:\\Data\\', log: 'C:\\Logs' } }
+	};
+	const unfold = async (p, id) => {
+		await p.evaluate(x => window.managementManager.reveal(x), id);
+		await p.waitForTimeout(100);
+		await p.lists(LISTS);
+	};
+
+	test('the paths are filled in with the folders of the server, until the user types one', async () => {
+		const check = checker();
+		const p = await connected();
+		for (const [id, name, expected] of [
+			['B4', 'path', 'C:\\Backups\\Demo_full.bak'], ['B5', 'path', 'C:\\Backups\\Demo_diff.bak'], ['B6', 'path', 'C:\\Backups\\Demo_log.trn'],
+			['B7', 'path', 'C:\\Backups\\'], ['B9', 'path', 'C:\\Backups\\'], ['B21', 'folder', 'C:\\Backups'], ['B26', 'path', 'C:\\Data\\Demo_2.ndf'], ['B15', 'mdfPath', 'C:\\Data\\']
+		]) {
+			await unfold(p, id);
+			check(await p.path(id, name) === expected, `${id}.${name}: ${expected} (${await p.path(id, name)})`);
+		}
+		// The name of the restored files follows the target.
+		await unfold(p, 'B8');
+		check(await p.path('B8', 'dataPath') === '', 'B8: no data path before the target is named');
+		await p.fill('.mgmt-action[data-action=B8] [data-param=target]', 'Demo_copy');
+		check(await p.path('B8', 'dataPath') === 'C:\\Data\\Demo_copy.mdf', 'B8: the data path follows the target');
+		await p.fill('.mgmt-action[data-action=B8] [data-param=logicalLog]', 'Demo_log');
+		check(await p.path('B8', 'logPath') === 'C:\\Logs\\Demo_copy_log.ldf', 'B8: the log path comes with the log name');
+		await p.fill('.mgmt-action[data-action=B8] [data-param=dataPath]', 'E:\\mine.mdf');
+		await p.fill('.mgmt-action[data-action=B8] [data-param=target]', 'Other');
+		check(await p.path('B8', 'dataPath') === 'E:\\mine.mdf', 'B8: a path that was typed is left alone');
+		check(await p.path('B8', 'logPath') === 'C:\\Logs\\Other_log.ldf', 'B8: the other one still follows');
+		// A folder is not a file.
+		await p.fill('.mgmt-action[data-action=B7] [data-param=target]', 'x');
+		await p.forget();
+		await p.click('.mgmt-action[data-action=B7] .mgmt-run-btn');
+		check((await p.locator('.mgmt-action[data-action=B7] .mgmt-action-error').textContent()).includes('must name a file'), 'B7: the proposed folder still needs its file');
+		// The database changes: so do the paths that were proposed.
+		await p.evaluate(() => window.explorerManager.selectDatabase('Sales'));
+		await p.waitForTimeout(100);
+		check(await p.path('B4', 'path') === 'C:\\Backups\\Sales_full.bak', 'B4: the path follows the selected database');
+		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
+		await p.close();
+		check.done();
+	});
+
+	test('the reports are kept up to date: script in between, failure, tab, database', async () => {
+		const check = checker();
+		const p = await connected();
+		const note = () => p.locator('#managementReportNote').textContent();
+		const rows = () => p.locator('#managementReportBody tbody tr').count();
+		const answer = async extra => { const request = (await p.reports()).pop(); await p.say(Object.assign({ command: 'managementReportResult', action: request.action, database: request.database, requestId: request.requestId }, extra)); return request; };
+		await p.click('.mgmt-action[data-action=B16] .mgmt-run-btn');
+		await answer({ report: B16_REPORT });
+		check(/^Read at \d\d:\d\d:\d\d$/.test(await p.locator('#managementReportTime').textContent()), 'the time of the read is shown');
+
+		// Choosing an interval reads at once; a script written meanwhile changes nothing.
+		await p.forget();
+		await p.selectOption('#managementAutoRefresh', { index: 1 });
+		check((await p.reports()).length === 1, 'an auto refresh reads at once');
+		await answer({ report: B16_REPORT });
+		await p.evaluate(() => window.managementManager.setAutoRefresh(1));
+		await p.click('.mgmt-action[data-action=M4] .mgmt-run-btn');
+		await p.forget();
+		await p.waitForTimeout(1300);
+		check((await p.reports()).some(m => m.action === 'B16'), 'the report is still read after a script was launched');
+
+		// A failure keeps the rows, and the next turn tries again.
+		await answer({ error: 'Timeout' });
+		check(await rows() === 1 && (await note()).includes('The refresh failed') && (await note()).includes('Timeout'), 'a failed refresh keeps the rows and says it');
+		await p.forget();
+		await p.waitForTimeout(1300);
+		check((await p.reports()).length === 1, 'the auto refresh goes on after a failure');
+		await answer({ report: B16_REPORT });
+		check(!(await note()).includes('failed'), 'and its message is gone with the next rows');
+		await p.evaluate(() => window.managementManager.setAutoRefresh(0));
+
+		// Back on the tab, most often after a script was run: the rows are read again.
+		await p.click('[data-tab=query]');
+		await p.forget();
+		await p.click('[data-tab=management]');
+		await p.waitForTimeout(100);
+		check((await p.reports()).length === 1, 'back on the tab, the report is read again');
+		await answer({ report: B16_REPORT });
+
+		// Another database: its report is read.
+		await p.forget();
+		await p.evaluate(() => window.explorerManager.selectDatabase('Sales'));
+		await p.waitForTimeout(150);
+		const followed = (await p.reports()).pop();
+		check(followed && followed.action === 'B16' && followed.database === 'Sales', 'the report follows the selected database');
+		await answer({ report: B16_REPORT });
+
+		// A first read that fails can be tried again.
+		await p.click('.mgmt-action[data-action=S1] .mgmt-run-btn');
+		await answer({ error: 'Login failed' });
+		check(await p.isVisible('#managementRefreshBtn'), 'Refresh is there after an error');
+		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
+		await p.close();
+		check.done();
+	});
+
+	test('the actions and their values are those of the version and of the edition', async () => {
+		const check = checker();
+		const p = await connected();
+		const engine = async value => { await p.evaluate(() => { window.__sent.length = 0; window.managementManager.refreshOptions(); }); await p.waitForTimeout(80); await p.lists({ engine: value }); };
+		const values = name => p.locator(`.mgmt-action[data-action=B2] [data-param=${name}] option`).evaluateAll(list => list.map(o => o.value));
+		await p.selectOption('.mgmt-action[data-action=B2] [data-param=option]', 'COMPATIBILITY_LEVEL');
+		await engine({ engineEdition: 2, version: 14, edition: 'Standard Edition (64-bit)' });
+		check(await p.locator('#managementEngine').textContent() === 'SQL Server 2017 · Standard', 'the version and the edition are shown');
+		check((await values('value'))[0] === '140' && await p.inputValue('.mgmt-action[data-action=B2] [data-param=value]') === '140', '2017: the highest level is 140, and it is the one proposed');
+		check(!(await values('option')).includes('ACCELERATED_DATABASE_RECOVERY'), '2017: no accelerated recovery');
+		check(await p.isDisabled('.mgmt-action[data-action=SEC20] .mgmt-run-btn') && (await p.locator('.mgmt-action[data-action=SEC20] .mgmt-action-unavailable').textContent()) === 'Needs SQL Server 2019 or later.', '2017: the classification is greyed out, with the reason');
+		check((await p.locator('.mgmt-action[data-action=M11] [data-param=online] option').count()) === 1, 'Standard: no online rebuild');
+		await engine({ engineEdition: 3, version: 17, edition: 'Enterprise Developer Edition (64-bit)' });
+		check((await values('value')).includes('170') && (await values('option')).includes('OPTIMIZED_LOCKING'), '2025: its level and its options are there');
+		check(await p.isEnabled('.mgmt-action[data-action=SEC20] .mgmt-run-btn') && (await p.locator('.mgmt-action[data-action=M11] [data-param=online] option').count()) === 2, '2025 Developer: everything is available');
+		// A value does not go from one option to the next.
+		await p.selectOption('.mgmt-action[data-action=B2] [data-param=option]', 'READ_COMMITTED_SNAPSHOT');
+		await p.selectOption('.mgmt-action[data-action=B2] [data-param=option]', 'AUTO_SHRINK');
+		check(await p.inputValue('.mgmt-action[data-action=B2] [data-param=value]') === 'OFF', 'AUTO_SHRINK starts at OFF whatever was chosen before');
+		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
+		await p.close();
+		check.done();
+	});
 });

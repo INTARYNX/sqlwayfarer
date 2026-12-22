@@ -5109,14 +5109,16 @@ table.fp-cols .fp-center { text-align: center; }
 .management-toolbar {
     flex-shrink: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    justify-content: space-between;
+    gap: 6px 8px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--vscode-input-border);
 }
 
 .management-filter {
-    flex: 1 1 auto;
+    flex: 1 1 100%;
     min-width: 0;
     width: auto;
     margin: 0;
@@ -5555,6 +5557,23 @@ table.fp-cols .fp-center { text-align: center; }
 }
 
 .mgmt-btn[hidden] { display: none; }
+
+.mgmt-read-time {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--vscode-descriptionForeground);
+}
+
+.mgmt-read-time:empty { display: none; }
+
+.mgmt-btn.refreshing .codicon { animation: mgmt-spin 0.9s linear infinite; }
+
+@keyframes mgmt-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .mgmt-btn.refreshing .codicon { animation: none; }
+}
 
 .management-report-note {
     flex-shrink: 0;

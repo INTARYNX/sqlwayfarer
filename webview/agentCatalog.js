@@ -872,6 +872,8 @@ const AGENT_CATEGORY_EXCEPTIONS = {
 
 for (const group of AGENT_GROUPS) {
     for (const action of group.actions) {
+        // The Agent belongs to the instance: no report changes with the selected database.
+        action.serverLevel = true;
         action.category = AGENT_CATEGORY_EXCEPTIONS[action.id] || AGENT_CATEGORY_BY_GROUP[group.id];
     }
 }

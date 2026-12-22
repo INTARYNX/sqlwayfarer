@@ -480,7 +480,7 @@ const PARAM_CONTROLS = {
     'B8.path': { file: { mode: 'open', filters: { 'Backup files': ['bak', 'trn'] }, defaultDir: 'backup' } },
     'B8.logicalData': { required: true },
     'B8.dataPath': { required: true, file: { mode: 'save', filters: { 'Database files': ['mdf'] }, defaultDir: 'data', defaultName: '{target}.mdf' } },
-    'B8.logPath': { file: { mode: 'save', filters: { 'Log files': ['ldf'] }, defaultDir: 'log', defaultName: '{target}_log.ldf' } },
+    'B8.logPath': { file: { mode: 'save', filters: { 'Log files': ['ldf'] }, defaultDir: 'log', defaultName: '{target}_log.ldf', needs: 'logicalLog' } },
     'B9.path': { file: { mode: 'open', filters: { 'Backup files': ['bak', 'trn'] }, defaultDir: 'backup' } },
     'B10.path': { file: { mode: 'open', filters: { 'Backup files': ['trn', 'bak'] }, defaultDir: 'backup' } },
     'B10.stopAt': { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
@@ -677,6 +677,21 @@ for (const group of MANAGEMENT_GROUPS) {
     for (const action of group.actions) {
         const listed = Object.keys(CATEGORY_MEMBERS).find(category => CATEGORY_MEMBERS[category].includes(action.id));
         action.category = listed || (action.id.startsWith('SEC') ? 'security' : 'schema');
+    }
+}
+
+// === Reports and the selected database =====================================
+// A `serverLevel` report reads the instance: it does not change with the database of the
+// toolbar. A `heavy` one can take minutes: it is only read when the user asks for it, or
+// for an auto refresh, never because the tab is shown again.
+
+const SERVER_LEVEL_REPORTS = ['B9', 'B21', 'SEC1', 'SEC11', 'SEC16', 'SEC18'];
+const HEAVY_REPORTS = ['B9', 'B21', 'I3', 'M11', 'S12', 'S13'];
+
+for (const group of MANAGEMENT_GROUPS) {
+    for (const action of group.actions) {
+        action.serverLevel = ['server', 'availability'].includes(group.id) || SERVER_LEVEL_REPORTS.includes(action.id);
+        action.heavy = HEAVY_REPORTS.includes(action.id);
     }
 }
 

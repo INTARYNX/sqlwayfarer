@@ -331,3 +331,76 @@ suite('Management report grid', () => {
 		assert.deepStrictEqual(nextSort(sort, 'size'), { column: 'size', direction: 'asc' });
 	});
 });
+
+suite('Management: the version of the server', () => {
+	test('what an older version, another edition or Azure SQL has not is said', () => {
+		const on = (version, engineEdition = 3, edition = 'Developer Edition (64-bit)') => ({ version, engineEdition, edition });
+		assert.strictEqual(unavailableOn({ minVersion: 15 }, on(14)), 'Needs SQL Server 2019 or later.');
+		assert.strictEqual(unavailableOn({ minVersion: 15 }, on(15)), null);
+		assert.strictEqual(unavailableOn({ maxVersion: 15 }, on(16)), 'Not available after SQL Server 2019.');
+		assert.strictEqual(unavailableOn({ minVersion: 17 }, on(null, 5)), null, 'Azure SQL has every feature');
+		assert.strictEqual(unavailableOn({ minVersion: 17 }, null), null, 'nor is anything refused before the server has answered');
+		assert.strictEqual(unavailableOn({ notOnAzureSql: true }, on(null, 5)), 'Not available on Azure SQL Database.');
+		assert.strictEqual(unavailableOn({ editions: [3, 5, 8] }, on(16, 2, 'Standard Edition (64-bit)')), 'Not available in the Standard edition.');
+		assert.strictEqual(unavailableOn({ editions: [3, 5, 8] }, on(16)), null);
+	});
+
+	test('the label of the server', () => {
+		assert.strictEqual(engineLabel({ engineEdition: 3, version: 16, edition: 'Developer Edition (64-bit)' }), 'SQL Server 2022 · Developer');
+		assert.strictEqual(engineLabel({ engineEdition: 3, version: 99, edition: null }), 'SQL Server 99');
+		assert.strictEqual(engineLabel({ engineEdition: 5 }), 'Azure SQL Database');
+		assert.strictEqual(engineLabel(null), '');
+	});
+
+	test('every version named by the catalogue is one a list can be made for', () => {
+		const actions = MANAGEMENT_GROUPS.flatMap(group => group.actions);
+		for (const version of [14, 15, 16, 17]) {
+			for (const engineEdition of [2, 3, 4]) {
+				for (const action of actions) {
+					for (const param of action.params || []) {
+						const lists = [param, ...Object.values((param.variants || { cases: {} }).cases)].filter(def => def.options);
+						for (const def of lists) {
+							const left = optionsFor(def.options, { version, engineEdition }).map(option => String(option.value || option));
+							assert.ok(left.length > 0, `${action.id}.${param.name} has a value on ${version}`);
+							if (def.value != null) assert.ok(left.includes(String(def.value)), `${action.id}.${param.name}: ${def.value} is there on ${version}`);
+						}
+					}
+				}
+			}
+		}
+	});
+});
+
+suite('Management: the paths proposed', () => {
+	const paths = { backup: 'D:\\Backup', data: 'D:\\Data\\', log: '/var/log' };
+	const defOf = (id, name) => MANAGEMENT_GROUPS.flatMap(group => group.actions).find(action => action.id === id).params.find(param => param.name === name);
+
+	test('a file to write is proposed whole, a file to read by its folder', () => {
+		assert.strictEqual(proposePath(defOf('B4', 'path'), {}, paths, 'Shop'), 'D:\\Backup\\Shop_full.bak');
+		assert.strictEqual(proposePath(defOf('B7', 'path'), {}, paths, 'Shop'), 'D:\\Backup\\');
+		assert.strictEqual(proposePath(defOf('B21', 'folder'), {}, paths, null), 'D:\\Backup');
+	});
+
+	test('nothing is proposed before what the name is made of is known', () => {
+		assert.strictEqual(proposePath(defOf('B4', 'path'), {}, paths, null), '');
+		assert.strictEqual(proposePath(defOf('B8', 'dataPath'), {}, paths, 'Shop'), '');
+		assert.strictEqual(proposePath(defOf('B8', 'dataPath'), { target: 'a/b' }, paths, 'Shop'), 'D:\\Data\\a_b.mdf');
+		assert.strictEqual(proposePath(defOf('B8', 'logPath'), { target: 'x' }, paths, 'Shop'), '', 'the log path goes with the log name');
+		assert.strictEqual(proposePath(defOf('B8', 'logPath'), { target: 'x', logicalLog: 'l' }, paths, 'Shop'), '/var/log/x_log.ldf');
+		assert.strictEqual(proposePath(defOf('B4', 'path'), {}, null, 'Shop'), '');
+	});
+
+	test('a folder alone is refused where a file is needed', () => {
+		const b7 = MANAGEMENT_GROUPS.flatMap(group => group.actions).find(action => action.id === 'B7');
+		assert.deepStrictEqual(validateParams(b7, { target: 'x', path: 'D:\\Backup\\' }).names, ['path']);
+		assert.strictEqual(validateParams(b7, { target: 'x', path: 'D:\\Backup\\a.bak' }), null);
+	});
+
+	test('the growth and the size of a new file stay under its max size', () => {
+		const b26 = MANAGEMENT_GROUPS.flatMap(group => group.actions).find(action => action.id === 'B26');
+		const base = { kind: 'DATA', logicalName: 'f', path: 'D:\\f.ndf' };
+		assert.deepStrictEqual(validateParams(b26, { ...base, sizeMb: '8', maxSizeMb: '4' }).names, ['maxSizeMb']);
+		assert.deepStrictEqual(validateParams(b26, { ...base, sizeMb: '8', maxSizeMb: '16', growthMb: '32' }).names, ['growthMb']);
+		assert.strictEqual(validateParams(b26, { ...base, sizeMb: '8', maxSizeMb: '64', growthMb: '8' }), null);
+	});
+});

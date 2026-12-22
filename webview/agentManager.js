@@ -286,6 +286,7 @@ class AgentManager extends AgentBaseManager {
                 useLogical: null,
                 monitor: null,
                 refresh: 'agentRefreshBtn',
+                time: 'agentReportTime',
                 autoRefresh: 'agentAutoRefresh',
                 kindFilter: 'agentKindFilter'
             },
@@ -334,8 +335,7 @@ class AgentManager extends AgentBaseManager {
             option.textContent = value;
             field.appendChild(option);
         }
-        field.value = value;
-        field.dataset.desired = value;
+        this.setField(field, value);
         this.clearActionError(actionId);
         this.applyConditions(actionId);
         this.refreshDependentOptions(actionId, name);
@@ -371,9 +371,10 @@ class AgentManager extends AgentBaseManager {
 
     onReportResult(message) {
         // The answer the base class dropped is not shown here either.
-        if (!super.onReportResult(message)) return;
-        this.shownAction = message.error ? null : message.action;
+        if (!super.onReportResult(message)) return false;
+        this.shownAction = message.action;
         this.updateBack();
+        return true;
     }
 
     // The tab opens on the overview of the jobs instead of an empty pane.

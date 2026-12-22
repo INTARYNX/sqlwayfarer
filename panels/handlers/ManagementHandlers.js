@@ -125,7 +125,7 @@ class ManagementHandlers {
                            CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(260)) AS data_path,
                            CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(260)) AS log_path`);
                 const row = rows[0] || {};
-                return { paths: { backup: row.backup_path || null, data: row.data_path || null, log: row.log_path || null } };
+                return { paths: { backup: row.backup_path || await this._registryBackupPath(), data: row.data_path || null, log: row.log_path || null } };
             }
             case 'engine': {
                 // The tab greys out what this version, this edition or Azure SQL does not have.
