@@ -339,6 +339,8 @@ const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logi
 for (const kind of MANAGEMENT_SERVER_KINDS) SERVER_LEVEL_LISTS.add(kind);
 // A list read from the server stays valid this long; after that it is read again when its action is on screen.
 const OPTION_TTL_MS = 5 * 60 * 1000;
+// The current settings of a form are read again sooner: a script may just have changed them.
+const CURRENT_TTL_MS = 5 * 1000;
 
 // === Management tab manager =================================================
 class ManagementManager {
@@ -677,10 +679,13 @@ class ManagementManager {
         this.expandedAction = actionId;
         if (!actionId) return;
         mark(actionId, true);
+        // What the server holds may have changed since the form was last open.
+        for (const [key, entry] of this.optionCache) if (key.startsWith(`current:${actionId}|`)) entry.at = 0;
         // A list that could not be read is asked again when its action is opened.
         for (const entry of this.optionCache.values()) if (entry.error) entry.at = 0;
         this.ensureActionOptions(actionId);
         this.prefillPaths(actionId);
+        this.prefillCurrent(actionId);
     }
 
     toggleAction(actionId) {
@@ -788,13 +793,15 @@ class ManagementManager {
         const existing = host.querySelector('[data-param]');
         if (existing && wrapper.dataset.signature === signature) return;
         // A path that was only proposed does not outlive the field it was proposed for.
-        const proposed = existing && existing.dataset.auto !== undefined && existing.dataset.auto === existing.value;
+        const proposed = existing && existing.dataset.auto !== undefined && existing.dataset.auto === existing.value
+            || existing && wrapper.dataset.current !== undefined;
         // Nor does the value of a closed list outlive what it was a value of: AUTO_SHRINK does not
         // start at ON because READ_COMMITTED_SNAPSHOT was at ON.
         const variant = param.variants ? String(values[param.variants.by] || '') : '';
         const ofAnother = existing && def.type === 'select' && !def.source && wrapper.dataset.variant !== variant;
         const previous = existing && !proposed && !ofAnother ? existing.value : '';
         wrapper.dataset.variant = variant;
+        delete wrapper.dataset.current;
         host.innerHTML = '';
         let field;
         if (def.file) {
@@ -924,6 +931,84 @@ class ManagementManager {
         }
     }
 
+    // === Current settings ===================================================
+    // A form that changes something starts from what the server holds for it. The fields that
+    // name it are in `action.current`; the answer comes with the lists (kind 'current:<action>').
+
+    // The request of the settings the form names, or null while it does not name them.
+    currentRequest(actionId, values) {
+        const action = this.actions.get(actionId);
+        const row = this.rows.get(actionId);
+        if (!action || !action.current || !row || this.blockedReason(action)) return null;
+        const given = {};
+        for (const key of action.current) {
+            const name = key.replace('?', '');
+            const wrapper = row.querySelector('[data-param-wrapper="' + name + '"]');
+            const value = wrapper && !wrapper.hidden ? String(values[name] == null ? '' : values[name]).trim() : '';
+            if (!value && !key.endsWith('?')) return null;
+            given[name] = value;
+        }
+        const kind = 'current:' + actionId;
+        const context = JSON.stringify(given);
+        return { key: this.optionKey(kind, appState.currentDatabase || null, context), kind, tableName: context, maxAge: CURRENT_TTL_MS };
+    }
+
+    // Fills in the fields the user has not touched, and the ones left from another object.
+    prefillCurrent(actionId) {
+        const row = this.rows.get(actionId);
+        const action = this.actions.get(actionId);
+        if (!row || !action || !action.current) return;
+        const named = new Set(action.current.map(key => key.replace('?', '')));
+        // A field that is filled in may show others (the type of an alert, of a schedule).
+        for (let pass = 0; pass < 4; pass++) {
+            const request = this.currentRequest(actionId, this.currentValues(actionId));
+            if (!request) return;
+            if (row.dataset.currentKey !== request.key) {
+                // Another object: what was typed for the previous one goes with it.
+                if (row.dataset.currentKey !== undefined) {
+                    for (const field of row.querySelectorAll('[data-param]')) if (!named.has(field.dataset.param)) field.dataset.stale = 'true';
+                }
+                row.dataset.currentKey = request.key;
+            }
+            const entry = this.optionCache.get(request.key);
+            if (!entry || !entry.values) return;
+            let changed = false;
+            for (const param of action.params || []) {
+                if (named.has(param.name) || !(param.name in entry.values)) continue;
+                const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
+                const field = wrapper && !wrapper.hidden ? wrapper.querySelector('[data-param]') : null;
+                if (!field || (field.dataset.typed && !field.dataset.stale)) continue;
+                if (this.setCurrent(field, wrapper, this.resolve(param, this.currentValues(actionId)).def, entry.values[param.name])) changed = true;
+            }
+            if (!changed) return;
+            for (const param of action.params || []) this.renderParamControl(action, param, row.querySelector('[data-param-wrapper="' + param.name + '"]'));
+        }
+    }
+
+    // Puts a value of the server in a field. Answers whether the field changed.
+    setCurrent(field, wrapper, def, value) {
+        const before = field.value;
+        delete field.dataset.typed;
+        delete field.dataset.stale;
+        delete field.dataset.auto;
+        field.dataset.desired = value;
+        if (field.tagName === 'SELECT') {
+            const known = Array.from(field.options).some(option => option.value === value);
+            // A number the list does not propose is still a value the server takes.
+            if (!known && !def.source && /^\d+$/.test(value)) {
+                const option = document.createElement('option');
+                option.value = value;
+                option.textContent = value;
+                field.appendChild(option);
+            } else if (!known) return false; // the list is not read yet, or does not know it
+        }
+        field.value = value;
+        wrapper.dataset.current = value;
+        wrapper.title = 'The current value on the server';
+        if (field.dataset.mask === 'path') this.showPathEnd(field);
+        return field.value !== before;
+    }
+
     // A path is longer than its field: its end, the file name, is what is read.
     showPathEnd(field) {
         field.title = field.value;
@@ -1026,7 +1111,8 @@ class ManagementManager {
         }
     }
 
-    applyConditions(actionId) {
+    // `typing`: a text field is being typed in. The server is asked once it is left.
+    applyConditions(actionId, typing) {
         const row = this.rows.get(actionId);
         const action = this.actions.get(actionId);
         if (!row || !action) return;
@@ -1034,11 +1120,12 @@ class ManagementManager {
             const wrapper = row.querySelector('[data-param-wrapper="' + param.name + '"]');
             if (wrapper) this.renderParamControl(action, param, wrapper);
         }
-        this.ensureActionOptions(actionId);
+        this.ensureActionOptions(actionId, typing);
         this.prefillPaths(actionId);
+        this.prefillCurrent(actionId);
     }
 
-    ensureActionOptions(actionId) {
+    ensureActionOptions(actionId, typing) {
         const row = this.rows.get(actionId);
         const action = this.actions.get(actionId);
         if (!row || !action) return;
@@ -1058,6 +1145,8 @@ class ManagementManager {
                 requests.push({ key: this.optionKey('paths', database, ''), kind: 'paths', tableName: null });
             }
         }
+        const current = typing ? null : this.currentRequest(actionId, values);
+        if (current) requests.push(current);
         this.requestOptions(requests);
     }
 
@@ -1068,7 +1157,7 @@ class ManagementManager {
         for (const request of requests || []) {
             if (!request || !request.kind || !request.key) continue;
             const cached = this.optionCache.get(request.key);
-            const upToDate = cached && now - (cached.at || 0) < OPTION_TTL_MS;
+            const upToDate = cached && now - (cached.at || 0) < (request.maxAge || OPTION_TTL_MS);
             if (seen.has(request.key) || upToDate || this.pendingOptions.has(request.key)) continue;
             seen.add(request.key);
             this.pendingOptions.add(request.key);
@@ -1184,10 +1273,16 @@ class ManagementManager {
         if (event.type === 'input') {
             field.dataset.typed = 'true';
             delete field.dataset.auto;
+            delete field.dataset.stale;
+            const wrapper = field.closest('.mgmt-param');
+            if (wrapper) {
+                delete wrapper.dataset.current;
+                wrapper.removeAttribute('title');
+            }
             if (field.dataset.mask === 'path') field.title = field.value;
         }
         this.clearActionError(actionId);
-        this.applyConditions(actionId);
+        this.applyConditions(actionId, event.type === 'input' && field.tagName !== 'SELECT');
         if (event.type === 'change') this.refreshDependentOptions(actionId, paramName);
     }
 
@@ -1289,7 +1384,10 @@ class ManagementManager {
             }
         }
         this.refreshAllOptionFields();
-        if (this.expandedAction) this.prefillPaths(this.expandedAction);
+        if (this.expandedAction) {
+            this.prefillPaths(this.expandedAction);
+            this.prefillCurrent(this.expandedAction);
+        }
     }
 
     applyFilter() {

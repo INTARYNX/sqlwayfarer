@@ -388,6 +388,7 @@ WHERE m.message_id > 50000 ORDER BY m.message_id` }
 
 const lists = {
     resourcePools: { scope: 'server', read: async reader => options(await reader.rows(null, 'SELECT name FROM sys.resource_governor_resource_pools WHERE pool_id > 1 ORDER BY pool_id')) },
+    workloadGroups: { scope: 'server', read: async reader => options(await reader.rows(null, "SELECT name FROM sys.resource_governor_workload_groups WHERE name NOT IN ('internal') ORDER BY group_id")) },
     serverTriggers: { scope: 'server', read: async reader => options(await reader.rows(null, 'SELECT name FROM sys.server_triggers WHERE is_ms_shipped = 0 ORDER BY name')) },
     endpoints: { scope: 'server', read: async reader => options(await reader.rows(null, 'SELECT name FROM sys.endpoints WHERE endpoint_id > 65535 ORDER BY name')) },
     tempdbFiles: { scope: 'server', read: async reader => options(await reader.rows(null, 'SELECT name FROM tempdb.sys.database_files WHERE file_id > 2 ORDER BY file_id')) },

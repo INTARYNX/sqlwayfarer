@@ -34,11 +34,11 @@ liveSuite('the server', server, {
 		await tab.check('S30', { mode: 'RESIZE', sizeMb: '64', growthMb: '64' });
 		await tab.check('S30', { mode: 'MOVE', folder: live.paths.data });
 		await tab.checkFree('S30', { mode: 'REMOVE', fileName: 'tempdev2' });
-		for (const mode of ['CREATE', 'ALTER']) await tab.check('S32', { mode, pool: 'P', minCpu: '10', maxCpu: '50', capCpu: '60', minMemory: '5', maxMemory: '40', maxIops: '1000' });
-		await tab.check('S32', { mode: 'DROP', pool: 'P' });
-		for (const mode of ['CREATE', 'ALTER']) await tab.check('S33', { mode, group: 'G', importance: 'LOW', maxGrant: '20', maxCpuSeconds: '60', maxdop: '2', maxRequests: '10' });
+		for (const mode of ['CREATE', 'ALTER']) await tab.checkFree('S32', { mode, pool: 'P', minCpu: '10', maxCpu: '50', capCpu: '60', minMemory: '5', maxMemory: '40', maxIops: '1000' });
+		await tab.checkFree('S32', { mode: 'DROP', pool: 'P' });
+		for (const mode of ['CREATE', 'ALTER']) await tab.checkFree('S33', { mode, group: 'G', importance: 'LOW', maxGrant: '20', maxCpuSeconds: '60', maxdop: '2', maxRequests: '10' });
 		await tab.checkFree('S33', { group: 'G', pool: 'P' });
-		await tab.check('S33', { mode: 'DROP', group: 'G' });
+		await tab.checkFree('S33', { mode: 'DROP', group: 'G' });
 		await tab.check('S34', { rules: 'LOGIN report_user = Reports\nAPP Power BI% = Reports' });
 		for (const mode of optionsOf(tab, 'S35', 'mode')) await tab.check('S35', { mode });
 		await tab.check('S42', {});

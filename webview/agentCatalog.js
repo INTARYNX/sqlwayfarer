@@ -870,8 +870,16 @@ const AGENT_CATEGORY_EXCEPTIONS = {
     JOB17: 'monitoring'
 };
 
+// The forms that start from what the server holds (database/agentCurrent.js), and the fields
+// that name it.
+const AGENT_CURRENT = {
+    SVC2: [], JOB8: ['jobName'], JOB9: ['jobName'], JOB14: ['jobName', 'stepId'], JOB16: ['jobName'], OP4: ['operatorName'], AL4: ['alertName'], AL5: ['alertName'],
+    PRX4: ['proxyName'], CRD2: ['credentialName'], SCH3: ['scheduleName'], SCH4: ['scheduleName']
+};
+
 for (const group of AGENT_GROUPS) {
     for (const action of group.actions) {
+        if (AGENT_CURRENT[action.id]) action.current = AGENT_CURRENT[action.id];
         // The Agent belongs to the instance: no report changes with the selected database.
         action.serverLevel = true;
         action.category = AGENT_CATEGORY_EXCEPTIONS[action.id] || AGENT_CATEGORY_BY_GROUP[group.id];
@@ -880,5 +888,5 @@ for (const group of AGENT_GROUPS) {
 
 // Allow unit tests to require() this file; in the webview module is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { AGENT_GROUPS, AGENT_CATEGORIES, AGENT_PARAM_CONTROLS };
+    module.exports = { AGENT_GROUPS, AGENT_CURRENT, AGENT_CATEGORIES, AGENT_PARAM_CONTROLS };
 }

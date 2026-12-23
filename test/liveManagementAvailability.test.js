@@ -76,6 +76,14 @@ liveSuite('availability groups', availability, { db: 'WayfarerHa' }, live => {
 			assert.strictEqual(await live.one(`SELECT role_desc FROM sys.dm_hadr_availability_replica_states`), 'PRIMARY');
 			await tab.run('HA10', { groupName: group, replica: server, property: 'SECONDARY_CONNECTIONS', value: 'READ_ONLY' });
 			await tab.run('HA15', { groupName: group, option: 'HEALTH_CHECK_TIMEOUT', value: '40000' });
+			for (const property of ['AVAILABILITY_MODE', 'FAILOVER_MODE', 'SEEDING_MODE', 'SECONDARY_CONNECTIONS', 'PRIMARY_CONNECTIONS', 'BACKUP_PRIORITY', 'SESSION_TIMEOUT', 'ENDPOINT_URL']) await tab.writeBack('HA10', { groupName: group, replica: server, property });
+			for (const option of ['AUTOMATED_BACKUP_PREFERENCE', 'DB_FAILOVER', 'REQUIRED_SYNCHRONIZED_SECONDARIES_TO_COMMIT']) await tab.writeBack('HA15', { groupName: group, option });
+			// Without a cluster the server keeps 0 for these two: nothing to fill in.
+			for (const option of ['HEALTH_CHECK_TIMEOUT', 'FAILURE_CONDITION_LEVEL']) {
+				const kept = await live.one(`SELECT ${option.toLowerCase()} FROM sys.availability_groups WHERE name = '${group}'`);
+				assert.strictEqual((await tab.current('HA15', { groupName: group, option })).value, kept ? String(kept) : undefined);
+			}
+			await tab.current('HA14', { groupName: group, replica: server });
 			await tab.run('HA9', { groupName: group, replica: 'SQL2' });
 			await tab.run('HA9', { mode: 'REMOVE', groupName: group, replica: 'SQL2' });
 			for (const mode of ['SUSPEND', 'RESUME']) await tab.run('HA12', { mode, groupName: group });

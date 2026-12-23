@@ -104,6 +104,22 @@ suite('live SQL Server: the Agent tab', function () {
 		assert.ok((await tab.report('SCH1')).sections[0].rows.some(row => Object.values(row).includes(name)));
 	});
 
+	test('the forms start from the current settings, which can be written back', async () => {
+		const properties = await tab.writeBack('JOB8', { jobName: JOB });
+		assert.strictEqual(properties.enabled, String(Number(await job('enabled'))));
+		await tab.writeBack('JOB16', { jobName: JOB });
+		await tab.writeBack('JOB9', { jobName: JOB });
+		const step = (await tab.query(`SELECT TOP (1) s.step_id, s.command FROM msdb.dbo.sysjobsteps s JOIN msdb.dbo.sysjobs j ON j.job_id = s.job_id WHERE j.name = N'${JOB.replace(/'/g, "''")}' ORDER BY s.step_id`))[0];
+		assert.strictEqual((await tab.current('JOB14', { jobName: JOB, stepId: String(step.step_id) })).command, step.command);
+		const scheduleName = await one(`SELECT TOP (1) name FROM msdb.dbo.sysschedules WHERE name LIKE '${P}%'`);
+		if (scheduleName) {
+			assert.match((await tab.writeBack('SCH4', { scheduleName })).activeStart, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/);
+			await tab.writeBack('SCH3', { scheduleName });
+		}
+		await tab.current('SVC2');
+		for (const [id, name] of [['OP4', 'operatorName'], ['AL5', 'alertName'], ['AL4', 'alertName'], ['PRX4', 'proxyName'], ['CRD2', 'credentialName']]) await tab.current(id, { [name]: 'Nothing' });
+	});
+
 	test('the copy of a job keeps its steps, its schedule and a target server', async () => {
 		await tab.run('JOB6', { jobName: JOB, newJobName: COPY });
 		assert.strictEqual(await one(`SELECT COUNT(*) FROM msdb.dbo.sysjobsteps s JOIN msdb.dbo.sysjobs j ON j.job_id = s.job_id WHERE j.name = '${COPY}'`), 3);

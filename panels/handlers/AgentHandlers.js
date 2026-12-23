@@ -3,6 +3,8 @@
 const { buildAgentScript } = require('../../database/agentScripts');
 const AgentReports = require('../../database/agentReports');
 const { ENGINE_SQL, describeEngine } = require('../../database/serverVersion');
+const { readers: CURRENT } = require('../../database/agentCurrent');
+const { readCurrent } = require('../../database/management/current');
 
 // === Agent handler =========================================================
 // Reports (database/agentReports.js) are read-only queries on msdb / master
@@ -128,6 +130,7 @@ class AgentHandlers {
     }
 
     async _optionLookup(kind, context) {
+        if (kind.startsWith('current:')) return readCurrent(CURRENT, { rows: (database, sql, params) => this._rows(database, sql, params) }, kind.slice(8), null, context);
         const jobName = text(context);
         switch (kind) {
             case 'databases': {

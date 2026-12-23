@@ -6,7 +6,7 @@ const {
 } = require('../webview/managementManager');
 
 const management = require('../database/management');
-const { MANAGEMENT_ACTIONS, MANAGEMENT_SERVER_LISTS } = require('../webview/managementActions');
+const { MANAGEMENT_ACTIONS, MANAGEMENT_CURRENT, MANAGEMENT_SERVER_LISTS } = require('../webview/managementActions');
 
 const actions = MANAGEMENT_GROUPS.flatMap(group => group.actions.map(action => ({ ...action, group: group.id })));
 const actionById = new Map(actions.map(action => [action.id, action]));
@@ -34,6 +34,21 @@ suite('Management catalogue', () => {
 			assert.ok(sources.has(kind), kind + ' is used');
 		}
 		assert.deepStrictEqual(MANAGEMENT_SERVER_LISTS.filter(kind => !management.lists[kind]), []);
+	});
+
+	test('a form that starts from the current settings has a reader, and names fields it has', () => {
+		const { AGENT_GROUPS, AGENT_CURRENT } = require('../webview/agentCatalog');
+		for (const [map, readers, list] of [
+			[MANAGEMENT_CURRENT, require('../database/management/current').readers, actions],
+			[AGENT_CURRENT, require('../database/agentCurrent').readers, AGENT_GROUPS.flatMap(group => group.actions)]
+		]) {
+			assert.deepStrictEqual(Object.keys(map).sort(), Object.keys(readers).sort());
+			for (const [id, keys] of Object.entries(map)) {
+				const action = list.find(item => item.id === id);
+				assert.ok(action && action.current === keys, id);
+				for (const key of keys) assert.ok(action.params.some(param => param.name === key.replace('?', '')), id + '.' + key);
+			}
+		}
 	});
 
 	test('holds every P1 and P2 function of the inventory, and the P3 ones', () => {

@@ -68,6 +68,7 @@ export default [{
             ManagementManager: "readonly",
             ActivityMonitor: "readonly",
             MANAGEMENT_ACTIONS: "readonly",
+            MANAGEMENT_CURRENT: "readonly",
             MANAGEMENT_SERVER_LISTS: "readonly",
             MANAGEMENT_GROUPS: "readonly",
             MANAGEMENT_CATEGORIES: "readonly",

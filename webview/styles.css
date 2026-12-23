@@ -5396,6 +5396,9 @@ table.fp-cols .fp-center { text-align: center; }
 
 .mgmt-param[hidden] { display: none; }
 
+/* Filled in with what the server holds now. */
+.mgmt-param[data-current] .mgmt-param-label::after { content: ' · current'; color: var(--vscode-textLink-foreground); }
+
 .mgmt-control { width: 100%; min-width: 0; }
 
 .mgmt-param input,

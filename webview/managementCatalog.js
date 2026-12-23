@@ -477,6 +477,9 @@ const MANAGEMENT_GROUPS = [
 const MANAGEMENT_ADDED = (typeof module !== 'undefined' && module.exports)
     ? require('./managementActions').MANAGEMENT_ACTIONS
     : MANAGEMENT_ACTIONS;
+const MANAGEMENT_CURRENT_FIELDS = (typeof module !== 'undefined' && module.exports)
+    ? require('./managementActions').MANAGEMENT_CURRENT
+    : MANAGEMENT_CURRENT;
 
 for (const [groupId, added] of Object.entries(MANAGEMENT_ADDED)) {
     const { actions } = MANAGEMENT_GROUPS.find(group => group.id === groupId);
@@ -485,6 +488,9 @@ for (const [groupId, added] of Object.entries(MANAGEMENT_ADDED)) {
         if (index < 0) throw new Error('Management catalogue: ' + action.id + ' goes after an unknown action');
         actions.splice(index + 1, 0, action);
     }
+}
+for (const action of MANAGEMENT_GROUPS.flatMap(group => group.actions)) {
+    if (MANAGEMENT_CURRENT_FIELDS[action.id]) action.current = MANAGEMENT_CURRENT_FIELDS[action.id];
 }
 
 // === Parameter controls ====================================================

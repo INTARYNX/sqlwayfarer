@@ -29,7 +29,22 @@ const wayfarerField = {
 
 // === Lists that do not depend on the selected database ======================
 
-const MANAGEMENT_SERVER_LISTS = ['availabilityGroups', 'availabilityReplicas', 'eventSessions', 'mailAccounts', 'mailProfiles', 'resourcePools', 'serverTriggers', 'endpoints', 'tempdbFiles', 'masterProcedures', 'serverAudits', 'serverAuditSpecifications', 'customServerRoles'];
+const MANAGEMENT_SERVER_LISTS = ['availabilityGroups', 'availabilityReplicas', 'eventSessions', 'mailAccounts', 'mailProfiles', 'resourcePools', 'workloadGroups', 'serverTriggers', 'endpoints', 'tempdbFiles', 'masterProcedures', 'serverAudits', 'serverAuditSpecifications', 'customServerRoles'];
+
+// === Current settings =======================================================
+// The forms that start from what the server holds (database/management/current.js), and the
+// fields that name it: they are read again when one of them changes. A '?' may stay empty.
+
+const MANAGEMENT_CURRENT = {
+    S6: ['option'], S30: [], S32: ['mode', 'pool'], S33: ['mode', 'group'], S36: ['name', 'option'], S37: ['name', 'localLogin?'], S38: ['account'], S40: ['mode'], S47: ['option'], S48: ['procedure'],
+    HA10: ['groupName', 'replica', 'property'], HA13: ['groupName', 'mode'], HA14: ['groupName', 'replica'], HA15: ['groupName', 'option'], HA20: ['mode'],
+    B2: ['option'], B17: [], B18: [], B23: ['mode'], B27: ['logicalName', 'property'], B36: ['option', 'secondary'], B47: ['mode'], B55: [], B57: ['mode', 'name'],
+    T8: ['objectName'], T12: ['tableName', 'indexName?', 'partition?'], T19: ['tableName'], T20: ['tableName'], T21: ['objectName'], T25: ['tableName', 'mode'], T28: ['mode', 'sequence'], T31: ['tableName', 'option'],
+    V7: ['objectName'], P8: ['objectName'], P20: ['tableName', 'triggerName', 'event'], P23: ['mode', 'assembly?'],
+    I19: ['tableName', 'indexName', 'option'], I21: ['mode', 'tableName?'], I25: ['tableName', 'mode', 'indexName?'],
+    SEC3: ['loginName', 'mode'], SEC20: ['mode', 'tableName', 'columnName'], SEC32: ['userName', 'option'], SEC35: ['mode', 'schemaName'], SEC38: ['mode', 'tableName?', 'columnName?'], SEC42: ['level', 'mode', 'name'],
+    M13: []
+};
 
 // === Actions ================================================================
 // By group of the catalogue. `after` is the action a new one is listed next to.
@@ -270,13 +285,13 @@ const MANAGEMENT_ACTIONS = (function () {
         report('S31', 'Resource Governor', 'P2', 'monitoring', 'Pools, workload groups, classifier function, and the sessions of each group.', { ...instance, after: 'S16' }),
         script('S32', 'Resource Governor: pool', 'P2', 'config', 'CREATE, ALTER or DROP RESOURCE POOL (Enterprise, and Standard from SQL Server 2025).', [
             pick('mode', 'Action', ['CREATE', 'ALTER', 'DROP']),
-            ident('pool', 'Pool'),
+            ident('pool', 'Pool', { variants: { by: 'mode', cases: { ALTER: { type: 'select', source: 'resourcePools' }, DROP: { type: 'select', source: 'resourcePools' } } } }),
             ...[['minCpu', 'Min CPU %', 0], ['maxCpu', 'Max CPU %', 1], ['capCpu', 'CPU cap %', 1], ['minMemory', 'Min memory %', 0], ['maxMemory', 'Max memory %', 1]].map(([name, label, min]) => number(name, label, min, 100, { when: when('mode', 'CREATE', 'ALTER') })),
             number('maxIops', 'Max IOPS per volume', 0, 2147483647, { when: when('mode', 'CREATE', 'ALTER') })
         ], { ...instance, after: 'S31' }),
         script('S33', 'Resource Governor: workload group', 'P2', 'config', 'CREATE, ALTER or DROP WORKLOAD GROUP: importance, memory grant, CPU time, MAXDOP.', [
             pick('mode', 'Action', ['CREATE', 'ALTER', 'DROP']),
-            ident('group', 'Workload group'),
+            ident('group', 'Workload group', { variants: { by: 'mode', cases: { ALTER: { type: 'select', source: 'workloadGroups' }, DROP: { type: 'select', source: 'workloadGroups' } } } }),
             from('pool', 'Pool', 'resourcePools', { required: false, emptyLabel: '(as now)', when: when('mode', 'CREATE', 'ALTER') }),
             pick('importance', 'Importance', ['MEDIUM', 'LOW', 'HIGH'], { when: when('mode', 'CREATE', 'ALTER') }),
             number('maxGrant', 'Max memory grant %', 1, 100, { when: when('mode', 'CREATE', 'ALTER') }),
@@ -948,5 +963,5 @@ const MANAGEMENT_ACTIONS = (function () {
 
 // Allow unit tests to require() this file; in the webview `module` is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { MANAGEMENT_ACTIONS, MANAGEMENT_SERVER_LISTS };
+    module.exports = { MANAGEMENT_ACTIONS, MANAGEMENT_CURRENT, MANAGEMENT_SERVER_LISTS };
 }

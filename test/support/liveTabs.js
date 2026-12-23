@@ -71,6 +71,33 @@ class LiveTab {
 		return rows;
 	}
 
+	// The settings the form of an action starts from, for what `given` names.
+	async current(id, given, database) {
+		const action = this.actions.get(id);
+		const named = Object.fromEntries((action.current || []).map(key => key.replace('?', '')).map(name => {
+			const param = (action.params || []).find(item => item.name === name);
+			return [name, given && given[name] !== undefined ? given[name] : (param && param.value) || ''];
+		}));
+		this.posts.length = 0;
+		await this.handlers.handleOptions(database || null, [{ key: 'k', kind: 'current:' + id, tableName: JSON.stringify(named) }], 1);
+		const result = this.posts[0].results.k;
+		assert.ok(!result.error, `the current settings of ${id}: ${result.error}`);
+		for (const name of Object.keys(result.values)) assert.ok((action.params || []).some(item => item.name === name), `${id} has a field ${name}`);
+		return result.values;
+	}
+
+	// Writing back what the server holds is a script it accepts. Answers what was read.
+	async writeBack(id, given, database, edit) {
+		const values = await this.current(id, given, database);
+		assert.ok(Object.keys(values).length > 0, `${id} ${JSON.stringify(given || {})}: something was read`);
+		// Like the page: only the fields on screen are filled in.
+		const all = Object.fromEntries((this.actions.get(id).params || []).map(param => [param.name, param.value == null ? '' : String(param.value)]));
+		Object.assign(all, given, values);
+		const shown = Object.fromEntries((this.actions.get(id).params || []).filter(param => param.name in values && resolveParam(param, all).visible).map(param => [param.name, values[param.name]]));
+		await this.run(id, { ...given, ...shown }, database, edit);
+		return values;
+	}
+
 	async options(kind, database, context) {
 		this.posts.length = 0;
 		await this.handlers.handleOptions(database || null, [{ key: 'k', kind, tableName: context || null }], 1);

@@ -7,6 +7,7 @@ const ManagementReports = require('../../database/managementReports');
 const { ActivitySampler } = require('../../database/managementActivity');
 const { ENGINE_SQL, describeEngine, writesCompressedBackups } = require('../../database/serverVersion');
 const management = require('../../database/management');
+const { readers: CURRENT, readCurrent } = require('../../database/management/current');
 const { choiceParam } = ManagementReports;
 
 // === Management handler ====================================================
@@ -107,6 +108,8 @@ class ManagementHandlers {
             if (!raw) throw new Error('Select a table first.');
             return splitObjectName(raw, 'Table name');
         };
+        // The current settings of what the form names: { values }, for its untouched fields.
+        if (kind.startsWith('current:')) return readCurrent(CURRENT, this._reader(), kind.slice(8), database, tableName);
         if (management.lists[kind]) {
             const list = management.lists[kind];
             return list.read(this._reader(), list.scope === 'server' ? null : requireDb(), tableName);
