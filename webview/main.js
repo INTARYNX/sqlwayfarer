@@ -167,7 +167,6 @@ class MessageHandler {
 
             case 'scriptGenerated':
                 if (message.preview) {
-                    this.explorerManager.onScriptGenerated(message.objectName, message.script);
                     if (this.codeViewManager) this.codeViewManager.onScriptGenerated(message.objectName, message.script);
                 } else if (this.queryManager) {
                     this.tabManager.switchTab('query');

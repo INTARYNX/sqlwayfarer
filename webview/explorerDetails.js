@@ -47,11 +47,11 @@ class ExplorerDetailsMethods {
             <span class="instance-icon" data-icon="${this.escapeHtml(type || '')}">${swObjectIcon(type, null)}</span>
             <span class="object-header-name" title="${this.escapeHtml(`${type || 'Object'} ${database}.${qualifiedName}`)}"><span class="object-header-schema">${this.escapeHtml(schema)}.</span>${this.escapeHtml(name)}</span>
             ${type ? `<span class="object-header-type">${this.escapeHtml(type)}</span>` : ''}
+            ${['Procedure', 'Function', 'View'].includes(type) ? '<button id="writeFootprintBtn" class="object-action primary" title="Graph the tables this object reads and writes, including tables reached through trigger cascades"><i class="codicon codicon-type-hierarchy"></i><span>Table footprint</span></button>' : ''}
             ${this.buildStatsSection(stats)}
             <span class="object-header-actions">
                 ${isData ? button('showRowsBtn', 'table', 'Rows', 'Its rows, in the Data tab') : ''}
                 ${type === 'Table' ? button('designTableBtn', 'edit', 'Design', 'Change its columns, keys, indexes and constraints: a script is written') : ''}
-                ${['Procedure', 'Function', 'View'].includes(type) ? button('writeFootprintBtn', 'type-hierarchy', 'Table footprint', 'Graph the tables this object reads and writes, including tables reached through trigger cascades') : ''}
                 ${row ? '<button id="objectMoreBtn" class="object-action" aria-haspopup="menu" title="Scripts, and the actions of the Management tab" aria-label="More actions"><i class="codicon codicon-ellipsis"></i></button>' : ''}
             </span>`;
         const on = (id, run) => { const el = document.getElementById(id); if (el) el.onclick = run; };
@@ -136,30 +136,7 @@ class ExplorerDetailsMethods {
         // Update structure tab
         const ftType = appState.selectedObject && appState.selectedObject.object_type;
         this.showObjectHeader(objectName, ftType || objectType);
-        let html = '';
-        // Procedures/functions get an auto-generated call snippet (EXEC/SELECT
-        // template) so you don't have to dig into the object list's script menu.
-        const canCallSnippet = ['Procedure', 'Function'].includes(ftType);
-        if (canCallSnippet) {
-            html += `<div class="call-snippet-section" id="callSnippetSection">
-                <h3><i class="codicon codicon-terminal"></i> Call</h3>
-                <p class="placeholder-text">Generating…</p>
-            </div>`;
-        }
-        html += this.buildDependenciesSection(dependencies);
-        this.elements.detailsContent.innerHTML = html;
-
-        if (canCallSnippet) {
-            this._pendingCallSnippetFor = objectName;
-            vscode.postMessage({
-                command: 'generateScript',
-                database: this._currentDetailsDatabase || appState.currentDatabase,
-                objectName,
-                objectType: ftType,
-                scriptType: ftType === 'Function' ? 'select' : 'exec',
-                preview: true
-            });
-        }
+        this.elements.detailsContent.innerHTML = this.buildDependenciesSection(dependencies);
 
         // Update graph tab if it's active
         if (appState.activeDetailsTab === 'graph') {

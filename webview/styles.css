@@ -616,8 +616,6 @@ label {
 #detailsContent th { padding: 4px 10px; }
 #detailsContent td { padding: 4px 10px; font-size: 12px; vertical-align: middle; }
 #detailsContent .col-usage-btn { padding: 0 7px; line-height: 1.5; }
-#detailsContent .call-snippet-section { margin-top: 0; }
-#detailsContent .call-snippet-section h3 { margin-top: 4px; }
 #detailsContent .index-badge { padding: 1px 6px; border-radius: 3px; font-size: 10px; letter-spacing: 0; }
 #detailsContent .index-primary { --badge-hue: #d7a72c; }
 
@@ -3682,34 +3680,6 @@ table.fp-cols .fp-center { text-align: center; }
 
 .details-actions {
     margin: 8px 0;
-}
-
-.call-snippet-section {
-    margin: 8px 0 16px;
-}
-
-.call-snippet-actions {
-    display: flex;
-    gap: 6px;
-    margin: 4px 0 6px;
-}
-
-.call-snippet-actions button {
-    width: auto;
-    margin: 0;
-    padding: 2px 10px;
-    font-size: 12px;
-}
-
-.call-snippet-code {
-    margin: 0;
-    padding: 8px 10px;
-    font-family: var(--vscode-editor-font-family);
-    font-size: 12px;
-    white-space: pre-wrap;
-    background: var(--vscode-textCodeBlock-background);
-    border: 1px solid var(--vscode-input-border);
-    border-radius: 4px;
 }
 
 /* Doubled class for specificity: comments.css (loaded after this sheet) sets

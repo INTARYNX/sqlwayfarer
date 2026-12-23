@@ -565,35 +565,4 @@ class ExplorerObjectListMethods {
 
         return grouped;
     }
-
-    // Renders the auto-generated call snippet (EXEC/SELECT template) requested
-    // from onObjectDetailsLoaded. Guards against a stale response landing after
-    // the user has since selected a different object.
-    onScriptGenerated(objectName, script) {
-        if (objectName !== this._pendingCallSnippetFor) return;
-        const section = document.getElementById('callSnippetSection');
-        if (!section) return;
-
-        section.innerHTML = `
-            <h3><i class="codicon codicon-terminal"></i> Call</h3>
-            <div class="call-snippet-actions">
-                <button type="button" id="copyCallSnippetBtn" title="Copy to clipboard"><i class="codicon codicon-copy"></i> Copy</button>
-                <button type="button" id="insertCallSnippetBtn" title="Insert into the query editor"><i class="codicon codicon-insert"></i> Insert in editor</button>
-            </div>
-            <pre class="call-snippet-code">${this.escapeHtml(script)}</pre>
-        `;
-
-        document.getElementById('copyCallSnippetBtn').addEventListener('click', (e) => {
-            navigator.clipboard.writeText(script).then(() => {
-                const btn = e.currentTarget;
-                const original = btn.innerHTML;
-                btn.innerHTML = '<i class="codicon codicon-check"></i> Copied';
-                setTimeout(() => { btn.innerHTML = original; }, 1500);
-            });
-        });
-        document.getElementById('insertCallSnippetBtn').addEventListener('click', () => {
-            if (window.tabManager) window.tabManager.switchTab('query');
-            if (window.queryManager) window.queryManager.setQueryText(script);
-        });
-    }
 }

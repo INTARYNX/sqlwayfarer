@@ -101,6 +101,18 @@ suite('e2e: the Explorer on AdventureWorks data', function () {
 		check(await p.$$eval('.object-item:not(.hidden)', els => els.map(e => e.dataset.name).join()) === 'usp_Load', 'a type is hidden with a click');
 		await p.click('#selectAllTypesBtn');
 		check(await p.textContent('#objectCount') === '3 objects', 'All brings them back');
+		// A procedure: its footprint stands out beside its name, the script to call it is in the menu.
+		await p.evaluate(() => { window.__sent.length = 0; });
+		await p.click('.object-item[data-name="usp_Load"]');
+		await post({ command: 'objectDetailsLoaded', database: 'AppDb', objectName: 'dbo.usp_Load', objectType: 'Procedure', dependencies: { dependsOn: [], referencedBy: [] }, definition: 'x' });
+		const [name, footprint] = await p.$$eval('.object-header-type, #writeFootprintBtn', els => els.map(e => e.getBoundingClientRect().toJSON()));
+		check(footprint.left - name.right < 30 && await p.locator('#writeFootprintBtn.primary').count() === 1, 'the footprint is beside the name');
+		check(!(await last('generateScript')), 'no script is asked for');
+		await p.click('#objectMoreBtn');
+		check((await p.$$eval('.script-menu-item', els => els.map(e => e.textContent))).includes('Script: EXEC template'), 'the menu gives the script');
+		await p.keyboard.press('Escape');
+		await p.click('#writeFootprintBtn');
+		check(await p.isVisible('#writeFootprintOverlay'), 'the footprint opens');
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		await p.close();
 		check.done();
