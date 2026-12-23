@@ -38,9 +38,12 @@ function placeholderFiles(providerFile) {
 	return files;
 }
 
-// The VS Code webview defaults (body colours, font) the real host injects.
+// The VS Code webview defaults (body colours, font) the real host injects. The last rule is
+// the style of a button in the Chromium of VS Code, which is older than the one of Playwright:
+// what a flex button holds is not stretched there, and a long text runs out of it.
 const WEBVIEW_DEFAULTS = `html{background:var(--vscode-editor-background);scrollbar-color:var(--vscode-scrollbarSlider-background) var(--vscode-editor-background)}
-body{background-color:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);margin:0;padding:0 20px}`;
+body{background-color:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font-family:var(--vscode-font-family);font-size:var(--vscode-font-size);margin:0;padding:0 20px}
+:where(button){align-items:flex-start}`;
 
 let tmpDir;
 function buildPage(htmlName, providerFile, theme) {

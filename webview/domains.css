@@ -78,9 +78,9 @@
 .domain-message { padding: 6px 16px; font-size: 12px; border-bottom: 1px solid var(--vscode-panel-border); overflow-wrap: anywhere; }
 .domain-message.error { color: var(--vscode-errorForeground); }
 
-.domain-map { position: relative; flex: 1; min-height: 0; overflow: auto; }
-.domain-map-size { margin: auto; overflow: hidden; }
-.domain-canvas { position: relative; transform-origin: 0 0; }
+.domain-map { position: relative; flex: 1; min-height: 0; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.domain-map.dragging, .domain-map.dragging .domain-node { cursor: grabbing; }
+.domain-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .domain-canvas svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
 .domain-canvas marker path { fill: var(--vscode-descriptionForeground); }
 #domainArrowNear path { fill: var(--vscode-focusBorder); }
@@ -89,7 +89,7 @@
 .domain-edge.near { stroke: var(--vscode-focusBorder); stroke-width: 2; }
 .domain-edge.far { opacity: .3; }
 .domain-node {
-    position: absolute; display: flex; flex-direction: column; justify-content: center; margin: 0; padding: 6px 10px; text-align: left;
+    position: absolute; display: flex; flex-direction: column; align-items: stretch; justify-content: center; margin: 0; padding: 6px 10px; text-align: left;
     background: var(--vscode-editorWidget-background); color: var(--vscode-foreground); border: 1px solid var(--vscode-descriptionForeground); border-radius: 6px;
 }
 .domain-node:hover { background: var(--vscode-editorWidget-background); border-color: var(--vscode-focusBorder); }
@@ -99,6 +99,9 @@
 .domain-node > span:not(.domain-pins) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .domain-node-schema { font-size: 10px; color: var(--vscode-descriptionForeground); }
 .domain-node-name { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.domain-node > span.domain-node-role {
+    display: -webkit-box; flex: none; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 14px;
+}
 .domain-node-role { font-size: 11px; color: var(--vscode-descriptionForeground); }
 .domain-pins { position: absolute; top: -9px; right: 6px; display: flex; gap: 3px; }
 .domain-pin {
@@ -106,9 +109,21 @@
     background: var(--vscode-editor-background); border: 1px solid currentColor; border-radius: 9px;
 }
 .domain-pin .codicon { font-size: 11px; }
-.domain-legend { position: sticky; left: 0; bottom: 0; padding: 4px 12px 8px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.domain-legend { position: absolute; left: 0; bottom: 0; padding: 4px 12px 8px; pointer-events: none; background: var(--vscode-editor-background); font-size: 11px; color: var(--vscode-descriptionForeground); }
 .domain-legend span { display: inline-block; width: 22px; margin: 0 4px 0 10px; vertical-align: 3px; border-top: 1.5px solid currentColor; }
 .domain-legend span.dashed { border-top-style: dashed; }
+
+/* The buttons and the small map, over the corner of the big one. */
+.domain-view { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; cursor: default; }
+.domain-view-buttons { display: flex; gap: 2px; padding: 2px; background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 5px; }
+#domainsTab .domain-view-buttons button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 22px; margin: 0; padding: 0; background: transparent; color: var(--vscode-foreground); border: none; border-radius: 3px; }
+#domainsTab .domain-view-buttons button:hover { background: var(--vscode-list-hoverBackground); }
+.domain-view-buttons .codicon { font-size: 14px; }
+.domain-mini { padding: 4px; line-height: 0; background: var(--vscode-editorWidget-background); border: 1px solid var(--vscode-panel-border); border-radius: 5px; cursor: pointer; }
+.domain-mini svg { overflow: hidden; }
+.domain-mini rect { fill: var(--domain-kind, var(--vscode-descriptionForeground)); opacity: .6; }
+.domain-mini rect.active { opacity: 1; }
+.domain-mini .domain-mini-view { fill: var(--vscode-focusBorder); fill-opacity: .12; stroke: var(--vscode-focusBorder); stroke-width: 1.5px; vector-effect: non-scaling-stroke; opacity: 1; }
 
 /* One colour for each kind, always beside its icon and its name. */
 .anomaly { --domain-kind: var(--vscode-charts-red); }

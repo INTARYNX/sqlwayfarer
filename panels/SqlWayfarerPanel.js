@@ -897,6 +897,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{INSTANCE_NODES_URI}}',       u('webview', 'instanceNodes.js'));
         html = html.replace('{{DOMAINS_STYLES_URI}}',       u('webview', 'domains.css'));
         html = html.replace('{{DOMAIN_HINTS_URI}}',         u('webview', 'domainHints.js'));
+        html = html.replace('{{DOMAIN_CANVAS_URI}}',        u('webview', 'domainCanvas.js'));
         html = html.replace('{{DOMAIN_MANAGER_URI}}',       u('webview', 'domainManager.js'));
         html = html.replace('{{INSTANCE_FILTER_URI}}',      u('webview', 'instanceFilter.js'));
         html = html.replace('{{INSTANCE_TREE_URI}}',        u('webview', 'instanceTree.js'));

@@ -64,6 +64,60 @@ async function open(browser, theme, viewport = { width: 1400, height: 850 }) {
 		check.done();
 	});
 
+	test('the map is moved, zoomed, and found again on the small one', async () => {
+		const page = await open(browser, 'dark', { width: 1100, height: 700 });
+		const check = checker();
+		await post(page, { command: 'domainsSettings', enabled: true });
+		await post(page, { command: 'domainsList', domains: [example], unreadable: [] });
+		await page.click('#domainsTabBtn');
+		await page.waitForSelector('.domain-node');
+		const place = () => page.$eval('[data-table="Sales.SalesOrderHeader"]', n => { const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width }; });
+		const near = (a, b) => Math.abs(a - b) < 1.5;
+		const frame = await (await page.$('#domainMap')).boundingBox();
+		const middle = { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 };
+		const start = await place();
+
+		// Dragging from a table moves the map, and does not choose the table.
+		await page.mouse.move(start.x + 20, start.y + 20);
+		await page.mouse.down();
+		await page.mouse.move(start.x + 60, start.y + 70, { steps: 4 });
+		await page.mouse.up();
+		let now = await place();
+		check(near(now.x, start.x + 40) && near(now.y, start.y + 50), `the map follows the drag (${JSON.stringify([start, now])})`);
+		check(await page.locator('.domain-node.active').count() === 0, 'a drag chooses nothing');
+		await page.click('[data-table="Sales.SalesOrderHeader"]');
+		check(await page.locator('.domain-node.active').count() === 1, 'a click still does');
+		check(near((await place()).x, now.x), 'choosing a table does not move the map');
+
+		await page.mouse.move(now.x, now.y);
+		await page.mouse.wheel(0, -200);
+		const bigger = await place();
+		check(bigger.width > now.width * 1.2 && near(bigger.x, now.x) && near(bigger.y, now.y), 'the wheel zooms around the pointer');
+
+		// Never lost, however far it goes.
+		for (let k = 0; k < 6; k++) {
+			await page.mouse.move(frame.x + 20, frame.y + 20);
+			await page.mouse.down();
+			await page.mouse.move(frame.x + frame.width - 20, frame.y + frame.height - 20);
+			await page.mouse.up();
+		}
+		const canvas = await page.$eval('.domain-canvas', n => n.getBoundingClientRect().toJSON());
+		check(canvas.left < frame.x + frame.width - 30 && canvas.top < frame.y + frame.height - 30, 'a corner of the map stays on screen');
+
+		const mini = await page.$eval('.domain-mini rect.active', n => { const b = n.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+		await page.mouse.click(mini.x, mini.y);
+		now = await page.$eval('[data-table="Sales.SalesOrderHeader"]', n => { const b = n.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
+		check(Math.abs(now.x - middle.x) < 12 && Math.abs(now.y - middle.y) < 12, `the small map brings the table to the middle (${JSON.stringify([middle, now])})`);
+		check(await page.locator('.domain-node.active').count() === 1, 'and leaves the choice alone');
+
+		await page.click('[data-view=fit]');
+		const out = await page.$$eval('.domain-node', (nodes, f) => nodes.filter(n => { const b = n.getBoundingClientRect(); return b.left < f.x || b.top < f.y || b.right > f.x + f.width || b.bottom > f.y + f.height; }).length, frame);
+		check(out === 0, 'the whole map is seen');
+		check(page.errors.length === 0, `errors: ${page.errors.join('; ')}`);
+		await page.close();
+		check.done();
+	});
+
 	for (const theme of ['dark', 'light']) {
 		test(`the query is underlined and the tooltip leads somewhere (${theme})`, async () => {
 			const page = await open(browser, theme);
@@ -102,12 +156,15 @@ async function open(browser, theme, viewport = { width: 1400, height: 850 }) {
 			const page = await open(browser, theme);
 			const check = checker();
 			await post(page, { command: 'domainsSettings', enabled: true });
-			await post(page, { command: 'domainsList', domains: [example], unreadable: ['x.json: broken <b>'] });
+			const long = { ...example, tables: example.tables.map(table => ({ ...table, role: `${table.role}, with a description that is much longer than what a table of the map can show` })) };
+			await post(page, { command: 'domainsList', domains: [long], unreadable: ['x.json: broken <b>'] });
 			await page.click('#domainsTabBtn');
 			await page.waitForSelector('.domain-node');
 			check(await page.locator('.domain-node').count() === example.tables.length, 'a node for each table');
 			const boxes = await page.$$eval('.domain-node', nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
 			check(!boxes.some((a, i) => boxes.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)), 'no two nodes overlap');
+			const out = await page.$$eval('.domain-node', nodes => nodes.filter(n => [...n.querySelectorAll('span')].some(s => !s.closest('.domain-pins') && (s.getBoundingClientRect().right > n.getBoundingClientRect().right || s.getBoundingClientRect().bottom > n.getBoundingClientRect().bottom))).map(n => n.dataset.table));
+			check(out.length === 0, `text runs out of ${out.join(', ')}`);
 			check(await page.locator('.domain-edge.deduced').count() === 1, 'the deduced link is dashed');
 			await page.click('[data-table="Sales.SalesOrderDetail"]');
 			check(await page.locator('.domain-rule').count() === example.rules.filter(r => r.about.some(a => a.object === 'Sales.SalesOrderDetail')).length, 'only the rules of the table');

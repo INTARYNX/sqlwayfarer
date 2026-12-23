@@ -69,6 +69,7 @@ export default [{
             InstanceFilter: "readonly",
             DomainHints: "readonly",
             DomainManager: "readonly",
+            DomainCanvas: "readonly",
             InstanceFilterDialog: "readonly",
             INSTANCE_SERVER_FOLDERS: "readonly",
             INSTANCE_DATABASE_FOLDERS: "readonly",

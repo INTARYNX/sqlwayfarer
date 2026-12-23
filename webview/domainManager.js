@@ -20,7 +20,7 @@ const DOMAIN_KINDS = {
     rule: { label: 'Rule', plural: 'rules', icon: 'law' }
 };
 const DOMAIN_KIND_ORDER = Object.keys(DOMAIN_KINDS);
-const DOMAIN_NODE = { width: 190, height: 74 };
+const DOMAIN_NODE = { width: 200, height: 86 };
 // Beyond that the lexer is not run at each pause of the typing.
 const DOMAIN_HINTS_MAX = 300000;
 
@@ -57,6 +57,8 @@ class DomainManager {
             if (item) this.select(this.domains[Number(item.dataset.domain)]);
         });
         this.head.addEventListener('click', event => this._onHeadClick(event));
+        // Before the click of the map: the end of a drag must not choose a table.
+        this.canvas = new DomainCanvas(this.map);
         this.map.addEventListener('click', event => {
             const node = event.target.closest('[data-table]');
             this.showTable(node ? node.dataset.table : null);
@@ -65,7 +67,6 @@ class DomainManager {
         this.hintsButton.addEventListener('click', () => this._openHintList());
         editor.addEventListener('content-changed', () => this.scheduleHints());
         editor.hintTooltip = hint => this._tooltip(hint);
-        new ResizeObserver(() => this._fit()).observe(this.map);
     }
 
     setEnabled(enabled) {
@@ -339,17 +340,17 @@ class DomainManager {
         // Accepting a rule or choosing a table does not move the map.
         const shape = JSON.stringify([domain.database, domain.id, domain.tables.map(table => table.name), domain.links.map(link => [link.from.table, link.to.table])]);
         const edges = DomainManager.edgesOf(domain);
+        const fresh = !this._drawn || this._drawn.shape !== shape;
         if (!this._drawn || this._drawn.shape !== shape) {
             const layout = await DomainManager.layout(domain, edges);
             if (drawing !== this._drawing) return;
             this._drawn = { shape, layout };
         }
         const { layout } = this._drawn;
-        const scroll = { left: this.map.scrollLeft, top: this.map.scrollTop };
         const focused = document.activeElement && this.map.contains(document.activeElement) ? document.activeElement.dataset.table : null;
         const near = new Set();
         if (this.table) for (const edge of edges) if ([edge.source, edge.target].includes(this.table)) { near.add(edge.source); near.add(edge.target); }
-        this.map.innerHTML = `<div class="domain-map-size"><div class="domain-canvas" style="width:${layout.width}px;height:${layout.height}px">
+        this.map.innerHTML = `<div class="domain-canvas" style="width:${layout.width}px;height:${layout.height}px">
             <svg width="${layout.width}" height="${layout.height}" aria-hidden="true">
                 <defs><marker id="domainArrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker><marker id="domainArrowNear" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0 8 4 0 8z"/></marker></defs>
                 ${edges.map(edge => {
@@ -372,10 +373,17 @@ class DomainManager {
                     ${pins}
                 </button>`;
             }).join('')}
-        </div></div>
-        ${edges.some(edge => edge.links.some(link => link.kind === 'deduced')) ? '<div class="domain-legend"><span class="solid"></span> foreign key <span class="dashed"></span> deduced from the code</div>' : ''}`;
-        this._fit();
-        this.map.scrollTo(scroll);
+        </div>
+        ${edges.some(edge => edge.links.some(link => link.kind === 'deduced')) ? '<div class="domain-legend"><span class="solid"></span> foreign key <span class="dashed"></span> deduced from the code</div>' : ''}${DomainCanvas.controls()}`;
+        this.canvas.drawn(layout, domain.tables.map(table => {
+            const kinds = DomainManager.rulesOf(domain, table.name).filter(rule => rule.status !== 'rejected').map(rule => rule.kind);
+            return { ...layout.at.get(table.name), ...DOMAIN_NODE, className: `${DOMAIN_KIND_ORDER.find(kind => kinds.includes(kind)) || ''}${table.name === this.table ? ' active' : ''}` };
+        }), fresh);
+        if (this._toReveal) {
+            const node = [...this.map.querySelectorAll('[data-table]')].find(item => item.dataset.table === this._toReveal);
+            this._toReveal = null;
+            if (node) this.canvas.reveal(node);
+        }
         if (focused) { const node = [...this.map.querySelectorAll('[data-table]')].find(item => item.dataset.table === focused); if (node) node.focus(); }
     }
 
@@ -388,17 +396,6 @@ class DomainManager {
             return count ? `<span class="domain-pin ${kind}" title="${count} ${count > 1 ? plural : label.toLowerCase()}"><i class="codicon codicon-${icon}"></i>${count}</span>` : '';
         }).join('');
         return pins ? `<span class="domain-pins">${pins}</span>` : '';
-    }
-
-    // Made smaller to be seen whole, but never to the point it cannot be read.
-    _fit() {
-        const canvas = this.map.querySelector('.domain-canvas');
-        if (!canvas || !this._drawn || !this.map.clientWidth) return;
-        const { width, height } = this._drawn.layout;
-        const zoom = Math.max(0.65, Math.min(1, (this.map.clientWidth - 8) / width, (this.map.clientHeight - 8) / height));
-        canvas.style.transform = `scale(${zoom})`;
-        canvas.parentElement.style.width = `${width * zoom}px`;
-        canvas.parentElement.style.height = `${height * zoom}px`;
     }
 
     showTable(table) {
@@ -579,7 +576,7 @@ class DomainManager {
         const table = rule.domain.tables.find(entry => rule.about.some(about => DomainManager._same(about.object, entry.name)));
         this._open = new Set([rule.index]);
         this.selected = { database: rule.domain.database, id: rule.domain.id };
-        this.table = table ? table.name : null;
+        this.table = this._toReveal = table ? table.name : null;
         window.tabManager.switchTab('domains');
         const shown = this.side.querySelector(`[data-rule="${rule.index}"]`);
         if (shown) shown.scrollIntoView({ block: 'nearest' });
