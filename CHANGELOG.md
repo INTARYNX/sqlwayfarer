@@ -4,6 +4,13 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.35] - 2026-12-23
+
+### Changed
+
+- **Browse opens a real file explorer of the server**, in the page: the folders and files with their date and size, sorted by column and searched, a path that can be typed, and beside them the server's own folders, its drives and its last backups. Double-click or Enter opens, Backspace goes up. It replaces the list that went through one folder at a time.
+- **It is also there to save**: the name of a new backup or database file is chosen in the folders of the server, no longer on your computer. "This computer..." still opens the dialog of your system.
+
 ## [0.99.34] - 2026-12-23
 
 ### Added
