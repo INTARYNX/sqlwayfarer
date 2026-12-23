@@ -52,6 +52,7 @@ const ManagementHandlers = require('./handlers/ManagementHandlers');
 const { browse } = require('../database/serverFiles');
 const AgentHandlers = require('./handlers/AgentHandlers');
 const DomainHandlers = require('./handlers/DomainHandlers');
+const ClaudeHandlers = require('./handlers/ClaudeHandlers');
 const DomainStorage = require('../storage/DomainStorage');
 const DataBrowserHandlers = require('./handlers/DataBrowserHandlers');
 const { createDataBrowserImportFileUi } = require('./handlers/dataBrowserImportUi');
@@ -65,7 +66,7 @@ class SqlWayfarerPanel {
     // from the sidebar). connectionName: the saved connection this tab is
     // opened for - a tab never changes connection. keyboard: the shortcuts, shared
     // by every tab (see KeyboardController).
-    constructor(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard = null) {
+    constructor(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard = null, claudeLink = null) {
         this._panel = panel;
         this._extensionUri = extensionUri;
         this._context = context;
@@ -112,6 +113,7 @@ class SqlWayfarerPanel {
         // answers again (or the tab reconnects): the webview is told once.
         this._connectionLost = false;
         this._keyboard = keyboard;
+        this._claudeLink = claudeLink;
         this._panelRegistry = panelRegistry;
         this._panelRegistry.register(this);
 
@@ -192,12 +194,15 @@ class SqlWayfarerPanel {
         });
         // Business domains (experimental, see sqlwayfarer.experimental.domains): files of the
         // extension, checked against the schema the Explorer reads.
+        const domainUi = createDomainUi(vscode);
         this._domains = new DomainHandlers(post, {
             storage: new DomainStorage(path.join(context.globalStorageUri.fsPath, 'domains')),
             connectionManager: this._schemaRouter,
             examplePath: path.join(this._extensionUri.fsPath, 'examples', 'adventureworks-sales.domain.json'),
-            ui: createDomainUi(vscode)
+            ui: domainUi
         });
+        // What Claude Code may read of them, shared by every tab (see ClaudeLink).
+        this._claude = claudeLink ? new ClaudeHandlers(post, { link: claudeLink, connectionManager: this._schemaRouter, ui: domainUi }) : null;
         this._recent = new RecentHandlers(post, { connectionManager: this._connectionManager });
         this._compare = new CompareHandlers(post, {
             connectionManager: this._connectionManager,
@@ -281,7 +286,7 @@ class SqlWayfarerPanel {
     // no "reveal the existing one" shortcut here; PanelRegistry is what lets
     // these multiple instances still coordinate (shared snippets, no two
     // tabs on the same connection) without being a singleton themselves.
-    static createOrShow(extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard) {
+    static createOrShow(extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard, claudeLink) {
         const column = vscode.window.activeTextEditor ? vscode.window.activeTextEditor.viewColumn : undefined;
 
         const panel = vscode.window.createWebviewPanel(
@@ -303,7 +308,25 @@ class SqlWayfarerPanel {
         // icon.png is part of the package (.vscodeignore keeps it).
         panel.iconPath = vscode.Uri.joinPath(extensionUri, 'icon.png');
 
-        return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard);
+        return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard, claudeLink);
+    }
+
+    // What Claude Code can reach through this tab: the connection the schema is read from.
+    claudeSource() {
+        if (this._disposed || !this._schemaRouter.isConnected()) return null;
+        return {
+            server: this._schemaRouter.getServerName(),
+            run: async (database, sql, params) => (await this._schemaRouter.executeQueryInDatabase(database, sql, params)).recordset || []
+        };
+    }
+
+    // A domain Claude has just written: chosen in the Domains tab, which is not brought to the front.
+    showDomain(domain) {
+        return this._domains.handleList({ database: domain.database, id: domain.id });
+    }
+
+    refreshClaude() {
+        if (this._claude) this._claude.refresh();
     }
 
     isActive() { return !this._disposed && this._panel.active; }
@@ -367,6 +390,8 @@ class SqlWayfarerPanel {
             message.currentDatabase = this._currentSelectedDatabase;
             message.activeTab = this._pendingTabRestore;
             this._pendingTabRestore = null;
+            // Connected: Claude Code can reach this tab.
+            if (this._claudeLink) this._claudeLink.refresh();
         }
         this._panel.webview.postMessage(message);
         this._watchConnection(message);
@@ -573,6 +598,7 @@ class SqlWayfarerPanel {
     _setupEventHandlers() {
         this._panel.onDidDispose(() => this.dispose(), null, this._disposables);
         this._panel.onDidChangeViewState(() => {
+            if (this._claudeLink && this._panel.active) this._claudeLink.refresh();
             if (!this._keyboard) return;
             // Back on screen, the page says itself where the focus is.
             if (this._panel.active) this.post({ command: 'askKeyboardContext' });
@@ -802,6 +828,12 @@ class SqlWayfarerPanel {
             case 'deleteDomain':                await this._domains.handleDelete(message.database, message.id); break;
             case 'checkDomain':                 await this._domains.handleCheck(message.database, message.id, message.target); break;
 
+            case 'getClaudeState':              if (this._claude) this._claude.handleState(message.database); break;
+            case 'installClaude':               if (this._claude) await this._claude.handleInstall(message.installed === true); break;
+            case 'setClaudeAccess':             if (this._claude) await this._claude.handleAccess(message.database, message.allowed === true, message.exclude); break;
+            case 'askClaude':                   if (this._claude) await this._claude.handleAsk(message.database, message.subject, message.how); break;
+            case 'copyClaudeCommand':           if (this._claude) await this._claude.handleCopyCommand(); break;
+
             // Export
             case 'exportDataDictionary':        await this._export.handleExportDataDictionary(message.database, message.full); break;
             case 'exportCsv':                   await this._export.handleExportCsv(message.csv, message.defaultName, message.tabId); break;
@@ -936,6 +968,7 @@ class SqlWayfarerPanel {
         this._disposed = true;
         if (this._keyboard) this._keyboard.onPanelClosed(this);
         this._panelRegistry.unregister(this);
+        if (this._claudeLink) this._claudeLink.refresh();
         this._panelRegistry.notifyOpenConnectionsChanged();
         this._panel.dispose();
 

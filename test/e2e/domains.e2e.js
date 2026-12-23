@@ -31,6 +31,39 @@ async function open(browser, theme, viewport = { width: 1400, height: 850 }) {
 		check.done();
 	});
 
+	test('write with Claude: each step waits for the one before, and what is typed stays', async () => {
+		const page = await open(browser, 'dark');
+		const check = checker();
+		await post(page, { command: 'domainsSettings', enabled: true });
+		await post(page, { command: 'domainsList', domains: [example], unreadable: [] });
+		await page.click('#domainsTabBtn');
+		await page.click('#domainClaudeBtn');
+		check((await sent(page)).some(m => m.command === 'getClaudeState' && m.database === 'AdventureWorks'), 'the state is asked for');
+		const state = { command: 'claudeState', installed: false, found: true, manual: 'claude mcp add', server: 'srv', database: 'AdventureWorks', allowed: false, exclude: '', reads: [], canOpen: true };
+		await post(page, state);
+		check(await page.isVisible('[data-claude=install]') && await page.locator('[data-claude=allow]').count() === 0, 'only the first step');
+		await post(page, { ...state, installed: true });
+		await page.fill('#claudeExclude', 'hr.*');
+		await clearSent(page);
+		await page.click('[data-claude=allow]');
+		check((await sent(page)).some(m => m.command === 'setClaudeAccess' && m.allowed && m.exclude === 'hr.*'), 'the database is allowed with what is hidden');
+		const ready = { ...state, installed: true, allowed: true, exclude: 'hr.*' };
+		await post(page, ready);
+		await post(page, { ...ready, exclude: 'hr.*, *Salary*' });
+		check(await page.inputValue('#claudeExclude') === 'hr.*, *Salary*', 'what is kept is what is shown');
+		await page.fill('#claudeSubject', 'les factures');
+		await post(page, { ...ready, exclude: 'hr.*, *Salary*', reads: [{ name: 'dbo.<b>', time: '2026-12-23T10:00:00Z' }] });
+		check(await page.inputValue('#claudeSubject') === 'les factures', 'an answer of the extension does not empty the field');
+		check((await page.textContent('.claude-reads')).includes('dbo.<b>'), 'what was read is listed');
+		await page.click('[data-claude=open]');
+		check((await sent(page)).some(m => m.command === 'askClaude' && m.how === 'open' && m.subject === 'les factures'), 'the request leaves');
+		await post(page, { command: 'domainsList', domains: [example], unreadable: [], select: { database: 'AdventureWorks', id: 'sales' } }, 500);
+		check(await page.isVisible('.domain-node') && await page.isHidden('#domainClaude'), 'the domain Claude saved takes the place of the page');
+		check(page.errors.length === 0, `errors: ${page.errors.join('; ')}`);
+		await page.close();
+		check.done();
+	});
+
 	for (const theme of ['dark', 'light']) {
 		test(`the query is underlined and the tooltip leads somewhere (${theme})`, async () => {
 			const page = await open(browser, theme);

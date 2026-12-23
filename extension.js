@@ -9,6 +9,9 @@ const PanelRegistry = require('./panels/PanelRegistry');
 const SnippetSidebarProvider = require('./panels/SnippetSidebarProvider');
 const ConnectionLauncher = require('./panels/connectionLauncher');
 const KeyboardController = require('./panels/KeyboardController');
+const ClaudeLink = require('./panels/ClaudeLink');
+const { findClaude, runner } = require('./panels/claudeCli');
+const DomainStorage = require('./storage/DomainStorage');
 const ConnectionStorage = require('./storage/ConnectionStorage');
 
 function activate(context) {
@@ -36,12 +39,31 @@ function activate(context) {
     });
     context.subscriptions.push(...keyboard.register());
 
+    // What Claude Code can reach of the connected tabs (experimental, with the business domains).
+    const claudeExtension = vscode.extensions.getExtension('anthropic.claude-code');
+    const claude = findClaude({ extensionPath: claudeExtension ? claudeExtension.extensionPath : null });
+    const domainTabs = () => panelRegistry.panels().filter(panel => typeof panel.claudeSource === 'function');
+    const claudeLink = new ClaudeLink({
+        folder: path.join(context.globalStorageUri.fsPath, 'claude'),
+        bridgeFile: path.join(context.extensionUri.fsPath, 'claude', 'bridge.js'),
+        isEnabled: () => vscode.workspace.getConfiguration('sqlwayfarer.experimental').get('domains', false) === true,
+        sources: () => domainTabs().map(panel => panel.claudeSource()).filter(Boolean),
+        storage: new DomainStorage(path.join(context.globalStorageUri.fsPath, 'domains')),
+        onSaved: domain => Promise.all(domainTabs().map(panel => panel.showDomain(domain))),
+        onRead: () => domainTabs().forEach(panel => panel.refreshClaude()),
+        cli: claude ? runner(claude) : null
+    });
+    claudeLink.start();
+    context.subscriptions.push(claudeLink, vscode.workspace.onDidChangeConfiguration(event => {
+        if (event.affectsConfiguration('sqlwayfarer.experimental')) claudeLink.start().then(() => claudeLink.refresh());
+    }));
+
     const launcher = new ConnectionLauncher({
         storage: connectionStorage,
         registry: panelRegistry,
         ready: storageReady,
         openLastConnection: () => vscode.workspace.getConfiguration('sqlwayfarer').get('openLastConnection', true),
-        createPanel: name => SqlWayfarerPanel.createOrShow(context.extensionUri, context, panelRegistry, connectionStorage, name, keyboard),
+        createPanel: name => SqlWayfarerPanel.createOrShow(context.extensionUri, context, panelRegistry, connectionStorage, name, keyboard, claudeLink),
         ui: {
             pick: (items, placeHolder) => vscode.window.showQuickPick(items, { placeHolder }),
             info: message => vscode.window.showInformationMessage(message),

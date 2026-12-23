@@ -134,6 +134,10 @@ class MessageHandler {
                 if (window.domainManager) window.domainManager.onChecked(message);
                 break;
 
+            case 'claudeState':
+                if (window.domainManager) window.domainManager.onClaudeState(message);
+                break;
+
             case 'domainMessage':
                 if (window.domainManager) window.domainManager.onMessage(message);
                 break;

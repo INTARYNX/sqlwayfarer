@@ -442,7 +442,10 @@ class QueryManager {
         this.estimatedPlanBtn.disabled = !target || this.isRunning;
         this.includeActualPlanToggle.disabled = !target || this.isRunning;
         if (this.queryGraphBtn) this.queryGraphBtn.disabled = !database;
-        if (window.domainManager) window.domainManager.scheduleHints();
+        if (window.domainManager) {
+            window.domainManager.scheduleHints();
+            window.domainManager.onDatabaseChanged();
+        }
         if (!this.isRunning) {
             this.setStatus(target ? '' : (this.runsOnOtherConnection() ? 'Choose the database to run on ("Run on").' : 'Select a database above to run queries.'), '');
         }

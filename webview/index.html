@@ -708,6 +708,7 @@
                     <nav class="domains-list" aria-label="Domains">
                         <div class="domains-list-head">
                             <button id="domainOpenBtn" title="Open a domain somebody gave you (.domain.json)"><i class="codicon codicon-folder-opened"></i> Open a file…</button>
+                            <button id="domainClaudeBtn" aria-pressed="false" title="Let Claude study a database and write a domain"><i class="codicon codicon-sparkle"></i> Write with Claude</button>
                         </div>
                         <div id="domainsItems"></div>
                     </nav>
@@ -715,6 +716,7 @@
                         <div id="domainHead" class="domain-head"></div>
                         <div id="domainMessage" class="domain-message" role="status" hidden></div>
                         <div id="domainMap" class="domain-map"></div>
+                        <div id="domainClaude" class="domain-claude" hidden></div>
                     </section>
                     <aside id="domainSide" class="domains-side" aria-label="About the selected table"></aside>
                 </div>

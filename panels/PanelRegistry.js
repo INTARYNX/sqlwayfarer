@@ -15,6 +15,10 @@ class PanelRegistry {
         this._panels.push(panel);
     }
 
+    panels() {
+        return [...this._panels];
+    }
+
     unregister(panel) {
         const index = this._panels.indexOf(panel);
         if (index !== -1) this._panels.splice(index, 1);

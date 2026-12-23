@@ -42,10 +42,16 @@ class DomainManager {
         this.message = document.getElementById('domainMessage');
         this.map = document.getElementById('domainMap');
         this.side = document.getElementById('domainSide');
+        this.claudePage = document.getElementById('domainClaude');
+        this.claudeButton = document.getElementById('domainClaudeBtn');
+        this.claude = null;       // what the extension says of the connection of Claude
+        this.withClaude = false;  // its page is shown instead of the map
         this.hintsButton = document.getElementById('queryHintsBtn');
         this.hintsCount = document.getElementById('queryHintsCount');
 
         document.getElementById('domainOpenBtn').addEventListener('click', () => vscode.postMessage({ command: 'openDomainFile' }));
+        this.claudeButton.addEventListener('click', () => { this.withClaude = !this.withClaude; this.render(); });
+        this.claudePage.addEventListener('click', event => this._onClaudeClick(event));
         this.items.addEventListener('click', event => {
             const item = event.target.closest('[data-domain]');
             if (item) this.select(this.domains[Number(item.dataset.domain)]);
@@ -86,7 +92,7 @@ class DomainManager {
     onList(message) {
         this.domains = message.domains || [];
         this.unreadable = message.unreadable || [];
-        if (message.select) { this.selected = message.select; this.table = null; }
+        if (message.select) { this.selected = message.select; this.table = null; this.withClaude = false; }
         // A file opened again, or an answer given: the check was about the text before it.
         if (message.select) this.checks.delete(DomainManager._id(message.select));
         this.render();
@@ -119,6 +125,7 @@ class DomainManager {
     select(domain, table = null) {
         this.selected = { database: domain.database, id: domain.id };
         this.table = table;
+        this.withClaude = false;
         this.message.hidden = true;
         this.render();
     }
@@ -126,7 +133,16 @@ class DomainManager {
     render() {
         if (!this.enabled || appState.activeTab !== 'domains') return;
         const domain = this.current();
-        this._renderList(domain);
+        this._renderList(this.withClaude ? null : domain);
+        this.claudeButton.setAttribute('aria-pressed', String(this.withClaude));
+        document.querySelector('.domains-body').classList.toggle('with-claude', this.withClaude);
+        this.claudePage.hidden = !this.withClaude;
+        this.head.hidden = this.map.hidden = this.side.hidden = this.withClaude;
+        if (this.withClaude) {
+            vscode.postMessage({ command: 'getClaudeState', database: appState.currentDatabase || null });
+            this._renderClaude();
+            return;
+        }
         this._renderHead(domain);
         this._renderSide(domain);
         this._drawMap(domain);
@@ -196,6 +212,85 @@ class DomainManager {
     // Is this database one of the connection?
     _canOpen(database) {
         return [...document.getElementById('databaseSelect').options].some(option => option.value === database);
+    }
+
+    // === Write with Claude ===
+
+    onClaudeState(message) {
+        this.claude = message;
+        if (this.withClaude && appState.activeTab === 'domains') this._renderClaude();
+    }
+
+    // Three steps, each one waiting for the one before.
+    _renderClaude() {
+        const state = this.claude;
+        if (!state) { this.claudePage.replaceChildren(); return; }
+        // What is being typed survives the answers of the extension.
+        const typed = Object.fromEntries([...this.claudePage.querySelectorAll('input, textarea')].map(field => [field.id, field.value]));
+        const focused = document.activeElement && this.claudePage.contains(document.activeElement) ? document.activeElement.id : null;
+        const opened = this.claudePage.querySelector('details[open]');
+        const same = this._claudeShown === state.database;
+        this._claudeShown = state.database;
+        // What the extension has just kept goes before what is in the field.
+        if (this._excludeShown !== state.exclude) delete typed.claudeExclude;
+        this._excludeShown = state.exclude;
+        const database = state.database ? escapeHtml(state.database) : '';
+        const step = (number, done, ready, title, body) => `
+            <section class="claude-step${ready ? '' : ' waiting'}">
+                <h3><span class="claude-mark${done ? ' done' : ''}">${done ? '<i class="codicon codicon-check"></i>' : number}</span>${title}</h3>
+                ${ready ? body : ''}
+            </section>`;
+        const connect = state.installed
+            ? `<p>Claude Code knows SQL Wayfarer. A conversation that was already open has to be started again.</p>
+               <div class="domain-answers"><button data-claude="uninstall">Disconnect</button>${state.found ? '' : '<button data-claude="command">Copy the command</button>'}</div>`
+            : `<p>Adds SQL Wayfarer to the tools of Claude Code on this computer. Nothing can be read before you allow a database.</p>
+               ${state.found ? '' : `<p>Claude Code was not found here. Connect, then run this command where it is installed:</p><pre>${escapeHtml(state.manual)}</pre>`}
+               <div class="domain-answers"><button class="primary" id="claudeInstall" data-claude="install">Connect Claude Code</button></div>`;
+        const hide = `<label for="claudeExclude">Hide these objects from Claude</label>
+            <input id="claudeExclude" type="text" spellcheck="false" placeholder="Payroll.*, *Salary*" value="${escapeHtml(state.exclude)}">
+            <p class="claude-note">Separated by commas, * for anything. Their name can still appear in the code of the others.</p>`;
+        const allow = !state.database ? '<p>Choose a database at the top right first.</p>' : state.allowed
+            ? `<p>Claude can read the structure and the code of <b>${database}</b>, never its rows.</p>${hide}
+               <div class="domain-answers"><button id="claudeHide" data-claude="hide">Apply</button><button data-claude="forbid">Take the access back</button></div>
+               <details class="claude-reads"${opened && same ? ' open' : ''}><summary>What Claude read: ${state.reads.length} object${state.reads.length === 1 ? '' : 's'}</summary>
+               ${state.reads.length ? `<ul>${state.reads.map(read => `<li><code>${escapeHtml(read.name)}</code> <time>${escapeHtml(new Date(read.time).toLocaleString())}</time></li>`).join('')}</ul>` : '<p>Nothing yet.</p>'}</details>`
+            : `<p>One answer for the whole database: its names, structure, code and descriptions. What Claude reads is sent to Anthropic, under your Claude Code account. The rows are never read, and passwords recognized in the code are masked.</p>${hide}
+               <div class="domain-answers"><button class="primary" id="claudeAllow" data-claude="allow">Allow ${database}</button></div>`;
+        const ask = `<label for="claudeSubject">The subject</label>
+            <textarea id="claudeSubject" rows="3" placeholder="How an order becomes an invoice"></textarea>
+            <p class="claude-note">Claude writes in the language you write it in. The domain shows here once it is checked against the database.</p>
+            <div class="domain-answers">${state.canOpen ? '<button class="primary" data-claude="open">Open in Claude Code</button>' : ''}<button${state.canOpen ? '' : ' class="primary"'} data-claude="copy">Copy the request</button></div>`;
+        this.claudePage.innerHTML = `<h2>Write a domain with Claude</h2>
+            ${step(1, state.installed, true, 'Connect Claude Code', connect)}
+            ${step(2, state.allowed, state.installed, state.database ? `Let it read ${database}` : 'Let it read a database', allow)}
+            ${step(3, false, state.installed && state.allowed, 'Ask for a domain', ask)}`;
+        for (const [id, value] of Object.entries(typed)) {
+            const field = document.getElementById(id);
+            if (field && same) field.value = value;
+        }
+        if (focused && document.getElementById(focused)) document.getElementById(focused).focus();
+    }
+
+    _onClaudeClick(event) {
+        const button = event.target.closest('[data-claude]');
+        if (!button) return;
+        const { database } = this.claude;
+        const value = id => { const field = document.getElementById(id); return field ? field.value : ''; };
+        switch (button.dataset.claude) {
+            case 'install': case 'uninstall':
+                button.disabled = true;
+                vscode.postMessage({ command: 'installClaude', installed: button.dataset.claude === 'install' });
+                break;
+            case 'command': vscode.postMessage({ command: 'copyClaudeCommand' }); break;
+            case 'allow': case 'hide': vscode.postMessage({ command: 'setClaudeAccess', database, allowed: true, exclude: value('claudeExclude') }); break;
+            case 'forbid': vscode.postMessage({ command: 'setClaudeAccess', database, allowed: false }); break;
+            case 'open': case 'copy': vscode.postMessage({ command: 'askClaude', database, subject: value('claudeSubject'), how: button.dataset.claude }); break;
+        }
+    }
+
+    // The database at the top changed: the page is about the one on screen.
+    onDatabaseChanged() {
+        if (this.withClaude) this.render();
     }
 
     // === The map ===

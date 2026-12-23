@@ -215,6 +215,14 @@ underlined. `webview/domainManager.js` is the tooltip and the Domains tab. Domai
 about code and metadata: no row of a user table is ever read, and a query of a domain is
 only described by the server. `examples/` ships with the extension.
 
+Claude Code writes them through `claude/bridge.js`, an MCP server on stdio that it starts
+with the Node of VS Code (a local HTTP port is out of reach behind a company proxy:
+tried). The bridge is copied to the storage folder, so it is one file without
+dependency, and passes each call through a local pipe to `panels/ClaudeLink.js`, which
+decides: a database the user allowed, minus the objects they hid. `database/claudeReader.js`
+only queries the catalog; `test/liveClaude.test.js` checks that no row comes out. A new
+tool is an entry of `TOOLS` in the bridge and a case in `ClaudeLink._call`.
+
 ### A database of the size of a real legacy one
 
 `test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch
