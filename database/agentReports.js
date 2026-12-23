@@ -1,6 +1,7 @@
 'use strict';
 
 const { literal } = require('./managementScripts');
+const { SCHEDULE_DAYS, describeFrequency } = require('../webview/agentSchedule');
 const { cleanValue, rowsFromResult, rowsetsFromResult, section, columnsOf, intParam, choiceParam } = require('./reportHelpers');
 
 // SERVERPROPERTY('EngineEdition') of Azure SQL Database and of Azure SQL Managed Instance.
@@ -110,16 +111,13 @@ function stepActionText(action, stepId) {
     return action == null ? null : String(action);
 }
 
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const RELATIVE_NAMES = { 1: 'First', 2: 'Second', 4: 'Third', 8: 'Fourth', 16: 'Last' };
-
 function describePagerDays(value) {
     const number = Number(value) || 0;
     if (number === 0) return 'None';
     if (number === 127) return 'Every day';
     const days = [];
     for (let index = 0; index < 7; index += 1) {
-        if (number & (1 << index)) days.push(DAY_NAMES[index]);
+        if (number & (1 << index)) days.push(SCHEDULE_DAYS[index]);
     }
     return days.length ? days.join(', ') : 'None';
 }
@@ -135,61 +133,6 @@ function formatPagerWindow(row) {
     return 'Weekdays ' + weekdayStart + '-' + weekdayEnd
         + '; Saturday ' + (saturdayStart || '') + '-' + (saturdayEnd || '')
         + '; Sunday ' + (sundayStart || '') + '-' + (sundayEnd || '');
-}
-
-// The frequency of a schedule, from the integers sp_add_schedule stores:
-// 1 once, 4 daily, 8 weekly bitmask (1 Sunday ... 64 Saturday), 16 monthly on
-// a day, 32 monthly relative, 64 Agent start, 128 computer idle. Sub-day type
-// 1 is a single time, 2 seconds, 4 minutes, 8 hours.
-function describeFrequency(row) {
-    const type = Number(row.freq_type);
-    const interval = Number(row.freq_interval) || 0;
-    const subdayType = Number(row.freq_subday_type) || 0;
-    const subdayInterval = Number(row.freq_subday_interval) || 0;
-    const relative = Number(row.freq_relative_interval) || 0;
-    const recurrence = Number(row.freq_recurrence_factor) || 0;
-    let base;
-    switch (type) {
-        case 1:
-            base = 'One time';
-            break;
-        case 4:
-            base = 'Daily every ' + interval + ' day' + (interval === 1 ? '' : 's');
-            break;
-        case 8: {
-            const days = [];
-            for (let index = 0; index < 7; index += 1) {
-                if (interval & (1 << index)) days.push(DAY_NAMES[index]);
-            }
-            base = 'Weekly on ' + (days.length ? days.join(', ') : '(no day)')
-                + (recurrence > 1 ? ' every ' + recurrence + ' weeks' : ' every week');
-            break;
-        }
-        case 16:
-            base = 'Monthly on day ' + interval + (recurrence > 1 ? ' every ' + recurrence + ' months' : ' every month');
-            break;
-        case 32: {
-            const dayDesc = interval >= 1 && interval <= 7 ? DAY_NAMES[interval - 1]
-                : interval === 8 ? 'day' : interval === 9 ? 'weekday' : interval === 10 ? 'weekend day' : 'day ' + interval;
-            base = 'Monthly on the ' + (RELATIVE_NAMES[relative] || relative) + ' ' + dayDesc
-                + (recurrence > 1 ? ' every ' + recurrence + ' months' : ' every month');
-            break;
-        }
-        case 64:
-            base = 'When SQL Server Agent starts';
-            break;
-        case 128:
-            base = 'When the computer starts idle';
-            break;
-        default:
-            base = 'Type ' + type;
-    }
-    let sub = '';
-    if (type !== 1 && type !== 64 && type !== 128 && subdayType > 1 && subdayInterval > 0) {
-        const unit = subdayType === 2 ? 'second' : subdayType === 4 ? 'minute' : subdayType === 8 ? 'hour' : null;
-        if (unit) sub = ', every ' + subdayInterval + ' ' + unit + (subdayInterval === 1 ? '' : 's');
-    }
-    return base + sub;
 }
 
 function splitLogPath(raw) {

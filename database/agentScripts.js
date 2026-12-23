@@ -128,7 +128,7 @@ function scheduleWindow(p) {
     if (freqType === '4') {
         interval = integer(p.freqInterval, 'Interval (days)', 1, 365);
     } else if (freqType === '8') {
-        interval = integer(p.freqInterval, 'Interval (weekly bitmask)', 1, 127);
+        interval = integer(p.freqInterval, 'Days', 1, 127);
         recurrence = integer(recurrenceValue, 'Recurrence (weeks)', 1, 999);
     } else if (freqType === '16') {
         interval = integer(p.freqInterval, 'Interval (day of month)', 1, 31);

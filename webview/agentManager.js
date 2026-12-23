@@ -21,6 +21,10 @@ const AGENT_BASE_MODULE = (typeof module !== 'undefined' && module.exports)
 const AgentBaseManager = AGENT_BASE_MODULE ? AGENT_BASE_MODULE.ManagementManager : ManagementManager;
 const agentEscape = AGENT_BASE_MODULE ? AGENT_BASE_MODULE.escapeHtml : escapeHtml;
 
+const AGENT_SCHEDULE = (typeof module !== 'undefined' && module.exports)
+    ? require('./agentSchedule')
+    : { nextRuns, describeFrequency, scheduleFromForm, scheduleText, SCHEDULE_DAYS };
+
 // The report the tab opens on: every job, what needs a look first.
 const AGENT_OVERVIEW = 'JOB1';
 
@@ -171,7 +175,7 @@ function validateAgentParams(action, params) {
             if (freqType === '4') {
                 problem = checkNumber(value('freqInterval'), 'freqInterval', 'Interval (days)', 1, 365);
             } else if (freqType === '8') {
-                problem = checkNumber(value('freqInterval'), 'freqInterval', 'Interval (weekly bitmask)', 1, 127)
+                problem = checkNumber(value('freqInterval'), 'freqInterval', 'Days', 1, 127)
                     || checkNumber(recurrence, 'freqRecurrenceFactor', 'Recurrence (weeks)', 1, 999);
             } else if (freqType === '16') {
                 problem = checkNumber(value('freqInterval'), 'freqInterval', 'Interval (day of month)', 1, 31)
@@ -200,6 +204,23 @@ function validateAgentParams(action, params) {
             break;
     }
     return null;
+}
+
+// === What a schedule form says ==============================================
+// The schedule in words and its next dates, from the values of its form. `now` is
+// the clock of the server (see webview/agentSchedule.js). Pure.
+
+const SCHEDULE_PREVIEW_DATES = 5;
+
+function schedulePreviewHtml(values, now, planned) {
+    const row = AGENT_SCHEDULE.scheduleFromForm(values);
+    if (!row) return '<span class="mgmt-preview-soft">Fill in the date and time it starts from to see when it runs.</span>';
+    const sentence = `<strong>${agentEscape(AGENT_SCHEDULE.describeFrequency(row))}</strong>`;
+    if (row.freq_type === 64 || row.freq_type === 128) return sentence;
+    const runs = AGENT_SCHEDULE.nextRuns(row, now, SCHEDULE_PREVIEW_DATES, undefined, planned);
+    if (!runs.length) return `${sentence}<span class="mgmt-preview-warn">It never runs: every date is in the past, or no date matches.</span>`;
+    const dates = runs.map(time => `<li>${AGENT_SCHEDULE.SCHEDULE_DAYS[new Date(time).getUTCDay()].slice(0, 3)} ${agentEscape(AGENT_SCHEDULE.scheduleText(time))}</li>`).join('');
+    return `${sentence}<span class="mgmt-preview-soft">${values.enabled === '0' ? 'Disabled. Once enabled, it runs next at' : 'Runs next at'}</span><ol>${dates}</ol>`;
 }
 
 // === Status badges and job links ============================================
@@ -326,6 +347,22 @@ class AgentManager extends AgentBaseManager {
         if (this.fillAction(actionId, values)) this.run(actionId);
     }
 
+    // The clock of the server, as if it were UTC; the one of this computer until the server has answered.
+    serverNow() {
+        const entry = this.optionCache.get(this.optionKey('clock', null, ''));
+        if (entry && entry.clock) return entry.clock + Date.now() - entry.at;
+        return Date.now() - new Date().getTimezoneOffset() * 60000;
+    }
+
+    formChanged(actionId) {
+        const action = this.actions.get(actionId);
+        if (!action || action.preview !== 'schedule') return;
+        this.requestOptions([{ key: this.optionKey('clock', null, ''), kind: 'clock' }]);
+        const preview = this.rows.get(actionId).querySelector('.mgmt-preview');
+        const html = schedulePreviewHtml(this.currentValues(actionId), this.serverNow());
+        if (preview.innerHTML !== html) preview.innerHTML = html;
+    }
+
     // The links of the Agent rows are those of the job, under its name.
     rowLinks() {
         return [];
@@ -378,6 +415,7 @@ if (typeof module !== 'undefined' && module.exports) {
         validateAgentParams,
         agentBadge,
         agentJobActions,
+        schedulePreviewHtml,
         AGENT_AZURE_SQL_DATABASE,
         AGENT_AZURE_SQL_MANAGED_INSTANCE
     };

@@ -5430,6 +5430,41 @@ table.fp-cols .fp-center { text-align: center; }
 
 .mgmt-param select:disabled { opacity: 0.6; }
 
+/* The days of a week, one toggle each. */
+.mgmt-days { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.mgmt-days label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin: 0;
+    padding: 2px 6px;
+    font-size: 11px;
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, transparent));
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.mgmt-days label:has(input:checked) { border-color: var(--vscode-focusBorder); }
+.mgmt-param .mgmt-days input { width: auto; height: auto; margin: 0; padding: 0; }
+
+/* What a schedule does, in words, and its next dates. */
+.mgmt-preview {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    font-size: 11px;
+    line-height: 1.5;
+    border-left: 2px solid var(--vscode-textLink-foreground);
+    background: var(--vscode-textBlockQuote-background, transparent);
+}
+
+.mgmt-preview ol { margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.mgmt-preview-soft { opacity: 0.8; }
+.mgmt-preview-warn { color: var(--vscode-editorWarning-foreground, #cca700); }
+
 .mgmt-file-field {
     display: flex;
     align-items: center;

@@ -142,6 +142,11 @@ class AgentHandlers {
             case 'engine': {
                 return describeEngine((await this._rows(null, ENGINE_SQL))[0]);
             }
+            // The time of the server, for what is counted from now.
+            case 'clock': {
+                const rows = await this._rows(null, 'SELECT CONVERT(varchar(19), GETDATE(), 126) AS now');
+                return { clock: Date.parse(rows[0].now + 'Z') };
+            }
             case 'logins': {
                 const rows = await this._rows(null, `
                     SELECT name FROM sys.server_principals

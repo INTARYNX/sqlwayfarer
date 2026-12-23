@@ -74,8 +74,16 @@ function applyMask(mask, value, options) {
 
 // Short controls (a closed list, a number, a date) pair up two to a row; names, objects and
 // paths take the whole row, so every column lines up.
+// The days in the order of a week, with their value in msdb.
+const WEEK_DAYS = [[2, 'Mon'], [4, 'Tue'], [8, 'Wed'], [16, 'Thu'], [32, 'Fri'], [64, 'Sat'], [1, 'Sun']];
+
+function todayText() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} 00:00:00`;
+}
+
 function isWideParam(def) {
-    if (def.file || def.source || def.type === 'textarea') return true;
+    if (def.file || def.source || def.type === 'textarea' || def.type === 'days') return true;
     if (def.type === 'select') return false;
     const mask = maskOf(def);
     return mask !== 'integer' && mask !== 'datetime';
@@ -610,6 +618,12 @@ class ManagementManager {
         for (const param of action.params || []) {
             this.createParamWrapper(action, param, form);
         }
+        if (action.preview) {
+            const preview = document.createElement('div');
+            preview.className = 'mgmt-preview';
+            preview.setAttribute('role', 'status');
+            form.appendChild(preview);
+        }
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'mgmt-run-btn';
@@ -713,6 +727,7 @@ class ManagementManager {
         this.ensureActionOptions(actionId);
         this.prefillPaths(actionId);
         this.prefillCurrent(actionId);
+        this.formChanged(actionId);
     }
 
     toggleAction(actionId) {
@@ -912,7 +927,8 @@ class ManagementManager {
         // Nor does the value of a closed list outlive what it was a value of: AUTO_SHRINK does not
         // start at ON because READ_COMMITTED_SNAPSHOT was at ON.
         const variant = param.variants ? String(values[param.variants.by] || '') : '';
-        const ofAnother = existing && def.type === 'select' && !def.source && wrapper.dataset.variant !== variant;
+        const ofAnother = existing && wrapper.dataset.variant !== variant
+            && (def.type === 'select' && !def.source || def.type === 'days' || !!host.querySelector('.mgmt-days'));
         const previous = existing && !proposed && !ofAnother ? existing.value : '';
         wrapper.dataset.variant = variant;
         delete wrapper.dataset.current;
@@ -965,6 +981,9 @@ class ManagementManager {
                 field.value = desired;
                 host.appendChild(field);
             }
+        } else if (def.type === 'days') {
+            field = this.createDaysField(param.name, def, host);
+            this.setDays(field, previous !== '' ? previous : def.value);
         } else if (def.type === 'textarea') {
             // Multi-line text (a job step command, a performance condition, a message body).
             field = document.createElement('textarea');
@@ -984,6 +1003,7 @@ class ManagementManager {
             this.configureMask(field, def);
             if (def.placeholder) field.placeholder = def.placeholder;
             field.value = previous !== '' ? previous : (def.value == null ? '' : String(def.value));
+            if (def.today && !field.value) field.value = todayText();
             field.dataset.param = param.name;
             host.appendChild(field);
         }
@@ -993,6 +1013,26 @@ class ManagementManager {
             else field.removeAttribute('aria-required');
         }
         wrapper.dataset.signature = signature;
+    }
+
+    // Days of the week to check. The field behind them holds their sum, as msdb writes it: Sunday 1 ... Saturday 64.
+    createDaysField(name, def, host) {
+        const field = document.createElement('input');
+        field.type = 'hidden';
+        field.dataset.param = name;
+        host.appendChild(field);
+        const days = document.createElement('div');
+        days.className = 'mgmt-days';
+        days.setAttribute('role', 'group');
+        days.setAttribute('aria-label', def.label);
+        days.innerHTML = WEEK_DAYS.map(([value, day]) => `<label><input type="checkbox" data-day="${value}"><span>${day}</span></label>`).join('');
+        host.appendChild(days);
+        return field;
+    }
+
+    setDays(field, value) {
+        field.value = value == null ? '' : String(value);
+        for (const box of field.parentElement.querySelectorAll('[data-day]')) box.checked = (Number(field.value) & Number(box.dataset.day)) !== 0;
     }
 
     // The attributes a mask puts on its field; the typing itself goes through maskField.
@@ -1116,7 +1156,8 @@ class ManagementManager {
                 field.appendChild(option);
             } else if (!known) return false; // the list is not read yet, or does not know it
         }
-        field.value = value;
+        if (def.type === 'days') this.setDays(field, value);
+        else field.value = value;
         wrapper.dataset.current = value;
         wrapper.title = 'The current value on the server';
         if (field.dataset.mask === 'path') this.showPathEnd(field);
@@ -1131,7 +1172,8 @@ class ManagementManager {
 
     // A value the user, or a report, gave to a field: it is not a proposal any more.
     setField(field, value) {
-        field.value = value;
+        if (field.type === 'hidden') this.setDays(field, value);
+        else field.value = value;
         field.dataset.desired = value;
         field.dataset.typed = 'true';
         delete field.dataset.auto;
@@ -1237,7 +1279,11 @@ class ManagementManager {
         this.ensureActionOptions(actionId, typing);
         this.prefillPaths(actionId);
         this.prefillCurrent(actionId);
+        this.formChanged(actionId);
     }
+
+    // The fields of a form are not what they were: what a tab shows with them follows.
+    formChanged() {}
 
     ensureActionOptions(actionId, typing) {
         const row = this.rows.get(actionId);
@@ -1376,7 +1422,13 @@ class ManagementManager {
     }
 
     onParamChanged(event) {
-        const field = event.target && event.target.closest ? event.target.closest('[data-param]') : null;
+        let field = event.target && event.target.closest ? event.target.closest('[data-param]') : null;
+        const days = !field && event.target && event.target.closest ? event.target.closest('.mgmt-days') : null;
+        if (days) {
+            field = days.parentElement.querySelector('[data-param]');
+            const sum = Array.from(days.querySelectorAll('[data-day]')).reduce((total, box) => total + (box.checked ? Number(box.dataset.day) : 0), 0);
+            field.value = sum ? String(sum) : '';
+        }
         if (!field) return;
         const row = field.closest('.mgmt-action');
         if (!row) return;
@@ -1504,6 +1556,7 @@ class ManagementManager {
         if (this.expandedAction) {
             this.prefillPaths(this.expandedAction);
             this.prefillCurrent(this.expandedAction);
+            this.formChanged(this.expandedAction);
         }
     }
 

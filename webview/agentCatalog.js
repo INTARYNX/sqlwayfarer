@@ -383,14 +383,14 @@ const AGENT_GROUPS = [
                 { name: 'scheduleName', label: 'Schedule name', required: true, placeholder: 'Nightly 02:00' },
                 { name: 'jobName', label: 'Attach to job' },
                 { name: 'enabled', label: 'Enabled', required: true },
-                { name: 'freqType', label: 'Frequency type', required: true },
-                { name: 'freqInterval', label: 'Interval (days / bitmask / day of month)', placeholder: '1' },
-                { name: 'freqSubdayType', label: 'Sub-day type', required: true },
-                { name: 'freqSubdayInterval', label: 'Sub-day interval', placeholder: '0' },
-                { name: 'freqRelativeInterval', label: 'Relative interval' },
-                { name: 'freqRecurrenceFactor', label: 'Recurrence (weeks / months)', placeholder: '1' },
-                { name: 'activeStart', label: 'Active start', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
-                { name: 'activeEnd', label: 'Active end', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'freqType', label: 'Runs', required: true },
+                { name: 'freqRelativeInterval', label: 'Which one' },
+                { name: 'freqInterval', label: 'Every (days)' },
+                { name: 'freqRecurrenceFactor', label: 'Every (weeks)' },
+                { name: 'freqSubdayType', label: 'In the day', required: true },
+                { name: 'freqSubdayInterval', label: 'Repeat every' },
+                { name: 'activeStart', label: 'First day, and time in the day', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'activeEnd', label: 'Last day, and end in the day', placeholder: 'yyyy-mm-dd hh:mm:ss' },
                 { name: 'ownerLoginName', label: 'Owner' }
             ] },
             { id: 'SCH3', label: 'Enable or disable a schedule', kind: 'script', priority: 'P2', description: 'sp_update_schedule @enabled = 1 or 0.', params: [
@@ -401,14 +401,14 @@ const AGENT_GROUPS = [
                 { name: 'scheduleName', label: 'Schedule', required: true },
                 { name: 'newName', label: 'New name', placeholder: '(unchanged)' },
                 { name: 'enabled', label: 'Enabled', required: true },
-                { name: 'freqType', label: 'Frequency type', required: true },
-                { name: 'freqInterval', label: 'Interval (days / bitmask / day of month)', placeholder: '1' },
-                { name: 'freqSubdayType', label: 'Sub-day type', required: true },
-                { name: 'freqSubdayInterval', label: 'Sub-day interval', placeholder: '0' },
-                { name: 'freqRelativeInterval', label: 'Relative interval' },
-                { name: 'freqRecurrenceFactor', label: 'Recurrence (weeks / months)', placeholder: '1' },
-                { name: 'activeStart', label: 'Active start', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
-                { name: 'activeEnd', label: 'Active end', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'freqType', label: 'Runs', required: true },
+                { name: 'freqRelativeInterval', label: 'Which one' },
+                { name: 'freqInterval', label: 'Every (days)' },
+                { name: 'freqRecurrenceFactor', label: 'Every (weeks)' },
+                { name: 'freqSubdayType', label: 'In the day', required: true },
+                { name: 'freqSubdayInterval', label: 'Repeat every' },
+                { name: 'activeStart', label: 'First day, and time in the day', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'activeEnd', label: 'Last day, and end in the day', placeholder: 'yyyy-mm-dd hh:mm:ss' },
                 { name: 'ownerLoginName', label: 'Owner' }
             ] },
             { id: 'SCH5', label: 'Delete a schedule', kind: 'script', priority: 'P2', description: 'sp_delete_schedule; force delete detaches the schedule from the jobs that use it first.', params: [
@@ -496,8 +496,8 @@ const AGENT_FREQ_TYPE = [
     { value: '128', label: 'When the computer starts idle' }
 ];
 const AGENT_SUBDAY_TYPE = [
-    { value: '1', label: 'At specified time' }, { value: '2', label: 'Seconds' },
-    { value: '4', label: 'Minutes' }, { value: '8', label: 'Hours' }
+    { value: '1', label: 'Once' }, { value: '2', label: 'Every few seconds' },
+    { value: '4', label: 'Every few minutes' }, { value: '8', label: 'Every few hours' }
 ];
 const AGENT_RELATIVE_INTERVAL = [
     { value: '1', label: 'First' }, { value: '2', label: 'Second' },
@@ -517,16 +517,38 @@ const AGENT_CATEGORY_TYPE = [
 const AGENT_FIXED_SERVER_ROLES = ['sysadmin', 'serveradmin', 'securityadmin', 'processadmin', 'setupadmin', 'bulkadmin', 'diskadmin', 'dbcreator'];
 const AGENT_MSDB_ROLES = ['SQLAgentUserRole', 'SQLAgentReaderRole', 'SQLAgentOperatorRole'];
 
+const AGENT_RELATIVE_DAY = [
+    { value: '1', label: 'Sunday' }, { value: '2', label: 'Monday' }, { value: '3', label: 'Tuesday' }, { value: '4', label: 'Wednesday' },
+    { value: '5', label: 'Thursday' }, { value: '6', label: 'Friday' }, { value: '7', label: 'Saturday' },
+    { value: '8', label: 'Day' }, { value: '9', label: 'Weekday' }, { value: '10', label: 'Weekend day' }
+];
+
+// The fields change with the kind of schedule: `freqInterval` is a number of days, the days of the
+// week, a day of the month or the day of "the last Friday".
 function scheduleControls() {
+    const dated = { param: 'freqType', equals: ['4', '8', '16', '32'] };
     return {
         enabled: { type: 'select', value: '1', options: AGENT_YES_NO },
         freqType: { type: 'select', value: '4', options: AGENT_FREQ_TYPE },
-        freqInterval: { type: 'number', min: 0, max: 365, step: 1, value: '1' },
-        freqSubdayType: { type: 'select', value: '1', options: AGENT_SUBDAY_TYPE },
-        freqSubdayInterval: { type: 'number', min: 0, max: 999, step: 1, value: '0' },
+        freqInterval: {
+            type: 'number', min: 1, max: 365, step: 1, value: '1', required: true, when: dated,
+            variants: { by: 'freqType', cases: {
+                8: { label: 'Days', type: 'days', value: '2' },
+                16: { label: 'Day of the month', max: 31 },
+                32: { label: 'Day', type: 'select', options: AGENT_RELATIVE_DAY, value: '1' }
+            } }
+        },
+        freqSubdayType: { type: 'select', value: '1', options: AGENT_SUBDAY_TYPE, when: dated },
+        freqSubdayInterval: {
+            type: 'number', min: 1, max: 999, step: 1, value: '1', required: true, when: { param: 'freqSubdayType', equals: ['2', '4', '8'] },
+            variants: { by: 'freqSubdayType', cases: { 2: { label: 'Every (seconds)' }, 4: { label: 'Every (minutes)' }, 8: { label: 'Every (hours)' } } }
+        },
         freqRelativeInterval: { type: 'select', value: '1', options: AGENT_RELATIVE_INTERVAL, when: { param: 'freqType', equals: ['32'] } },
-        freqRecurrenceFactor: { type: 'number', min: 1, max: 999, step: 1, value: '1', when: { param: 'freqType', equals: ['8', '16', '32'] } },
-        activeStart: { mask: 'datetime', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
+        freqRecurrenceFactor: {
+            type: 'number', min: 1, max: 999, step: 1, value: '1', when: { param: 'freqType', equals: ['8', '16', '32'] },
+            variants: { by: 'freqType', cases: { 16: { label: 'Every (months)' }, 32: { label: 'Every (months)' } } }
+        },
+        activeStart: { mask: 'datetime', required: true, today: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
         activeEnd: { mask: 'datetime', placeholder: 'yyyy-mm-dd hh:mm:ss' },
         ownerLoginName: { type: 'select', source: 'logins', emptyLabel: '(default owner)' }
     };
@@ -877,8 +899,12 @@ const AGENT_CURRENT = {
     PRX4: ['proxyName'], CRD2: ['credentialName'], SCH3: ['scheduleName'], SCH4: ['scheduleName']
 };
 
+// The forms that say in words what their schedule does, and when it runs next.
+const AGENT_SCHEDULE_FORMS = new Set(['SCH2', 'SCH4']);
+
 for (const group of AGENT_GROUPS) {
     for (const action of group.actions) {
+        if (AGENT_SCHEDULE_FORMS.has(action.id)) action.preview = 'schedule';
         if (AGENT_CURRENT[action.id]) action.current = AGENT_CURRENT[action.id];
         // The Agent belongs to the instance: no report changes with the selected database.
         action.serverLevel = true;

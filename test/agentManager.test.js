@@ -382,20 +382,20 @@ suite('Agent validation rules', () => {
 		const check = (id, extra) => validateAgentParams(actionById.get(id), params(extra));
 		for (const id of ['SCH2', 'SCH4']) {
 			assert.strictEqual(check(id, {}), null, id);
-			assert.strictEqual(check(id, { freqInterval: '0' }).message, 'Interval (days) must be between 1 and 365.', id);
-			assert.strictEqual(check(id, { freqInterval: '366' }).message.includes('between 0 and 365') || check(id, { freqInterval: '366' }).message.includes('between 1 and 365'), true, id);
+			assert.strictEqual(check(id, { freqInterval: '0' }).message, 'Every (days) must be between 1 and 365.', id);
+			assert.strictEqual(check(id, { freqInterval: '366' }).message.includes('between 1 and 365'), true, id);
 			assert.strictEqual(check(id, { freqType: '8', freqInterval: '127', freqRecurrenceFactor: '1' }), null, id);
-			assert.strictEqual(check(id, { freqType: '8', freqInterval: '128', freqRecurrenceFactor: '1' }).message, 'Interval (weekly bitmask) must be between 1 and 127.', id);
-			assert.strictEqual(check(id, { freqType: '8', freqInterval: '1', freqRecurrenceFactor: '0' }).message, 'Recurrence (weeks / months) must be between 1 and 999.', id);
+			assert.strictEqual(check(id, { freqType: '8', freqInterval: '128', freqRecurrenceFactor: '1' }).message, 'Days must be between 1 and 127.', id);
+			assert.strictEqual(check(id, { freqType: '8', freqInterval: '1', freqRecurrenceFactor: '0' }).message, 'Every (weeks) must be between 1 and 999.', id);
 			assert.strictEqual(check(id, { freqType: '16', freqInterval: '31', freqRecurrenceFactor: '2' }), null, id);
-			assert.strictEqual(check(id, { freqType: '16', freqInterval: '32', freqRecurrenceFactor: '2' }).message, 'Interval (day of month) must be between 1 and 31.', id);
+			assert.strictEqual(check(id, { freqType: '16', freqInterval: '32', freqRecurrenceFactor: '2' }).message, 'Day of the month must be between 1 and 31.', id);
 			assert.strictEqual(check(id, { freqType: '32', freqInterval: '10', freqRelativeInterval: '8', freqRecurrenceFactor: '1' }), null, id);
 			assert.strictEqual(check(id, { freqType: '32', freqInterval: '11', freqRelativeInterval: '1', freqRecurrenceFactor: '1' }).message, 'Interval (relative day) must be between 1 and 10.', id);
 			assert.strictEqual(check(id, { freqType: '32', freqInterval: '1', freqRelativeInterval: '3', freqRecurrenceFactor: '1' }).message.includes('Relative interval must be one of'), true, id);
-			assert.strictEqual(check(id, { freqSubdayType: '2', freqSubdayInterval: '0' }).message, 'Sub-day interval must be between 1 and 999.', id);
+			assert.strictEqual(check(id, { freqSubdayType: '2', freqSubdayInterval: '0' }).message, 'Every (seconds) must be between 1 and 999.', id);
 			assert.strictEqual(check(id, { freqSubdayType: '2', freqSubdayInterval: '15' }), null, id);
 			assert.strictEqual(check(id, { freqSubdayType: '8', freqSubdayInterval: '999' }), null, id);
-			assert.strictEqual(check(id, { activeStart: '' }).message, 'Active start is required.', id);
+			assert.strictEqual(check(id, { activeStart: '' }).message, 'First day, and time in the day is required.', id);
 		}
 		assert.strictEqual(validateAgentParams(actionById.get('SCH3'), { scheduleName: 'S', enabled: '1' }), null);
 		assert.strictEqual(validateAgentParams(actionById.get('SCH5'), { scheduleName: 'S', forceDelete: '1' }), null);
