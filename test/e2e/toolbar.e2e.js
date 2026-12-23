@@ -11,12 +11,12 @@ suite('e2e: the top bar stays on one line', function () {
 	});
 	suiteTeardown(async () => { if (browser) await browser.close(); });
 
-	const WIDTHS = [800, 900, 1000, 1100, 1200, 1280, 1341, 1440, 1501, 1600, 1920];
+	const WIDTHS = [700, 800, 900, 999, 1000, 1101, 1181, 1299, 1300, 1341, 1421, 1501, 1601, 1701, 1920];
 	// The bar is measured with the font of the theme, and with a font as wide as those of
 	// Linux: a bar that only fits with the fonts of Windows overlaps elsewhere.
 	const FONTS = { '': null, ', wide font': 'Verdana, "DejaVu Sans", sans-serif' };
 	// From this width on the bar is one line; under it, the actions may go to a second line, whole.
-	const SINGLE_LINE_FROM = { 'Query tab': 800, 'Query tab, schema from another connection': 1100, 'Explorer tab': 800, 'Management tab': 800 };
+	const SINGLE_LINE_FROM = { 'Query tab': 1000, 'Query tab, schema from another connection': 1300, 'Explorer tab': 1000, 'Management tab': 1000 };
 
 	// What the bar holds, per situation: the Query tab, the Query tab with the schema read from
 	// another connection (two more selects), and the Explorer tab.
@@ -67,6 +67,27 @@ suite('e2e: the top bar stays on one line', function () {
 			check.done();
 		});
 	}
+
+	test('the Query tab keeps one width: whatever is open, the name of the query and the window', async () => {
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1920, height: 420 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(60); };
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['AdventureWorks'], currentDatabase: 'AdventureWorks' });
+		const widths = new Set();
+		for (const width of [700, 800, 1000, 1200, 1920]) {
+			await p.setViewportSize({ width, height: 420 });
+			for (const text of ['', 'SELECT 1', 'SELECT a_very_long_name FROM another_very_long_name']) {
+				await p.evaluate(value => { window.queryManager.loadEditorContent(value); window.queryFileManager.onEditorInput(); }, text);
+				for (const tab of ['query', 'explorer', 'management', 'query']) {
+					await p.click(`.tab-button[data-tab=${tab}]`);
+					await p.waitForTimeout(30);
+					widths.add(await p.$eval('.query-tab-main', e => Math.round(e.getBoundingClientRect().width)));
+				}
+			}
+		}
+		await p.close();
+		if (widths.size !== 1) throw new Error(`several widths: ${[...widths].join(', ')}`);
+	});
 
 	test('the Query tab stands out whatever is open; the tools are alike, and the open one has its name', async () => {
 		const check = checker();

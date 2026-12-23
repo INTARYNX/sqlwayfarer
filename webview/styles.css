@@ -2172,6 +2172,10 @@ body.vscode-high-contrast .qp-tt-header {
 /* The queries are what people come for: their tab stands out from the tools
    beside it, like the document tabs of SSMS, and stays lit while a tool is open. */
 .query-tab-main {
+    /* One width, whatever the name of the query, the tab on screen and the window:
+       the rest of the bar gives way. */
+    flex: none;
+    width: 253px;
     --query-tint: var(--vscode-button-background, #0e639c);
     border-radius: 4px 4px 0 0;
     background: color-mix(in srgb, var(--query-tint) 22%, transparent);
@@ -2180,7 +2184,10 @@ body.vscode-high-contrast .qp-tt-header {
 .query-tab-main:hover { background: color-mix(in srgb, var(--query-tint) 34%, transparent); }
 .query-tab-main:has(.tab-button.active) { background: color-mix(in srgb, var(--query-tint) 48%, transparent); }
 
-.query-tab-main .tab-button {
+.query-tab-main > .tab-button {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: flex-start;
     gap: 6px;
     font-weight: 600;
     opacity: 1;
@@ -2198,14 +2205,6 @@ body.vscode-high-contrast .qp-tt-header {
     height: 2px;
     background: var(--query-tint);
     pointer-events: none;
-}
-
-/* What the bar has no room for: the colour is enough. */
-@media (max-width: 1180px) {
-    .query-tab-main .query-tab-icon { display: none; }
-}
-@media (max-width: 1600px) {
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .query-tab-icon { display: none; }
 }
 
 .qtab-count {
@@ -2240,6 +2239,10 @@ body.vscode-high-contrast .qp-tt-header {
 
 /* The Query tab has no title of its own: the name of the query is it. */
 #queryActiveTabLabel {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    text-align: left;
     opacity: 1;
     font-weight: 500;
     font-size: 13px;
@@ -4520,8 +4523,8 @@ table.fp-cols .fp-center { text-align: center; }
 
 /* === ONE-LINE TOOLBAR ===
    The bar (tabs, database, actions) stays on one line: the selects give way
-   first, then the labels and the gaps. A Query tab on its own fits from 800px,
-   with the schema read from another connection (two more selects) from 1100px;
+   first, then the labels and the gaps. A Query tab on its own fits from 1000px,
+   with the schema read from another connection (two more selects) from 1300px;
    under those widths the actions go to a second line, whole, instead of
    covering the tabs. Under 769px the responsive rule above stacks the bar. */
 @media (min-width: 769px) {
@@ -4531,25 +4534,15 @@ table.fp-cols .fp-center { text-align: center; }
         gap: 4px 12px;
     }
 
-    /* The tabs give way before the actions: a long query name is cut with an
-       ellipsis, the actions never cover the tabs. */
+    /* The tabs keep their size, the name of an open object is cut at the max-width
+       of its label: the selects give way, then the actions go to a second line. */
     .tab-nav {
         flex-wrap: nowrap;
-        flex-shrink: 1;
-        min-width: 0;
-    }
-
-    .tab-nav > .query-tab-wrap {
-        min-width: 0;
+        flex-shrink: 0;
     }
 
     .tab-nav > .query-tab-wrap > .tab-button {
-        min-width: 0;
         overflow: hidden;
-    }
-
-    .tab-nav .query-active-tab-label {
-        min-width: 0;
     }
 
     .header-actions,
@@ -4620,10 +4613,6 @@ table.fp-cols .fp-center { text-align: center; }
         display: none;
     }
 
-    #queryActiveTabLabel {
-        max-width: 90px;
-    }
-
     .query-database-option {
         min-width: calc(var(--select-min) + 4px);
     }
@@ -4644,7 +4633,7 @@ table.fp-cols .fp-center { text-align: center; }
     }
 }
 
-@media (min-width: 769px) and (max-width: 960px) {
+@media (min-width: 769px) and (max-width: 1100px) {
     .app-toolbar {
         gap: 4px 8px;
     }
@@ -4689,16 +4678,12 @@ table.fp-cols .fp-center { text-align: center; }
     }
 }
 
-/* The tabs themselves tighten (buttons, name of the query) when the bar is full:
-   at 960px and under, and up to 1600px with the schema read from another connection. */
-@media (min-width: 769px) and (max-width: 960px) {
+/* The tabs themselves tighten (buttons) when the bar is full:
+   at 1100px and under, and up to 1600px with the schema read from another connection. */
+@media (min-width: 769px) and (max-width: 1100px) {
     .tab-nav .tab-icon-button {
         padding-left: 6px;
         padding-right: 6px;
-    }
-
-    #queryActiveTabLabel {
-        max-width: 70px;
     }
 }
 
@@ -4706,10 +4691,6 @@ table.fp-cols .fp-center { text-align: center; }
     .tab-nav .tab-button {
         padding-left: 4px;
         padding-right: 4px;
-    }
-
-    #queryActiveTabLabel {
-        max-width: 56px;
     }
 }
 
@@ -4723,27 +4704,23 @@ table.fp-cols .fp-center { text-align: center; }
         padding-left: 8px;
         padding-right: 8px;
     }
-
-    .app-toolbar:has(.schema-source-inline:not([hidden])) #queryActiveTabLabel {
-        max-width: 70px;
-    }
 }
 
 /* Too narrow for one line even in the compact form: the actions take a second line. */
-@media (min-width: 769px) and (max-width: 799px) {
+@media (min-width: 769px) and (max-width: 999px) {
     .app-toolbar {
         flex-wrap: wrap;
     }
 }
 
-@media (min-width: 769px) and (max-width: 1099px) {
+@media (min-width: 769px) and (max-width: 1299px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) {
         flex-wrap: wrap;
     }
 }
 
 /* The four tabs and the two more selects: the selects can go down to 64px up to here. */
-@media (min-width: 1100px) and (max-width: 1340px) {
+@media (min-width: 1300px) and (max-width: 1500px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) {
         --select-min: 64px;
     }
@@ -5270,18 +5247,18 @@ table.fp-cols .fp-center { text-align: center; }
 
 /* With the schema read from another connection (two more selects) the bar is
    fuller: the labels of the tools go at every width, the labels of the query
-   options up to 1600px, and the gaps tighten a little from 1100px. The margins
+   options up to 1700px, and the gaps tighten a little up to 1420px. The margins
    leave room for fonts wider than the ones of Windows. */
 @media (min-width: 769px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tool-tab:not(.active) .tab-button-label { display: none; }
 }
 
-@media (min-width: 1181px) and (max-width: 1600px) {
+@media (min-width: 1181px) and (max-width: 1700px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) .query-option-label,
     .app-toolbar:has(.schema-source-inline:not([hidden])) #explorerActiveTabLabel { display: none; }
 }
 
-@media (min-width: 1100px) and (max-width: 1240px) {
+@media (min-width: 1300px) and (max-width: 1420px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) { gap: 4px 8px; --select-min: 56px; }
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tool-tab { padding-left: 4px; padding-right: 4px; }
     .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-separator { margin: 0 2px; }
