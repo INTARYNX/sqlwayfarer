@@ -4,6 +4,28 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.34] - 2026-12-23
+
+### Added
+
+- **171 more actions in the Management tab: 297 in all**, 96 read-only reports, 200 scripts and the live monitor. As before, a script is written to a query tab, and nothing runs from the Management tab.
+  - **High availability:** the endpoint, the creation of an availability group, its replicas, databases, listener and read-only routing, joining, failover, suspend and resume, the failover readiness, log shipping, and replication.
+  - **Server:** memory and tempdb, Resource Governor, Extended Events, Database Mail, linked server options, trace flags.
+  - **Database:** creation, filegroups, snapshots, change data capture, backups to a URL or S3, restore of damaged pages.
+  - **Tables and views:** compression and its estimate, partitions, temporal tables, constraints, sequences.
+  - **Procedures and indexes:** plan guides, signed modules, columnstore and filtered indexes, resumable operations, full-text.
+  - **Security:** TDE, certificates, audits, row-level security, masking, and the transfer of logins with their SID and password. That last script holds the password hashes: keep it private.
+  - **Maintenance:** log file fragmentation (VLF), stale statistics only, suspect pages, progress of the running operations, partial checks, heaps.
+- **More options on the scripts that were there.** A backup can be split over several files, encrypted, copy-only and verified. A permission can be given on columns, a schema, the database or the server. Rebuilds can be online, resumable or on one partition, and `CHECKDB`, the shrinks, the logins and the users have their usual variants.
+
+### Fixed
+
+- **A log backup no longer overwrites the previous one.** The script used `INIT`: run twice on the same file, it erased the first log backup and broke the restore chain. It is now added to the file, and the proposed name holds the date and time. If you kept a script written by an earlier version, replace `INIT` with `NOINIT`.
+- **"Restore with file moves" moves every file of the backup**, not only the data and log files you name.
+- **"Script CREATE DATABASE" keeps the filegroups and the options**, and "Attach" takes the secondary files.
+- **Dropping the index of a primary key or a unique constraint** drops the constraint, instead of a script the server refused.
+- **Dropping a user that owns a schema, or a role that has members**, works: the schemas go to `dbo` and the members are taken out first.
+
 ## [0.99.33] - 2026-12-23
 
 ### Added
