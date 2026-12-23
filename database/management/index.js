@@ -22,7 +22,8 @@ const MODULES = [
     require('./server'),
     require('./events'),
     require('./backup'),
-    require('./database')
+    require('./database'),
+    require('./table')
 ];
 
 function merge(name) {
