@@ -358,10 +358,6 @@ function buildAgentScript(action, database, params, context) {
             const jobArgs = [arg('job_name', literal(newName))];
             jobArgs.push(arg('enabled', String(Number(job.enabled) === 1 ? 1 : 0)));
             if (text(job.description)) jobArgs.push(arg('description', literal(text(job.description))));
-            if (steps.length) {
-                const startStep = idMap.get(Number(job.start_step_id)) || 1;
-                jobArgs.push(arg('start_step_id', String(startStep)));
-            }
             if (text(job.category_name)) jobArgs.push(arg('category_name', literal(text(job.category_name))));
             if (text(job.owner_login_name)) jobArgs.push(arg('owner_login_name', literal(text(job.owner_login_name))));
             const levels = ['notify_level_eventlog', 'notify_level_email', 'notify_level_netsend', 'notify_level_page'];
@@ -383,6 +379,12 @@ function buildAgentScript(action, database, params, context) {
                 lines.push('-- Step ' + (index + 1) + ': ' + step.step_name);
                 const args = [arg('job_name', literal(newName))].concat(clonedStepArgs(step, idMap));
                 lines.push(procCall('msdb.dbo.sp_add_jobstep', args));
+                lines.push('');
+            }
+            // The step it starts at can only be one that exists: sp_add_job refuses any other than 1.
+            const startStep = idMap.get(Number(job.start_step_id)) || 1;
+            if (startStep !== 1) {
+                lines.push(procCall('msdb.dbo.sp_update_job', [arg('job_name', literal(newName)), arg('start_step_id', String(startStep))]));
                 lines.push('');
             }
             if (schedules.length === 0) {
