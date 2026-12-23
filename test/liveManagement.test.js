@@ -5,6 +5,7 @@ const ScriptGeneratorService = require('../database/ScriptGeneratorService');
 const ManagementHandlers = require('../panels/handlers/ManagementHandlers');
 const { MANAGEMENT_GROUPS } = require('../webview/managementCatalog');
 const { buildDefaultPath, optionsFor } = require('../webview/managementManager');
+const management = require('../database/management');
 const { LiveTab, liveStorage, rowsOf } = require('./support/liveTabs');
 
 // === Live: every action of the Management tab on a real server =============
@@ -379,5 +380,8 @@ suite('live SQL Server: the Management tab', function () {
 		for (const field of ['cpu', 'batchesPerSecond', 'diskMbPerSecond', 'waitingTasks']) assert.strictEqual(typeof sample[field], 'number', field);
 	});
 
-	test('every action of the catalogue was driven', () => tab.assertCovered(['report', 'script']));
+	test('every action of the catalogue was driven', () => {
+		// The actions of database/management have live suites of their own.
+		tab.assertCovered(['report', 'script'], [...Object.keys(management.scripts), ...Object.keys(management.reports)]);
+	});
 });

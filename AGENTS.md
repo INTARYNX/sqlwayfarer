@@ -125,6 +125,16 @@ edition is written in the catalogue (`minVersion`, `maxVersion`, `editions`,
 `notOnAzureSql`, on an action or on one value of a list) and the tab greys it
 out or leaves it out: see `unavailableOn` in `webview/managementManager.js`.
 
+The actions of the Management tab live in two places. The first ones are in
+`database/managementScripts.js` / `managementReports.js`. The others are in
+`database/management/`, one module per subject (scripts, reports, and the lists
+their fields offer), described to the page by `webview/managementActions.js`.
+A new action goes there: one entry on each side, and one drive in the live suite
+of its module (`test/liveManagement<Subject>.test.js`, each on a database of its
+own, so they run at the same time). In these suites `tab.run` really runs the
+script, and `tab.check` only has it parsed: use `check` for what would change
+the server itself (memory, startup, TDE...).
+
 ### A database of the size of a real legacy one
 
 `test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch

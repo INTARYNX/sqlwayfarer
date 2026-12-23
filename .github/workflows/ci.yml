@@ -200,6 +200,8 @@ jobs:
           ACCEPT_EULA: Y
           MSSQL_SA_PASSWORD: Sqlwayfarer2026
           MSSQL_AGENT_ENABLED: 'true'
+          # An availability group without a cluster is really created.
+          MSSQL_ENABLE_HADR: '1'
         ports:
           - 1433:1433
         options: >-
