@@ -8,13 +8,13 @@ const ROW = 'a row nobody may see';
 // What Claude reads, on a real server: whole, without the rows nor what is hidden.
 (config ? suite : suite.skip)('live SQL Server: what Claude can read', function () {
 	this.timeout(60000);
-	let master, pool, run;
+	let master, pool, readers, run;
 	const nothing = () => false;
 
 	suiteSetup(async () => {
 		const sql = require('mssql');
 		master = await new sql.ConnectionPool({ ...config, database: 'master' }).connect();
-		await master.request().batch(`CREATE DATABASE ${DATABASE}`);
+		await master.request().batch(`CREATE DATABASE ${DATABASE} COLLATE French_CI_AS`);
 		pool = await new sql.ConnectionPool({ ...config, database: DATABASE }).connect();
 		for (const batch of [
 			'CREATE SCHEMA hr', 'CREATE TYPE dbo.Code FROM varchar(12)',
@@ -29,15 +29,18 @@ const ROW = 'a row nobody may see';
 			"EXEC sp_addextendedproperty 'MS_Description', 'What the customer ordered', 'SCHEMA', 'dbo', 'TABLE', 'Orders'",
 			`INSERT dbo.Customer (Name, Mail) VALUES (N'${ROW}', '${ROW}'); INSERT dbo.Orders (Id, Line, CustomerId, Code, Quantity) VALUES (1, 1, 1, 'x', 1)`
 		]) await pool.request().batch(batch);
+		readers = await new sql.ConnectionPool({ ...config, database: 'master' }).connect();
 		run = async (text, params) => {
-			const request = pool.request();
+			const request = readers.request();
 			for (const [name, value] of Object.entries(params || {})) request.input(name, sql.NVarChar, value);
-			const { recordset } = await request.query(text);
+			// Like the extension: from a connection that is in master, in another collation.
+			const { recordset } = await request.query(`USE ${DATABASE};\n${text}\nUSE master;`);
 			assert.ok(!JSON.stringify(recordset || []).includes(ROW), 'a row came out');
 			return recordset || [];
 		};
 	});
 	suiteTeardown(async () => {
+		if (readers) await readers.close();
 		if (pool) await pool.close();
 		if (master) {
 			await master.request().batch(`IF DB_ID('${DATABASE}') IS NOT NULL BEGIN ALTER DATABASE ${DATABASE} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${DATABASE}; END`);
