@@ -204,6 +204,13 @@ the table and writes the script. The script is one transaction in one batch, so:
 `test/liveTableDesigner.test.js` runs the scripts, random edits included, and reads
 the table again: sent back untouched, it must give "no changes".
 
+### The diagram of a plan
+
+`webview/planDiagram.js` draws the ShowPlan XML itself, with the classes, the style sheet
+and the icons of `html-query-plan`, whose script needed XSLT (gone from Chromium).
+`test/e2e/planDiagram.e2e.js` compares every box and tooltip of real plans with
+`test/fixtures/planDiagrams.json`; `UPDATE_PLAN_DIAGRAMS=1` writes it again.
+
 ### Business domains (experimental)
 
 Off unless `sqlwayfarer.experimental.domains` is on. A domain is a JSON file

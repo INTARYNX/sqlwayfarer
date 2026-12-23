@@ -17,7 +17,7 @@ Microsoft's tooling for SQL Server has never settled on who it is for, DBAs or d
 This is the tool its author wanted while maintaining a legacy database: hundreds of tables, procedures that call procedures, triggers nobody remembers. *What reads this column? What does this procedure really write? What fires when I delete a row?* It answers from the server's own metadata, in the editor you already have open.
 
 - **Free.** No paid tier, no account, no licence key. It is not a product and will not become one.
-- **No telemetry.** Nothing is collected, nothing is sent anywhere.
+- **No telemetry.** Nothing is collected, nothing is sent anywhere. The one exception is yours to make: an experimental feature, off by default, lets you connect Claude Code and allow it a database. What it then reads (structure and code, never the rows) goes to Anthropic.
 - **Open source, MIT.**
 
 ## What it does
