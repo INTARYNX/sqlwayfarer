@@ -20,7 +20,9 @@ const MODULES = [
     require('./availability'),
     require('./logShipping'),
     require('./server'),
-    require('./events')
+    require('./events'),
+    require('./backup'),
+    require('./database')
 ];
 
 function merge(name) {
