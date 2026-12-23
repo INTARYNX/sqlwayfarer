@@ -138,7 +138,7 @@ export default [{
             DetailsTabManager: "readonly",
             IndexingModalManager: "readonly",
             Viz: "readonly",
-            QP: "readonly",
+            PlanDiagram: "readonly",
         },
     },
 

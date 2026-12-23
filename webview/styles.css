@@ -1621,7 +1621,7 @@ td.rs-null {
 /* html-query-plan's own palette is barely legible (pale #FFFFCC nodes on
    white, thin black-on-black text/borders, 11px type) - override it with
    real contrast instead of fighting it with filters. Safe to change sizing
-   here too: all CSS is applied before QP.showPlan() measures node positions
+   here too: all CSS is applied before PlanDiagram.show() measures node positions
    to draw the connecting lines, so nothing drifts out of sync with them. */
 .query-plan-container .qp-node {
     background-color: #eef2f7 !important;
@@ -1645,7 +1645,7 @@ td.rs-null {
     stroke: #3b5f8a !important;
 }
 
-/* The tooltip (.qp-tt) is appended straight to <body> by the library, not
+/* The tooltip (.qp-tt) is appended straight to <body> by planDiagram.js, not
    nested in .query-plan-container, so it needs its own unscoped rule.
    !important throughout: nothing here should be able to lose a cascade
    fight with qp.css (loaded after this stylesheet) or VS Code's own
@@ -1656,10 +1656,8 @@ td.rs-null {
     color: #1a1a1a !important;
     font-size: 13px !important;
     /* A node with a long Output List (many columns) makes a tooltip taller
-       than the viewport; the library (tooltip.ts) only nudges it up when
-       there's room below on the full *document*, not the visible viewport,
-       and never shrinks it - past that point the rest is simply cut off
-       with nothing to scroll it into view. box-sizing so the border/padding
+       than the viewport, where the rest would be cut off with nothing to
+       scroll it into view. box-sizing so the border/padding
        above don't push the scrollable content past this cap. */
     max-height: calc(100vh - 20px) !important;
     overflow-y: auto !important;

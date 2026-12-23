@@ -1,0 +1,5874 @@
+{
+ "adaptive_join.sqlplan": {
+  "headers": [
+   "SELECT a.NumberID1 FROM dbo.Numbers1 AS a\r\nJOIN Numbers2 AS b\r\non a.NumberID1 = b.NumberID2\r\nWHERE a.Quantity = 1"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 48 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.111156",
+     "Degree of Parallelism = 1",
+     "Memory Grant = 1056",
+     "Estimated Number of Rows = 10.001",
+     "Statement",
+     "SELECT a.NumberID1 FROM dbo.Numbers1 AS a\r\nJOIN Numbers2 AS b\r\non a.NumberID1 = b.NumberID2\r\nWHERE a.Quantity = 1"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-AdaptiveJoin",
+    "labels": [
+     "Adaptive Join",
+     "(Inner Join)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Adaptive Join",
+     "Chooses dynamically between hash join and nested loops.",
+     "Physical Operation = Adaptive Join",
+     "Logical Operation = Inner Join",
+     "Actual Join Type = Nested Loops",
+     "Actual Execution Mode = Row",
+     "Estimated Join Type = Nested Loops",
+     "Is Adaptive = True",
+     "Estimated Execution Mode = Row",
+     "Adaptive Threshold Rows = 80.8673",
+     "Actual Number of Rows = 10",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.000002",
+     "Estimated Subtree Cost = 0.111156",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 10.001",
+     "Estimated Row Size = 11 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[Test].[dbo].[Numbers1].[a].NumberID1",
+     "Hash Keys Probe",
+     "[Test].[dbo].[Numbers2].NumberID2",
+     "Outer References",
+     "[Test].[dbo].[Numbers1].NumberID1"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-ColumnStoreIndexScan qp-iconbatch",
+    "labels": [
+     "Columnstore Index Scan (Clustered)",
+     "[Numbers1].[ix_NumberID1].[a]",
+     "Cost: 69%"
+    ],
+    "tooltip": [
+     "Columnstore Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Storage = ColumnStore",
+     "Actual Number of Rows = 10",
+     "Actual Number of Batches = 1",
+     "Estimated Operator Cost = 0.0771048 (69%)",
+     "Estimated I/O Cost = 0.066088",
+     "Estimated CPU Cost = 0.0110168",
+     "Estimated Subtree Cost = 0.0771048",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 100010",
+     "Estimated Number of Rows = 10",
+     "Estimated Row Size = 15 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 2",
+     "Output List",
+     "[Test].[dbo].[Numbers1].[a].NumberID1",
+     "Object",
+     "[Test].[dbo].[Numbers1].[ix_NumberID1].[a]",
+     "Predicate",
+     "[Test].[dbo].[Numbers1].[Quantity] as [a].[Quantity]=(1)"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-Filter",
+    "labels": [
+     "Filter",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Filter",
+     "",
+     "Physical Operation = Filter",
+     "Logical Operation = Filter",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0.121644",
+     "Estimated CPU Cost = 0.110157",
+     "Estimated Subtree Cost = 0.111156",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 10",
+     "Estimated Row Size = 11 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 3",
+     "Output List",
+     "[Test].[dbo].[Numbers2].[b].NumberID2",
+     "Predicate",
+     "PROBE([Opt_Bitmap1005],[Test].[dbo].[Numbers2].[NumberID2] as [b].[NumberID2])"
+    ]
+   },
+   {
+    "id": "1/4",
+    "icon": "qp-icon-TableScan",
+    "labels": [
+     "Table Scan",
+     "[Numbers2].[b]",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Table Scan",
+     "Scan rows from a table.",
+     "Physical Operation = Table Scan",
+     "Logical Operation = Table Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.111156 (100%)",
+     "Estimated I/O Cost = 0.121644",
+     "Estimated CPU Cost = 0.110157",
+     "Estimated Subtree Cost = 0.111156",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 100000",
+     "Estimated Number of Rows = 100000",
+     "Estimated Row Size = 11 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 4",
+     "Output List",
+     "[Test].[dbo].[Numbers2].[b].NumberID2",
+     "Object",
+     "[Test].[dbo].[Numbers2].[b]"
+    ]
+   },
+   {
+    "id": "1/7",
+    "icon": "qp-icon-IndexSeek",
+    "labels": [
+     "Index Seek (NonClustered)",
+     "[Numbers2].[ix_NumberID2].[b]",
+     "Cost: 26%"
+    ],
+    "tooltip": [
+     "Index Seek (NonClustered)",
+     "Scan a particular range of rows from a nonclustered index.",
+     "Physical Operation = Index Seek",
+     "Logical Operation = Index Seek",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Batch",
+     "Storage = RowStore",
+     "Number of Rows Read = 10",
+     "Actual Number of Rows = 10",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0292068 (26%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0292068",
+     "Estimated Number of Executions = 10",
+     "Number of Executions = 10",
+     "Estimated Number of Rows to be Read = 1.0001",
+     "Estimated Number of Rows = 1.0001",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = True",
+     "Node ID = 7",
+     "Object",
+     "[Test].[dbo].[Numbers2].[ix_NumberID2].[b]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [Test].[dbo].[Numbers2].NumberID2 = Scalar Operator([Test].[dbo].[Numbers1].[NumberID1] as [a].[NumberID1])"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/2",
+   "1/3",
+   "1/7",
+   "1/4"
+  ]
+ },
+ "batch mode.sqlplan": {
+  "headers": [
+   "SELECT actid, tranid, val,\r\n\r\n  SUM(val) OVER(PARTITION BY actid) AS acttotal\r\n\r\nFROM dbo.TransactionsCS"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 32 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 160.46",
+     "Degree of Parallelism = 4",
+     "Memory Grant = 449528",
+     "Estimated Number of Rows = 10000000",
+     "Statement",
+     "SELECT actid, tranid, val,\r\n\r\n  SUM(val) OVER(PARTITION BY actid) AS acttotal\r\n\r\nFROM dbo.TransactionsCS"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-GatherStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Gather Streams)",
+     "Cost: 15%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Gather Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 10000000",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 23.561 (15%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 23.541",
+     "Estimated Subtree Cost = 160.46",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 10000000",
+     "Estimated Row Size = 31 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[testwindow].[dbo].[TransactionsCS].actid",
+     "[testwindow].[dbo].[TransactionsCS].tranid",
+     "[testwindow].[dbo].[TransactionsCS].val",
+     "Expr1003"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-ComputeScalar qp-iconpar qp-iconbatch",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Actual Number of Rows = 10000000",
+     "Actual Number of Batches = 11112",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0",
+     "Estimated Subtree Cost = 136.899",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 10000000",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Output List",
+     "[testwindow].[dbo].[TransactionsCS].actid",
+     "[testwindow].[dbo].[TransactionsCS].tranid",
+     "[testwindow].[dbo].[TransactionsCS].val",
+     "Expr1003"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-WindowAggregate qp-iconpar qp-iconbatch",
+    "labels": [
+     "Window Aggregate",
+     "Cost: 1%"
+    ],
+    "tooltip": [
+     "Window Aggregate",
+     "",
+     "Physical Operation = Window Aggregate",
+     "Logical Operation = Window Aggregate",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Actual Number of Rows = 10000000",
+     "Actual Number of Batches = 11112",
+     "Estimated Operator Cost = 1.57 (1%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 1.57",
+     "Estimated Subtree Cost = 136.899",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 10000000",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 2",
+     "Output List",
+     "[testwindow].[dbo].[TransactionsCS].actid",
+     "[testwindow].[dbo].[TransactionsCS].tranid",
+     "[testwindow].[dbo].[TransactionsCS].val",
+     "Expr1004",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-Sort qp-iconpar qp-iconbatch",
+    "labels": [
+     "Sort",
+     "Cost: 84%"
+    ],
+    "tooltip": [
+     "Sort",
+     "Sort the input.",
+     "Physical Operation = Sort",
+     "Logical Operation = Sort",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Actual Number of Rows = 10000000",
+     "Actual Number of Batches = 11112",
+     "Estimated Operator Cost = 134.17216 (84%)",
+     "Estimated I/O Cost = 114.444",
+     "Estimated CPU Cost = 19.728",
+     "Estimated Subtree Cost = 135.329",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 10000000",
+     "Estimated Row Size = 23 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 3",
+     "Output List",
+     "[testwindow].[dbo].[TransactionsCS].actid",
+     "[testwindow].[dbo].[TransactionsCS].tranid",
+     "[testwindow].[dbo].[TransactionsCS].val",
+     "Order By",
+     "[testwindow].[dbo].[TransactionsCS].actid Ascending"
+    ]
+   },
+   {
+    "id": "1/4",
+    "icon": "qp-icon-ColumnStoreIndexScan qp-iconpar qp-iconbatch",
+    "labels": [
+     "Columnstore Index Scan (Clustered)",
+     "[TransactionsCS].[idx_cs]",
+     "Cost: 1%"
+    ],
+    "tooltip": [
+     "Columnstore Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Storage = ColumnStore",
+     "Actual Number of Rows = 10000000",
+     "Actual Number of Batches = 14505",
+     "Estimated Operator Cost = 1.15684 (1%)",
+     "Estimated I/O Cost = 0.606829",
+     "Estimated CPU Cost = 0.550008",
+     "Estimated Subtree Cost = 1.15684",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 10000000",
+     "Estimated Row Size = 23 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 4",
+     "Output List",
+     "[testwindow].[dbo].[TransactionsCS].actid",
+     "[testwindow].[dbo].[TransactionsCS].tranid",
+     "[testwindow].[dbo].[TransactionsCS].val",
+     "Object",
+     "[testwindow].[dbo].[TransactionsCS].[idx_cs]"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/2",
+   "1/3",
+   "1/4"
+  ]
+ },
+ "clustered index update.sqlplan": {
+  "headers": [
+   "UPDATE [People] set [age] = @1  WHERE [firstname]=@2"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "UPDATE"
+    ],
+    "tooltip": [
+     "UPDATE",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0132858",
+     "Degree of Parallelism = 0",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "UPDATE [People] set [age] = @1  WHERE [firstname]=@2"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-Assert",
+    "labels": [
+     "Assert",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Assert",
+     "",
+     "Physical Operation = Assert",
+     "Logical Operation = Assert",
+     "Actual Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000002",
+     "Estimated Subtree Cost = 0.0132858",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Predicate",
+     "CASE WHEN [StackOverflow].[dbo].[People].[age]<(0) OR [StackOverflow].[dbo].[People].[age]>=(200) THEN (0) ELSE NULL END"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-ClusteredIndexUpdate",
+    "labels": [
+     "Clustered Index Update",
+     "(Update)",
+     "Cost: 75%"
+    ],
+    "tooltip": [
+     "Clustered Index Update",
+     "",
+     "Physical Operation = Clustered Index Update",
+     "Logical Operation = Update",
+     "Actual Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.010001 (75%)",
+     "Estimated I/O Cost = 0.01",
+     "Estimated CPU Cost = 0.000001",
+     "Estimated Subtree Cost = 0.0132857",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Output List",
+     "[StackOverflow].[dbo].[People].age",
+     "Object",
+     "[StackOverflow].[dbo].[People].[PK_People_id]",
+     "Predicate",
+     "[StackOverflow].[dbo].[People].[age] = [@1]"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Actual Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000005 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032847",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 2",
+     "Output List",
+     "[StackOverflow].[dbo].[People].id",
+     "Top Expression",
+     "(0)"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[People].[PK_People_id]",
+     "Cost: 25%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0032842 (25%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001592",
+     "Estimated Subtree Cost = 0.0032842",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 22 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = True",
+     "Node ID = 3",
+     "Output List",
+     "[StackOverflow].[dbo].[People].id",
+     "Object",
+     "[StackOverflow].[dbo].[People].[PK_People_id]",
+     "Predicate",
+     "[StackOverflow].[dbo].[People].[firstname]=[@2]"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/2",
+   "1/3"
+  ]
+ },
+ "columns_with_no_statistics.sqlplan": {
+  "headers": [
+   "SELECT\r\n sub.TestTableAId,\r\n ent.MyName\r\n FROM\r\n myschema.TestTableA sub\r\n LEFT JOIN myschema.TestTableB ent ON sub.TestTableB_Id = ent.Id"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 40 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0274925",
+     "Degree of Parallelism = 1",
+     "Memory Grant = 1056",
+     "Estimated Number of Rows = 181",
+     "Statement",
+     "SELECT\r\n sub.TestTableAId,\r\n ent.MyName\r\n FROM\r\n myschema.TestTableA sub\r\n LEFT JOIN myschema.TestTableB ent ON sub.TestTableB_Id = ent.Id"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-HashMatch",
+    "labels": [
+     "Hash Match",
+     "(Right Outer Join)",
+     "Cost: 70%"
+    ],
+    "tooltip": [
+     "Hash Match",
+     "Use each row from the top input to build a hash table, and each row from the bottom input to probe into the hash table, outputting all matching rows.",
+     "Physical Operation = Hash Match",
+     "Logical Operation = Right Outer Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 181",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0192237 (70%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0192207",
+     "Estimated Subtree Cost = 0.0274925",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 181",
+     "Estimated Row Size = 40 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[mydb].[myschema].[TestTableA].[sub].TestTableAId",
+     "[mydb].[myschema].[TestTableB].[ent].MyName"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-IndexScan",
+    "labels": [
+     "Index Scan (NonClustered)",
+     "[TestTableB].[UK_myschema_TestTable…",
+     "Cost: 12%"
+    ],
+    "tooltip": [
+     "Index Scan (NonClustered)",
+     "",
+     "Physical Operation = Index Scan",
+     "Logical Operation = Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 22",
+     "Actual Number of Rows = 22",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0033062 (12%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001812",
+     "Estimated Subtree Cost = 0.0033062",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 22",
+     "Estimated Row Size = 40 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 1",
+     "Output List",
+     "[mydb].[myschema].[TestTableB].[ent].Id",
+     "[mydb].[myschema].[TestTableB].[ent].MyName",
+     "Object",
+     "[mydb].[myschema].[TestTableB].[UK_myschema_TestTableA_MyName].[ent]"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-ClusteredIndexScan qp-iconwarn",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[TestTableA].[PK_TestTableA].[sub]",
+     "Cost: 18%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 181",
+     "Actual Number of Rows = 181",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0049626 (18%)",
+     "Estimated I/O Cost = 0.0046065",
+     "Estimated CPU Cost = 0.0003561",
+     "Estimated Subtree Cost = 0.0049626",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 181",
+     "Estimated Row Size = 15 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 2",
+     "Output List",
+     "[mydb].[myschema].[TestTableA].[sub].TestTableAId",
+     "[mydb].[myschema].[TestTableA].[sub].TestTableB_Id",
+     "Object",
+     "[mydb].[myschema].[TestTableA].[PK_TestTableA].[sub]",
+     "Warnings",
+     "Columns With No Statistics: [mydb].[myschema].[TestTableA].TestTableB_Id"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/2"
+  ]
+ },
+ "HashSpillDetails.sqlplan": {
+  "headers": [
+   "select a1.id,a1.time, \r\n   a1.value as value, \r\n   b1.value as value_lag,\r\n   c1.value as value_lead\r\ninto tab2\r\nfrom tab1 a1\r\nleft join tab1 b1\r\non a1.id = b1.id\r\nand a1.time-1= b1.time\r\nleft join tab1 c1\r\non a1.id = c1.id\r\nand a1.time+1 = c1.time"
+  ],
+  "nodes": [
+   {
+    "id": "2/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT INTO"
+    ],
+    "tooltip": [
+     "SELECT INTO",
+     "",
+     "Cached plan size = 128 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 692.849",
+     "Degree of Parallelism = 8",
+     "Memory Grant = 1998616",
+     "Estimated Number of Rows = 16462400",
+     "Statement",
+     "select a1.id,a1.time, \r\n   a1.value as value, \r\n   b1.value as value_lag,\r\n   c1.value as value_lead\r\ninto tab2\r\nfrom tab1 a1\r\nleft join tab1 b1\r\non a1.id = b1.id\r\nand a1.time-1= b1.time\r\nleft join tab1 c1\r\non a1.id = c1.id\r\nand a1.time+1 = c1.time"
+    ]
+   },
+   {
+    "id": "2/0",
+    "icon": "qp-icon-GatherStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Gather Streams)",
+     "Cost: 1%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Gather Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 5.184 (1%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 5.1833",
+     "Estimated Subtree Cost = 692.849",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0"
+    ]
+   },
+   {
+    "id": "2/1",
+    "icon": "qp-icon-TableInsert qp-iconpar",
+    "labels": [
+     "Table Insert",
+     "(Insert)",
+     "Cost: 17%"
+    ],
+    "tooltip": [
+     "Table Insert",
+     "Insert input rows into the table specified in Argument field.",
+     "Physical Operation = Table Insert",
+     "Logical Operation = Insert",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 119.531 (17%)",
+     "Estimated I/O Cost = 115.416",
+     "Estimated CPU Cost = 4.11561",
+     "Estimated Subtree Cost = 687.665",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Object",
+     "[tab2]",
+     "Predicate",
+     "[tab2].[id] = [res_test].[dbo].[tab1].[id] as [a1].[id],[tab2].[time] = [res_test].[dbo].[tab1].[time] as [a1].[time],[tab2].[value] = [res_test].[dbo].[tab1].[value] as [a1].[value],[tab2].[value_lag] = [res_test].[dbo].[tab1].[value] as [b1].[value],[tab2].[value_lead] = [res_test].[dbo].[tab1].[value] as [c1].[value]"
+    ]
+   },
+   {
+    "id": "2/2",
+    "icon": "qp-icon-HashMatch qp-iconwarn qp-iconpar",
+    "labels": [
+     "Hash Match",
+     "(Right Outer Join)",
+     "Cost: 23%"
+    ],
+    "tooltip": [
+     "Hash Match",
+     "Use each row from the top input to build a hash table, and each row from the bottom input to probe into the hash table, outputting all matching rows.",
+     "Physical Operation = Hash Match",
+     "Logical Operation = Right Outer Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 155.934 (23%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 155.935",
+     "Estimated Subtree Cost = 568.134",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 34 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 2",
+     "Output List",
+     "[res_test].[dbo].[tab1].[a1].id",
+     "[res_test].[dbo].[tab1].[a1].value",
+     "[res_test].[dbo].[tab1].[a1].time",
+     "[res_test].[dbo].[tab1].[b1].value",
+     "[res_test].[dbo].[tab1].[c1].value",
+     "Warnings",
+     "Operator used tempdb to spill data during execution with spill level 1 and 8 spilled thread(s)",
+     "Hash wrote 10040 pages to and read 19040 pages from tempdb with granted memory 997376KB and used memory 996656KB."
+    ]
+   },
+   {
+    "id": "2/3",
+    "icon": "qp-icon-RepartitionStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Repartition Streams)",
+     "Cost: 3%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Repartition Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 21.3546 (3%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 21.3545",
+     "Estimated Subtree Cost = 74.096",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 28 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Partitioning Type = Hash",
+     "Node ID = 3",
+     "Output List",
+     "[res_test].[dbo].[tab1].[c1].id",
+     "[res_test].[dbo].[tab1].[c1].value",
+     "[res_test].[dbo].[tab1].[c1].time"
+    ]
+   },
+   {
+    "id": "2/4",
+    "icon": "qp-icon-ClusteredIndexScan qp-iconpar",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[tab1].[id_time].[c1]",
+     "Cost: 8%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 16462427",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 52.7414 (8%)",
+     "Estimated I/O Cost = 48.2142",
+     "Estimated CPU Cost = 4.52721",
+     "Estimated Subtree Cost = 52.7414",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 28 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 4",
+     "Output List",
+     "[res_test].[dbo].[tab1].[c1].id",
+     "[res_test].[dbo].[tab1].[c1].value",
+     "[res_test].[dbo].[tab1].[c1].time",
+     "Object",
+     "[res_test].[dbo].[tab1].[id_time].[c1]"
+    ]
+   },
+   {
+    "id": "2/5",
+    "icon": "qp-icon-RepartitionStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Repartition Streams)",
+     "Cost: 4%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Repartition Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 27.318 (4%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 27.3181",
+     "Estimated Subtree Cost = 338.104",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 35 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Partitioning Type = Hash",
+     "Node ID = 5",
+     "Output List",
+     "[res_test].[dbo].[tab1].[a1].id",
+     "[res_test].[dbo].[tab1].[a1].value",
+     "[res_test].[dbo].[tab1].[a1].time",
+     "[res_test].[dbo].[tab1].[b1].value",
+     "Expr1009"
+    ]
+   },
+   {
+    "id": "2/6",
+    "icon": "qp-icon-HashMatch qp-iconwarn qp-iconpar",
+    "labels": [
+     "Hash Match",
+     "(Right Outer Join)",
+     "Cost: 23%"
+    ],
+    "tooltip": [
+     "Hash Match",
+     "Use each row from the top input to build a hash table, and each row from the bottom input to probe into the hash table, outputting all matching rows.",
+     "Physical Operation = Hash Match",
+     "Logical Operation = Right Outer Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 155.935 (23%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 155.935",
+     "Estimated Subtree Cost = 310.786",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 35 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 6",
+     "Output List",
+     "[res_test].[dbo].[tab1].[a1].id",
+     "[res_test].[dbo].[tab1].[a1].value",
+     "[res_test].[dbo].[tab1].[a1].time",
+     "[res_test].[dbo].[tab1].[b1].value",
+     "Expr1009",
+     "Warnings",
+     "Operator used tempdb to spill data during execution with spill level 1 and 8 spilled thread(s)",
+     "Hash wrote 19320 pages to and read 19320 pages from tempdb with granted memory 997376KB and used memory 996664KB."
+    ]
+   },
+   {
+    "id": "2/7",
+    "icon": "qp-icon-RepartitionStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Repartition Streams)",
+     "Cost: 3%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Repartition Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 21.3546 (3%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 21.3545",
+     "Estimated Subtree Cost = 74.096",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 28 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Partitioning Type = Hash",
+     "Node ID = 7",
+     "Output List",
+     "[res_test].[dbo].[tab1].[b1].id",
+     "[res_test].[dbo].[tab1].[b1].value",
+     "[res_test].[dbo].[tab1].[b1].time"
+    ]
+   },
+   {
+    "id": "2/8",
+    "icon": "qp-icon-ClusteredIndexScan qp-iconpar",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[tab1].[id_time].[b1]",
+     "Cost: 8%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 16462427",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 52.7414 (8%)",
+     "Estimated I/O Cost = 48.2142",
+     "Estimated CPU Cost = 4.52721",
+     "Estimated Subtree Cost = 52.7414",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 28 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 8",
+     "Output List",
+     "[res_test].[dbo].[tab1].[b1].id",
+     "[res_test].[dbo].[tab1].[b1].value",
+     "[res_test].[dbo].[tab1].[b1].time",
+     "Object",
+     "[res_test].[dbo].[tab1].[id_time].[b1]"
+    ]
+   },
+   {
+    "id": "2/9",
+    "icon": "qp-icon-RepartitionStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Repartition Streams)",
+     "Cost: 4%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Repartition Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 27.602 (4%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 27.602",
+     "Estimated Subtree Cost = 80.755",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 36 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Partitioning Type = Hash",
+     "Node ID = 9",
+     "Output List",
+     "[res_test].[dbo].[tab1].[a1].id",
+     "[res_test].[dbo].[tab1].[a1].value",
+     "[res_test].[dbo].[tab1].[a1].time",
+     "Expr1009",
+     "Expr1010"
+    ]
+   },
+   {
+    "id": "2/10",
+    "icon": "qp-icon-ComputeScalar qp-iconpar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.4116 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.411561",
+     "Estimated Subtree Cost = 53.153",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 36 B",
+     "Node ID = 10",
+     "Output List",
+     "[res_test].[dbo].[tab1].[a1].id",
+     "[res_test].[dbo].[tab1].[a1].value",
+     "[res_test].[dbo].[tab1].[a1].time",
+     "Expr1009",
+     "Expr1010"
+    ]
+   },
+   {
+    "id": "2/11",
+    "icon": "qp-icon-ClusteredIndexScan qp-iconpar",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[tab1].[id_time].[a1]",
+     "Cost: 8%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 16462427",
+     "Actual Number of Rows = 16462427",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 52.7414 (8%)",
+     "Estimated I/O Cost = 48.2142",
+     "Estimated CPU Cost = 4.52721",
+     "Estimated Subtree Cost = 52.7414",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 8",
+     "Estimated Number of Rows = 16462400",
+     "Estimated Row Size = 28 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 11",
+     "Output List",
+     "[res_test].[dbo].[tab1].[a1].id",
+     "[res_test].[dbo].[tab1].[a1].value",
+     "[res_test].[dbo].[tab1].[a1].time",
+     "Object",
+     "[res_test].[dbo].[tab1].[id_time].[a1]"
+    ]
+   }
+  ],
+  "arrows": [
+   "2/0",
+   "2/1",
+   "2/2",
+   "2/3",
+   "2/5",
+   "2/4",
+   "2/6",
+   "2/7",
+   "2/9",
+   "2/8",
+   "2/10",
+   "2/11"
+  ]
+ },
+ "index_spool.sqlplan": {
+  "headers": [
+   "SELECT *\r\n  FROM Pedido Ped1\r\n  WHERE Ped1.Valor > (\r\n  SELECT AVG(Ped2.Valor)\r\n    FROM Pedido AS Ped2\r\n    WHERE Ped2.Data < Ped1.Data)"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 40 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.291836",
+     "Degree of Parallelism = 1",
+     "Estimated Number of Rows = 180",
+     "Statement",
+     "SELECT *\r\n  FROM Pedido Ped1\r\n  WHERE Ped1.Valor > (\r\n  SELECT AVG(Ped2.Valor)\r\n    FROM Pedido AS Ped2\r\n    WHERE Ped2.Data < Ped1.Data)"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-Filter",
+    "labels": [
+     "Filter",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Filter",
+     "",
+     "Physical Operation = Filter",
+     "Logical Operation = Filter",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 324",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.000288 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.000288",
+     "Estimated Subtree Cost = 0.291836",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 180",
+     "Estimated Row Size = 53 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[Test].[dbo].[Pedido].[Ped1].ID",
+     "[Test].[dbo].[Pedido].[Ped1].Cliente",
+     "[Test].[dbo].[Pedido].[Ped1].Vendedor",
+     "[Test].[dbo].[Pedido].[Ped1].Quantidade",
+     "[Test].[dbo].[Pedido].[Ped1].Valor",
+     "[Test].[dbo].[Pedido].[Ped1].Data",
+     "Predicate",
+     "[Test].[dbo].[Pedido].[Valor] as [Ped1].[Valor]>[Expr1004]"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-NestedLoops",
+    "labels": [
+     "Nested Loops",
+     "(Inner Join)",
+     "Cost: 1%"
+    ],
+    "tooltip": [
+     "Nested Loops",
+     "For each row in the top (outer) input, scan the bottom (inner) input, and output matching rows.",
+     "Physical Operation = Nested Loops",
+     "Logical Operation = Inner Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 600",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0025078 (1%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.002508",
+     "Estimated Subtree Cost = 0.291548",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 600",
+     "Estimated Row Size = 70 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Output List",
+     "[Test].[dbo].[Pedido].[Ped1].ID",
+     "[Test].[dbo].[Pedido].[Ped1].Cliente",
+     "[Test].[dbo].[Pedido].[Ped1].Vendedor",
+     "[Test].[dbo].[Pedido].[Ped1].Quantidade",
+     "[Test].[dbo].[Pedido].[Ped1].Valor",
+     "[Test].[dbo].[Pedido].[Ped1].Data",
+     "Expr1004",
+     "Outer References",
+     "[Test].[dbo].[Pedido].[Ped1].Data"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[Pedido].[ix].[Ped1]",
+     "Cost: 2%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 600",
+     "Actual Number of Rows = 600",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0061642 (2%)",
+     "Estimated I/O Cost = 0.0053472",
+     "Estimated CPU Cost = 0.000817",
+     "Estimated Subtree Cost = 0.0061642",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 600",
+     "Estimated Number of Rows = 600",
+     "Estimated Row Size = 53 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 2",
+     "Output List",
+     "[Test].[dbo].[Pedido].[Ped1].ID",
+     "[Test].[dbo].[Pedido].[Ped1].Cliente",
+     "[Test].[dbo].[Pedido].[Ped1].Vendedor",
+     "[Test].[dbo].[Pedido].[Ped1].Quantidade",
+     "[Test].[dbo].[Pedido].[Ped1].Valor",
+     "[Test].[dbo].[Pedido].[Ped1].Data",
+     "Object",
+     "[Test].[dbo].[Pedido].[ix].[Ped1]"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-IndexSpool",
+    "labels": [
+     "Index Spool",
+     "(Lazy Spool)",
+     "Cost: 54%"
+    ],
+    "tooltip": [
+     "Index Spool",
+     "Reformats the data from the input into a temporary index, which is then used for seeking with the supplied seek predicate.",
+     "Physical Operation = Index Spool",
+     "Logical Operation = Lazy Spool",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Number of Rows Read = 1050",
+     "Actual Number of Rows = 600",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.158135 (54%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0002584",
+     "Estimated Subtree Cost = 0.282876",
+     "Estimated Number of Executions = 597",
+     "Number of Executions = 600",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 24 B",
+     "Actual Rebinds = 600",
+     "Actual Rewinds = 0",
+     "Node ID = 3",
+     "Output List",
+     "Expr1004"
+    ]
+   },
+   {
+    "id": "1/4",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0",
+     "Estimated Subtree Cost = 0.124741",
+     "Estimated Number of Executions = 151",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 24 B",
+     "Node ID = 4",
+     "Output List",
+     "Expr1004"
+    ]
+   },
+   {
+    "id": "1/5",
+    "icon": "qp-icon-StreamAggregate",
+    "labels": [
+     "Stream Aggregate",
+     "(Aggregate)",
+     "Cost: 6%"
+    ],
+    "tooltip": [
+     "Stream Aggregate",
+     "Compute summary values for groups of rows in a suitably sorted stream.",
+     "Physical Operation = Stream Aggregate",
+     "Logical Operation = Aggregate",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 150",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.016383 (6%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0001085",
+     "Estimated Subtree Cost = 0.124741",
+     "Estimated Number of Executions = 151",
+     "Number of Executions = 150",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 24 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 5",
+     "Output List",
+     "Expr1010",
+     "Expr1011"
+    ]
+   },
+   {
+    "id": "1/6",
+    "icon": "qp-icon-IndexSpool",
+    "labels": [
+     "Index Spool",
+     "(Eager Spool)",
+     "Cost: 35%"
+    ],
+    "tooltip": [
+     "Index Spool",
+     "Reformats the data from the input into a temporary index, which is then used for seeking with the supplied seek predicate.",
+     "Physical Operation = Index Spool",
+     "Logical Operation = Eager Spool",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Number of Rows Read = 44700",
+     "Actual Number of Rows = 44700",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.1021938 (35%)",
+     "Estimated I/O Cost = 0.0266385",
+     "Estimated CPU Cost = 0.001055",
+     "Estimated Subtree Cost = 0.108358",
+     "Estimated Number of Executions = 151",
+     "Number of Executions = 150",
+     "Estimated Number of Rows = 180",
+     "Estimated Row Size = 16 B",
+     "Actual Rebinds = 1",
+     "Actual Rewinds = 149",
+     "Node ID = 6",
+     "Output List",
+     "[Test].[dbo].[Pedido].[Ped2].Valor"
+    ]
+   },
+   {
+    "id": "1/7",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[Pedido].[ix].[Ped2]",
+     "Cost: 2%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 600",
+     "Actual Number of Rows = 600",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0061642 (2%)",
+     "Estimated I/O Cost = 0.0053472",
+     "Estimated CPU Cost = 0.000817",
+     "Estimated Subtree Cost = 0.0061642",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 600",
+     "Estimated Number of Rows = 600",
+     "Estimated Row Size = 24 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 7",
+     "Output List",
+     "[Test].[dbo].[Pedido].[Ped2].Valor",
+     "[Test].[dbo].[Pedido].[Ped2].Data",
+     "Object",
+     "[Test].[dbo].[Pedido].[ix].[Ped2]"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/2",
+   "1/3",
+   "1/4",
+   "1/5",
+   "1/6",
+   "1/7"
+  ]
+ },
+ "issue7.sqlplan": {
+  "headers": [
+   "CREATE PROCEDURE Cadastre.OwnerPersonProcess\r\nAS\r\n------------------------------------------------------ Zakladne zmazanie dat pred spustenim celeho procesu \r\nBEGIN\r\n  RAISERROR ('LOG : Table OwnerPersonDictionaryTemp is Truncating', 10,1) with nowait\r\n  ",
+   "TRUNCATE TABLE [Cadastre].[OwnerPersonDictionaryTemp]\r\n  ",
+   "RAISERROR ('LOG : Index ix_Multiword has been disabled', 10,1) with nowait\r\n  ",
+   "ALTER INDEX ix_Multiword ON Cadastre.OwnerPersonParsed DISABLE",
+   ";\r\n  RAISERROR ('LOG : Cadastre.OwnerPersonParsed is going set Multiword to NULL', 10,1) with nowait\r\n  ",
+   "UPDATE Cadastre.OwnerPersonParsed SET Multiword = NULL WHERE Multiword IS NOT NULL",
+   "\r\n  RAISERROR ('LOG : Index ix_Multiword is going to REBUILD', 10,1) with nowait\r\n  ",
+   "ALTER INDEX ix_Multiword ON Cadastre.OwnerPersonParsed REBUILD",
+   ";\r\n  RAISERROR ('LOG : Update Multiword by parameteres', 10,1) with nowait\r\n  ",
+   "DECLARE @MapMIN INT = (SELECT ISNULL(MAX(RowId), 0) FROM Cadastre.OwnerPersonDictionaryMap)",
+   "\r\n  DECLARE @ParsedMAX INT = (SELECT MAX(RowId) FROM Cadastre.OwnerPersonParsed)",
+   ";\r\n  UPDATE Cadastre.OwnerPersonParsed SET Multiword = 1 WHERE\r\n  (Surname COLLATE SQL_Latin1_General_CP1253_CI_AI LIKE '%[^a-Z0-9Ăź]%' COLLATE SQL_Latin1_General_CP1253_CI_AI OR \r\n  (Surname IS NULL AND BirthName IS NOT NULL) OR \r\n  (Surname IS NOT NULL AND BirthName IS NOT NULL AND Surname != BirthName) OR\r\n  (BirthName COLLATE SQL_Latin1_General_CP1253_CI_AI LIKE '%[^a-Z0-9Ăź]%' COLLATE SQL_Latin1_General_CP1253_CI_AI AND Surname IS NULL))\r\n  AND (RowId >= @MapMIN AND RowId <= @ParsedMAX)",
+   ";\r\nEND;\r\n------------------------------------------------------ BIRTHNAME\r\n--- Parsovanie viac slovnych priezvisk do medzitabulky OwnerPersonDictionaryTemp\r\nBEGIN\r\nDECLARE @RowId INT = 0\r\n",
+   "DECLARE @SurnameVar VARCHAR(150)\r\n    PRINT N'Pusta sa proces spracovania ';\r\n",
+   "WHILE (1 = 1)",
+   "END;\r\nEND;\r\n\r\nBEGIN\r\n--- parsovanie z tempu kde sa data dostali z predchadzajuceho procesu vyssie\r\n--- ide o spracovanie udajov ktore mali dlhsie ako standardnu dlzku stringu pre priezvisko (zle sparsovane a tak podobne)\r\nDECLARE @ProcessId1 INT = 0\r\n",
+   "DECLARE @RowId1 INT = 0\r\n",
+   "DECLARE @ID1 INT = 0\r\n",
+   "DECLARE @SurnameVar1 VARCHAR(150)\r\n PRINT N'Pusta sa proces parsovania zaznamov z OwnerPersonDictionaryTemp';\r\n",
+   "WHILE (1 = 1)",
+   "END;\r\nEND;\r\n\r\n\r\nBEGIN ----- spracovanie hlavnej davky, ide o data ktore su normalnej velkosti pre klasicke jednoslovne surname\r\nDECLARE @RowId2 INT = 0\r\n",
+   "DECLARE @SurnameVar2 VARCHAR(150)\r\nDECLARE @MapMIN2 INT = (SELECT MAX(RowId) FROM Cadastre.OwnerPersonDictionaryMap)",
+   "\r\nDECLARE @ParsedMAX2 INT = (SELECT MAX(RowId) FROM Cadastre.OwnerPersonParsed)",
+   ";\r\nPRINT N'Pusta sa proces cislo 3';\r\n",
+   "WHILE (1 = 1)"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "RAISERROR"
+    ],
+    "tooltip": [
+     "RAISERROR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "CREATE PROCEDURE Cadastre.OwnerPersonProcess\r\nAS\r\n------------------------------------------------------ Zakladne zmazanie dat pred spustenim celeho procesu \r\nBEGIN\r\n  RAISERROR ('LOG : Table OwnerPersonDictionaryTemp is Truncating', 10,1) with nowait\r\n  "
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "TRUNCATE TABLE"
+    ],
+    "tooltip": [
+     "TRUNCATE TABLE",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "TRUNCATE TABLE [Cadastre].[OwnerPersonDictionaryTemp]\r\n  "
+    ]
+   },
+   {
+    "id": "3/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "RAISERROR"
+    ],
+    "tooltip": [
+     "RAISERROR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "RAISERROR ('LOG : Index ix_Multiword has been disabled', 10,1) with nowait\r\n  "
+    ]
+   },
+   {
+    "id": "4/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ALTER INDEX"
+    ],
+    "tooltip": [
+     "ALTER INDEX",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "ALTER INDEX ix_Multiword ON Cadastre.OwnerPersonParsed DISABLE"
+    ]
+   },
+   {
+    "id": "5/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "RAISERROR"
+    ],
+    "tooltip": [
+     "RAISERROR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     ";\r\n  RAISERROR ('LOG : Cadastre.OwnerPersonParsed is going set Multiword to NULL', 10,1) with nowait\r\n  "
+    ]
+   },
+   {
+    "id": "6/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "UPDATE"
+    ],
+    "tooltip": [
+     "UPDATE",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 251.658",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "UPDATE Cadastre.OwnerPersonParsed SET Multiword = NULL WHERE Multiword IS NOT NULL"
+    ]
+   },
+   {
+    "id": "6/0",
+    "icon": "qp-icon-ClusteredIndexUpdate",
+    "labels": [
+     "Clustered Index Update",
+     "(Update)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Clustered Index Update",
+     "",
+     "Physical Operation = Clustered Index Update",
+     "Logical Operation = Update",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.01 (0%)",
+     "Estimated I/O Cost = 0.01",
+     "Estimated CPU Cost = 0.000001",
+     "Estimated Subtree Cost = 251.658",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 9 B",
+     "Node ID = 0",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]",
+     "Predicate",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[Multiword] = [Expr1002]"
+    ]
+   },
+   {
+    "id": "6/1",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 251.648",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 12 B",
+     "Node ID = 1",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Expr1002"
+    ]
+   },
+   {
+    "id": "6/2",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 251.648",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Top Expression",
+     "(0)"
+    ]
+   },
+   {
+    "id": "6/3",
+    "icon": "qp-icon-GatherStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Gather Streams)",
+     "Cost: 1%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Gather Streams",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 3.465 (1%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0285019",
+     "Estimated Subtree Cost = 251.648",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 3",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId"
+    ]
+   },
+   {
+    "id": "6/4",
+    "icon": "qp-icon-ClusteredIndexScan qp-iconpar",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[OwnerPersonParsed].[PK_OwnerPerson…",
+     "Cost: 99%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 248.183 (99%)",
+     "Estimated I/O Cost = 240.307",
+     "Estimated CPU Cost = 7.87599",
+     "Estimated Subtree Cost = 248.183",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 12 B",
+     "Ordered = True",
+     "Node ID = 4",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]",
+     "Predicate",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[Multiword] IS NOT NULL"
+    ]
+   },
+   {
+    "id": "7/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "RAISERROR"
+    ],
+    "tooltip": [
+     "RAISERROR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n  RAISERROR ('LOG : Index ix_Multiword is going to REBUILD', 10,1) with nowait\r\n  "
+    ]
+   },
+   {
+    "id": "8/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ALTER INDEX"
+    ],
+    "tooltip": [
+     "ALTER INDEX",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "ALTER INDEX ix_Multiword ON Cadastre.OwnerPersonParsed REBUILD"
+    ]
+   },
+   {
+    "id": "9/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "RAISERROR"
+    ],
+    "tooltip": [
+     "RAISERROR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     ";\r\n  RAISERROR ('LOG : Update Multiword by parameteres', 10,1) with nowait\r\n  "
+    ]
+   },
+   {
+    "id": "10/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032843",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "DECLARE @MapMIN INT = (SELECT ISNULL(MAX(RowId), 0) FROM Cadastre.OwnerPersonDictionaryMap)"
+    ]
+   },
+   {
+    "id": "10/0",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032843",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 0",
+     "Output List",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "10/1",
+    "icon": "qp-icon-StreamAggregate",
+    "labels": [
+     "Stream Aggregate",
+     "(Aggregate)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Stream Aggregate",
+     "Compute summary values for groups of rows in a suitably sorted stream.",
+     "Physical Operation = Stream Aggregate",
+     "Logical Operation = Aggregate",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000011 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000011",
+     "Estimated Subtree Cost = 0.0032842",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 1",
+     "Output List",
+     "Expr1003"
+    ]
+   },
+   {
+    "id": "10/2",
+    "icon": "qp-icon-IndexScan",
+    "labels": [
+     "Index Scan (NonClustered)",
+     "[OwnerPersonDictionaryMap].[IX_Dict…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Index Scan (NonClustered)",
+     "",
+     "Physical Operation = Index Scan",
+     "Logical Operation = Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Ordered = False",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryMap].RowId",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryMap].[IX_DictionaryMap_RowId]"
+    ]
+   },
+   {
+    "id": "11/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032844",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "\r\n  DECLARE @ParsedMAX INT = (SELECT MAX(RowId) FROM Cadastre.OwnerPersonParsed)"
+    ]
+   },
+   {
+    "id": "11/0",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032844",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 0",
+     "Output List",
+     "Expr1004"
+    ]
+   },
+   {
+    "id": "11/1",
+    "icon": "qp-icon-StreamAggregate",
+    "labels": [
+     "Stream Aggregate",
+     "(Aggregate)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Stream Aggregate",
+     "Compute summary values for groups of rows in a suitably sorted stream.",
+     "Physical Operation = Stream Aggregate",
+     "Logical Operation = Aggregate",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000011 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000011",
+     "Estimated Subtree Cost = 0.0032843",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 1",
+     "Output List",
+     "Expr1002"
+    ]
+   },
+   {
+    "id": "11/2",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032832",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "11/3",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[OwnerPersonParsed].[PK_OwnerPerson…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 240.307",
+     "Estimated CPU Cost = 31.504",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Ordered = True",
+     "Node ID = 3",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]"
+    ]
+   },
+   {
+    "id": "12/",
+    "icon": "qp-icon-Statement qp-iconwarn",
+    "labels": [
+     "UPDATE"
+    ],
+    "tooltip": [
+     "UPDATE",
+     "",
+     "Cached plan size = 48 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 114.569",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Statement",
+     ";\r\n  UPDATE Cadastre.OwnerPersonParsed SET Multiword = 1 WHERE\r\n  (Surname COLLATE SQL_Latin1_General_CP1253_CI_AI LIKE '%[^a-Z0-9Ăź]%' COLLATE SQL_Latin1_General_CP1253_CI_AI OR \r\n  (Surname IS NULL AND BirthName IS NOT NULL) OR \r\n  (Surname IS NOT NULL AND BirthName IS NOT NULL AND Surname != BirthName) OR\r\n  (BirthName COLLATE SQL_Latin1_General_CP1253_CI_AI LIKE '%[^a-Z0-9Ăź]%' COLLATE SQL_Latin1_General_CP1253_CI_AI AND Surname IS NULL))\r\n  AND (RowId >= @MapMIN AND RowId <= @ParsedMAX)",
+     "Warnings",
+     "Type conversion in expression (CONVERT(varchar(150),[mcLive].[Cadastre].[OwnerPersonParsed].[Surname],0)) may affect \"Cardinality Estimate\" in query plan choice.",
+     "Type conversion in expression (CONVERT(varchar(150),[mcLive].[Cadastre].[OwnerPersonParsed].[BirthName],0)) may affect \"Cardinality Estimate\" in query plan choice."
+    ]
+   },
+   {
+    "id": "12/1",
+    "icon": "qp-icon-ClusteredIndexUpdate",
+    "labels": [
+     "Clustered Index Update",
+     "(Update)",
+     "Cost: 73%"
+    ],
+    "tooltip": [
+     "Clustered Index Update",
+     "",
+     "Physical Operation = Clustered Index Update",
+     "Logical Operation = Update",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 83.8404 (73%)",
+     "Estimated I/O Cost = 82.7592",
+     "Estimated CPU Cost = 1.08127",
+     "Estimated Subtree Cost = 114.569",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Estimated Row Size = 9 B",
+     "Node ID = 1",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[ix_Multiword]",
+     "Predicate",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[Multiword] = [Expr1002]"
+    ]
+   },
+   {
+    "id": "12/2",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.108127",
+     "Estimated Subtree Cost = 30.7286",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Estimated Row Size = 16 B",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Expr1002",
+     "Expr1016"
+    ]
+   },
+   {
+    "id": "12/3",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.1081 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.108127",
+     "Estimated Subtree Cost = 30.7286",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Estimated Row Size = 16 B",
+     "Node ID = 3",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Expr1002",
+     "Expr1016"
+    ]
+   },
+   {
+    "id": "12/4",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.1082 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.108127",
+     "Estimated Subtree Cost = 30.6205",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Estimated Row Size = 12 B",
+     "Node ID = 4",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Multiword",
+     "Expr1002",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "12/5",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.1081 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.108127",
+     "Estimated Subtree Cost = 30.5123",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Estimated Row Size = 12 B",
+     "Node ID = 5",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Multiword",
+     "Expr1005",
+     "Top Expression",
+     "(0)"
+    ]
+   },
+   {
+    "id": "12/6",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0959 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0958986",
+     "Estimated Subtree Cost = 30.4042",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1.08127e+006",
+     "Estimated Row Size = 12 B",
+     "Node ID = 6",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Multiword",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "12/7",
+    "icon": "qp-icon-GatherStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Gather Streams)",
+     "Cost: 7%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Gather Streams",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 7.9696 (7%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 5.40494",
+     "Estimated Subtree Cost = 30.3083",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 958986",
+     "Estimated Row Size = 12 B",
+     "Node ID = 7",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Multiword"
+    ]
+   },
+   {
+    "id": "12/8",
+    "icon": "qp-icon-ClusteredIndexSeek qp-iconpar",
+    "labels": [
+     "Clustered Index Seek (Clustered)",
+     "[OwnerPersonParsed].[PK_OwnerPerson…",
+     "Cost: 19%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek (Clustered)",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 22.3387 (19%)",
+     "Estimated I/O Cost = 21.6298",
+     "Estimated CPU Cost = 0.708875",
+     "Estimated Subtree Cost = 22.3387",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 958986",
+     "Estimated Row Size = 29 B",
+     "Ordered = True",
+     "Node ID = 8",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Surname",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].BirthName",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Multiword",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]",
+     "Seek Predicates",
+     "Seek Keys[1]: Start: [mcLive].[Cadastre].[OwnerPersonParsed].RowId >= Scalar Operator([@MapMIN]), End: [mcLive].[Cadastre].[OwnerPersonParsed].RowId <= Scalar Operator([@ParsedMAX])",
+     "Predicate",
+     "CONVERT(varchar(150),[mcLive].[Cadastre].[OwnerPersonParsed].[Surname],0) like '%[^a-Z0-9?]%' OR [mcLive].[Cadastre].[OwnerPersonParsed].[Surname] IS NULL AND [mcLive].[Cadastre].[OwnerPersonParsed].[BirthName] IS NOT NULL OR [mcLive].[Cadastre].[OwnerPersonParsed].[Surname]<>[mcLive].[Cadastre].[OwnerPersonParsed].[BirthName] AND [mcLive].[Cadastre].[OwnerPersonParsed].[Surname] IS NOT NULL AND [mcLive].[Cadastre].[OwnerPersonParsed].[BirthName] IS NOT NULL OR CONVERT(varchar(150),[mcLive].[Cadastre].[OwnerPersonParsed].[BirthName],0) like '%[^a-Z0-9?]%' AND [mcLive].[Cadastre].[OwnerPersonParsed].[Surname] IS NULL"
+    ]
+   },
+   {
+    "id": "13/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ASSIGN"
+    ],
+    "tooltip": [
+     "ASSIGN",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     ";\r\nEND;\r\n------------------------------------------------------ BIRTHNAME\r\n--- Parsovanie viac slovnych priezvisk do medzitabulky OwnerPersonDictionaryTemp\r\nBEGIN\r\nDECLARE @RowId INT = 0\r\n"
+    ]
+   },
+   {
+    "id": "14/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "PRINT"
+    ],
+    "tooltip": [
+     "PRINT",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DECLARE @SurnameVar VARCHAR(150)\r\n    PRINT N'Pusta sa proces spracovania ';\r\n"
+    ]
+   },
+   {
+    "id": "15/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "WHILE (1 = 1)"
+    ]
+   },
+   {
+    "id": "16/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 24 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032833",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     " \r\nBEGIN\r\n   SELECT TOP 1 @RowId =RowId,  @SurnameVar = (CASE WHEN Surname IS NULL AND BirthName IS NOT NULL THEN BirthName \r\n   WHEN Surname = BirthName THEN Surname\r\n   WHEN BirthName IS NOT NULL THEN Surname + ' ' + BirthName\r\n   ELSE Surname END) FROM Cadastre.OwnerPersonParsed WHERE \r\n   RowId > @RowId AND Multiword = 1 ORDER BY RowId ASC"
+    ]
+   },
+   {
+    "id": "16/0",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032833",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 90 B",
+     "Node ID = 0",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Expr1003",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "16/1",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.318442",
+     "Estimated Subtree Cost = 0.0032832",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 90 B",
+     "Node ID = 1",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Expr1003"
+    ]
+   },
+   {
+    "id": "16/2",
+    "icon": "qp-icon-IndexSeek",
+    "labels": [
+     "Index Seek (NonClustered)",
+     "[OwnerPersonParsed].[ix_Multiword]",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Index Seek (NonClustered)",
+     "Scan a particular range of rows from a nonclustered index.",
+     "Physical Operation = Index Seek",
+     "Logical Operation = Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 3.72164",
+     "Estimated CPU Cost = 3.50301",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 167 B",
+     "Ordered = True",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Surname",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].BirthName",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[ix_Multiword]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [mcLive].[Cadastre].[OwnerPersonParsed].Multiword = Scalar Operator((1)), Start: [mcLive].[Cadastre].[OwnerPersonParsed].RowId > Scalar Operator([@RowId])"
+    ]
+   },
+   {
+    "id": "17/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n   IF @@ROWCOUNT = 0"
+    ]
+   },
+   {
+    "id": "18/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "GOTO"
+    ],
+    "tooltip": [
+     "GOTO",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     " BREAK;\r\n   "
+    ]
+   },
+   {
+    "id": "19/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "EXECUTE PROC"
+    ],
+    "tooltip": [
+     "EXECUTE PROC",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "EXEC [Cadastre].[WordsParser] @RowID = @RowId, @Surname = @SurnameVar\r\n"
+    ]
+   },
+   {
+    "id": "20/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ASSIGN"
+    ],
+    "tooltip": [
+     "ASSIGN",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "END;\r\nEND;\r\n\r\nBEGIN\r\n--- parsovanie z tempu kde sa data dostali z predchadzajuceho procesu vyssie\r\n--- ide o spracovanie udajov ktore mali dlhsie ako standardnu dlzku stringu pre priezvisko (zle sparsovane a tak podobne)\r\nDECLARE @ProcessId1 INT = 0\r\n"
+    ]
+   },
+   {
+    "id": "21/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ASSIGN"
+    ],
+    "tooltip": [
+     "ASSIGN",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DECLARE @RowId1 INT = 0\r\n"
+    ]
+   },
+   {
+    "id": "22/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ASSIGN"
+    ],
+    "tooltip": [
+     "ASSIGN",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DECLARE @ID1 INT = 0\r\n"
+    ]
+   },
+   {
+    "id": "23/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "PRINT"
+    ],
+    "tooltip": [
+     "PRINT",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DECLARE @SurnameVar1 VARCHAR(150)\r\n PRINT N'Pusta sa proces parsovania zaznamov z OwnerPersonDictionaryTemp';\r\n"
+    ]
+   },
+   {
+    "id": "24/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "WHILE (1 = 1)"
+    ]
+   },
+   {
+    "id": "25/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032833",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     " \r\nBEGIN  \r\n  SELECT TOP 1 @RowId1 = RowId, @SurnameVar1 = Surname,  @ProcessId1 = Id FROM Cadastre.OwnerPersonDictionaryTemp WHERE Id > @ID1 ORDER BY Id ASC"
+    ]
+   },
+   {
+    "id": "25/0",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032833",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 94 B",
+     "Node ID = 0",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].Id",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].RowId",
+     "Expr1002",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "25/1",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032832",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 94 B",
+     "Node ID = 1",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].Id",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].RowId",
+     "Expr1002"
+    ]
+   },
+   {
+    "id": "25/2",
+    "icon": "qp-icon-ClusteredIndexSeek",
+    "labels": [
+     "Clustered Index Seek (Clustered)",
+     "[OwnerPersonDictionaryTemp].[PK_Dic…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek (Clustered)",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 94 B",
+     "Ordered = True",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].Id",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].Surname",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryTemp].[PK_DictionaryTemp_Id]",
+     "Seek Predicates",
+     "Seek Keys[1]: Start: [mcLive].[Cadastre].[OwnerPersonDictionaryTemp].Id > Scalar Operator([@ID1])"
+    ]
+   },
+   {
+    "id": "26/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n  IF @@ROWCOUNT = 0"
+    ]
+   },
+   {
+    "id": "27/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "GOTO"
+    ],
+    "tooltip": [
+     "GOTO",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     " BREAK;\r\n  "
+    ]
+   },
+   {
+    "id": "28/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ASSIGN"
+    ],
+    "tooltip": [
+     "ASSIGN",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "SET @ID1 = @ProcessId1;\r\n  "
+    ]
+   },
+   {
+    "id": "29/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "EXECUTE PROC"
+    ],
+    "tooltip": [
+     "EXECUTE PROC",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "EXEC [Cadastre].[OwnerPersonRunner] @RowID = @RowId1, @Surname = @SurnameVar1, @ID = @ID1\r\n"
+    ]
+   },
+   {
+    "id": "30/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "ASSIGN"
+    ],
+    "tooltip": [
+     "ASSIGN",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "END;\r\nEND;\r\n\r\n\r\nBEGIN ----- spracovanie hlavnej davky, ide o data ktore su normalnej velkosti pre klasicke jednoslovne surname\r\nDECLARE @RowId2 INT = 0\r\n"
+    ]
+   },
+   {
+    "id": "31/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032843",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "DECLARE @SurnameVar2 VARCHAR(150)\r\nDECLARE @MapMIN2 INT = (SELECT MAX(RowId) FROM Cadastre.OwnerPersonDictionaryMap)"
+    ]
+   },
+   {
+    "id": "31/0",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032843",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 0",
+     "Output List",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "31/1",
+    "icon": "qp-icon-StreamAggregate",
+    "labels": [
+     "Stream Aggregate",
+     "(Aggregate)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Stream Aggregate",
+     "Compute summary values for groups of rows in a suitably sorted stream.",
+     "Physical Operation = Stream Aggregate",
+     "Logical Operation = Aggregate",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000011 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000011",
+     "Estimated Subtree Cost = 0.0032842",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 1",
+     "Output List",
+     "Expr1003"
+    ]
+   },
+   {
+    "id": "31/2",
+    "icon": "qp-icon-IndexScan",
+    "labels": [
+     "Index Scan (NonClustered)",
+     "[OwnerPersonDictionaryMap].[IX_Dict…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Index Scan (NonClustered)",
+     "",
+     "Physical Operation = Index Scan",
+     "Logical Operation = Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Ordered = False",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryMap].RowId",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonDictionaryMap].[IX_DictionaryMap_RowId]"
+    ]
+   },
+   {
+    "id": "32/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032844",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "\r\nDECLARE @ParsedMAX2 INT = (SELECT MAX(RowId) FROM Cadastre.OwnerPersonParsed)"
+    ]
+   },
+   {
+    "id": "32/0",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032844",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 0",
+     "Output List",
+     "Expr1004"
+    ]
+   },
+   {
+    "id": "32/1",
+    "icon": "qp-icon-StreamAggregate",
+    "labels": [
+     "Stream Aggregate",
+     "(Aggregate)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Stream Aggregate",
+     "Compute summary values for groups of rows in a suitably sorted stream.",
+     "Physical Operation = Stream Aggregate",
+     "Logical Operation = Aggregate",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000011 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000011",
+     "Estimated Subtree Cost = 0.0032843",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 1",
+     "Output List",
+     "Expr1002"
+    ]
+   },
+   {
+    "id": "32/2",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032832",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 2",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "32/3",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[OwnerPersonParsed].[PK_OwnerPerson…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 240.307",
+     "Estimated CPU Cost = 31.504",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Ordered = True",
+     "Node ID = 3",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]"
+    ]
+   },
+   {
+    "id": "33/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "PRINT"
+    ],
+    "tooltip": [
+     "PRINT",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     ";\r\nPRINT N'Pusta sa proces cislo 3';\r\n"
+    ]
+   },
+   {
+    "id": "34/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "WHILE (1 = 1)"
+    ]
+   },
+   {
+    "id": "35/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0033059",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     " \r\nBEGIN  \r\n  SELECT TOP 1 @RowId2 = RowId, @SurnameVar2 = Surname FROM Cadastre.OwnerPersonParsed WHERE (RowId >= @MapMIN2 AND RowId <= @ParsedMAX2) AND\r\n    RowId > @RowId2 AND Multiword IS NULL ORDER BY RowId ASC"
+    ]
+   },
+   {
+    "id": "35/0",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000007 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0033059",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 90 B",
+     "Node ID = 0",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Surname",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "35/1",
+    "icon": "qp-icon-ClusteredIndexSeek",
+    "labels": [
+     "Clustered Index Seek (Clustered)",
+     "[OwnerPersonParsed].[PK_OwnerPerson…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek (Clustered)",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0033052 (100%)",
+     "Estimated I/O Cost = 21.6298",
+     "Estimated CPU Cost = 2.8355",
+     "Estimated Subtree Cost = 0.0033052",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 91 B",
+     "Ordered = True",
+     "Node ID = 1",
+     "Output List",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].RowId",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Surname",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].Multiword",
+     "Object",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[PK_OwnerPersonParsed]",
+     "Seek Predicates",
+     "Seek Keys[1]: Start: [mcLive].[Cadastre].[OwnerPersonParsed].RowId >= Scalar Operator([@MapMIN2]), End: [mcLive].[Cadastre].[OwnerPersonParsed].RowId <= Scalar Operator([@ParsedMAX2])",
+     "Predicate",
+     "[mcLive].[Cadastre].[OwnerPersonParsed].[RowId]>[@RowId2] AND [mcLive].[Cadastre].[OwnerPersonParsed].[Multiword] IS NULL"
+    ]
+   },
+   {
+    "id": "36/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n IF @@ROWCOUNT = 0"
+    ]
+   },
+   {
+    "id": "37/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "GOTO"
+    ],
+    "tooltip": [
+     "GOTO",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     " BREAK;\r\n  "
+    ]
+   },
+   {
+    "id": "38/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "EXECUTE PROC"
+    ],
+    "tooltip": [
+     "EXECUTE PROC",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "EXEC [Cadastre].[OwnerPersonRunner] @RowID = @RowId2, @Surname = @SurnameVar2, @ID = null\r\n"
+    ]
+   }
+  ],
+  "arrows": [
+   "6/0",
+   "6/1",
+   "6/2",
+   "6/3",
+   "6/4",
+   "10/0",
+   "10/1",
+   "10/2",
+   "11/0",
+   "11/1",
+   "11/2",
+   "11/3",
+   "12/1",
+   "12/2",
+   "12/3",
+   "12/4",
+   "12/5",
+   "12/6",
+   "12/7",
+   "12/8",
+   "16/",
+   "17/",
+   "19/",
+   "16/0",
+   "16/1",
+   "16/2",
+   "18/",
+   "25/",
+   "26/",
+   "28/",
+   "29/",
+   "25/0",
+   "25/1",
+   "25/2",
+   "27/",
+   "31/0",
+   "31/1",
+   "31/2",
+   "32/0",
+   "32/1",
+   "32/2",
+   "32/3",
+   "35/",
+   "36/",
+   "38/",
+   "35/0",
+   "35/1",
+   "37/"
+  ]
+ },
+ "KeyLookup.sqlplan": {
+  "headers": [
+   "SELECT *\r\nFROM dbo.Users\r\nWHERE DisplayName LIKE 'Brent%'"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 40 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 4.62511",
+     "Degree of Parallelism = 1",
+     "Memory Grant = 1024",
+     "Estimated Number of Rows = 1416.87",
+     "Statement",
+     "SELECT *\r\nFROM dbo.Users\r\nWHERE DisplayName LIKE 'Brent%'"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-NestedLoops",
+    "labels": [
+     "Nested Loops",
+     "(Inner Join)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Nested Loops",
+     "For each row in the top (outer) input, scan the bottom (inner) input, and output matching rows.",
+     "Physical Operation = Nested Loops",
+     "Logical Operation = Inner Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 858",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0071757 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0059225",
+     "Estimated Subtree Cost = 4.62511",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1416.87",
+     "Estimated Row Size = 4468 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[StackOverflow].[dbo].[Users].Id",
+     "[StackOverflow].[dbo].[Users].AboutMe",
+     "[StackOverflow].[dbo].[Users].Age",
+     "[StackOverflow].[dbo].[Users].CreationDate",
+     "[StackOverflow].[dbo].[Users].DisplayName",
+     "[StackOverflow].[dbo].[Users].DownVotes",
+     "[StackOverflow].[dbo].[Users].EmailHash",
+     "[StackOverflow].[dbo].[Users].LastAccessDate",
+     "[StackOverflow].[dbo].[Users].Location",
+     "[StackOverflow].[dbo].[Users].Reputation",
+     "[StackOverflow].[dbo].[Users].UpVotes",
+     "[StackOverflow].[dbo].[Users].Views",
+     "[StackOverflow].[dbo].[Users].WebsiteUrl",
+     "[StackOverflow].[dbo].[Users].AccountId",
+     "Outer References",
+     "[StackOverflow].[dbo].[Users].Id",
+     "Expr1002"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-IndexSeek",
+    "labels": [
+     "Index Seek (NonClustered)",
+     "[Users].[IX_DisplayName]",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Index Seek (NonClustered)",
+     "Scan a particular range of rows from a nonclustered index.",
+     "Physical Operation = Index Seek",
+     "Logical Operation = Index Seek",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 944",
+     "Actual Number of Rows = 858",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0085443 (0%)",
+     "Estimated I/O Cost = 0.0068287",
+     "Estimated CPU Cost = 0.0017156",
+     "Estimated Subtree Cost = 0.0085443",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1416.87",
+     "Estimated Row Size = 55 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = True",
+     "Node ID = 3",
+     "Output List",
+     "[StackOverflow].[dbo].[Users].Id",
+     "[StackOverflow].[dbo].[Users].DisplayName",
+     "Object",
+     "[StackOverflow].[dbo].[Users].[IX_DisplayName]",
+     "Seek Predicates",
+     "Seek Keys[1]: Start: [StackOverflow].[dbo].[Users].DisplayName >= Scalar Operator(N'Brent'), End: [StackOverflow].[dbo].[Users].DisplayName < Scalar Operator(N'BrenU')",
+     "Predicate",
+     "[StackOverflow].[dbo].[Users].[DisplayName] like N'Brent%'"
+    ]
+   },
+   {
+    "id": "1/5",
+    "icon": "qp-icon-KeyLookup",
+    "labels": [
+     "Key Lookup (Clustered)",
+     "[Users].[PK_Users_Id]",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Key Lookup (Clustered)",
+     "Uses a supplied clustering key to lookup on a table that has a clustered index.",
+     "Physical Operation = Key Lookup",
+     "Logical Operation = Key Lookup",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 858",
+     "Actual Number of Rows = 858",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 4.60939 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 4.60939",
+     "Estimated Number of Executions = 1416.87",
+     "Number of Executions = 858",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 4422 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = True",
+     "Node ID = 5",
+     "Output List",
+     "[StackOverflow].[dbo].[Users].AboutMe",
+     "[StackOverflow].[dbo].[Users].Age",
+     "[StackOverflow].[dbo].[Users].CreationDate",
+     "[StackOverflow].[dbo].[Users].DownVotes",
+     "[StackOverflow].[dbo].[Users].EmailHash",
+     "[StackOverflow].[dbo].[Users].LastAccessDate",
+     "[StackOverflow].[dbo].[Users].Location",
+     "[StackOverflow].[dbo].[Users].Reputation",
+     "[StackOverflow].[dbo].[Users].UpVotes",
+     "[StackOverflow].[dbo].[Users].Views",
+     "[StackOverflow].[dbo].[Users].WebsiteUrl",
+     "[StackOverflow].[dbo].[Users].AccountId",
+     "Object",
+     "[StackOverflow].[dbo].[Users].[PK_Users_Id]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [StackOverflow].[dbo].[Users].Id = Scalar Operator([StackOverflow].[dbo].[Users].[Id])"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/3",
+   "1/5"
+  ]
+ },
+ "rid_lookup.sqlplan": {
+  "headers": [
+   "SELECT * FROM [dbo].[DatabaseLog] WHERE [DatabaseLogID]>=@1 AND [DatabaseLogID]<=@2"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 32 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0112115",
+     "Degree of Parallelism = 1",
+     "Estimated Number of Rows = 3.36364",
+     "Statement",
+     "SELECT * FROM [dbo].[DatabaseLog] WHERE [DatabaseLogID]>=@1 AND [DatabaseLogID]<=@2"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-NestedLoops",
+    "labels": [
+     "Nested Loops",
+     "(Inner Join)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Nested Loops",
+     "For each row in the top (outer) input, scan the bottom (inner) input, and output matching rows.",
+     "Physical Operation = Nested Loops",
+     "Logical Operation = Inner Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 4",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000141 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000141",
+     "Estimated Subtree Cost = 0.0112115",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 3.36364",
+     "Estimated Row Size = 8593 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].DatabaseLogID",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].PostTime",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].DatabaseUser",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].Event",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].Schema",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].Object",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].TSQL",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].XmlEvent",
+     "Outer References",
+     "Bmk1000"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-IndexSeek",
+    "labels": [
+     "Index Seek (NonClustered)",
+     "[DatabaseLog].[PK_DatabaseLog_Datab…",
+     "Cost: 29%"
+    ],
+    "tooltip": [
+     "Index Seek (NonClustered)",
+     "Scan a particular range of rows from a nonclustered index.",
+     "Physical Operation = Index Seek",
+     "Logical Operation = Index Seek",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 4",
+     "Actual Number of Rows = 4",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0032857 (29%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001607",
+     "Estimated Subtree Cost = 0.0032857",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 3.36364",
+     "Estimated Row Size = 19 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = True",
+     "Node ID = 1",
+     "Output List",
+     "Bmk1000",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].DatabaseLogID",
+     "Object",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].[PK_DatabaseLog_DatabaseLogID]",
+     "Seek Predicates",
+     "Seek Keys[1]: Start: [AdventureWorks2012].[dbo].[DatabaseLog].DatabaseLogID >= Scalar Operator((195)), End: [AdventureWorks2012].[dbo].[DatabaseLog].DatabaseLogID <= Scalar Operator((198))"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-KeyLookup",
+    "labels": [
+     "RID Lookup (Heap)",
+     "[DatabaseLog]",
+     "Cost: 71%"
+    ],
+    "tooltip": [
+     "RID Lookup (Heap)",
+     "Uses a supplied clustering key to lookup on a table that has a clustered index.",
+     "Physical Operation = Key Lookup",
+     "Logical Operation = Key Lookup",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 4",
+     "Actual Number of Rows = 4",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0079117 (71%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0079117",
+     "Estimated Number of Executions = 3.36364",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 8589 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = True",
+     "Node ID = 3",
+     "Output List",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].PostTime",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].DatabaseUser",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].Event",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].Schema",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].Object",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].TSQL",
+     "[AdventureWorks2012].[dbo].[DatabaseLog].XmlEvent",
+     "Object",
+     "[AdventureWorks2012].[dbo].[DatabaseLog]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: Bmk1000 = Scalar Operator([Bmk1000])"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/3"
+  ]
+ },
+ "spilltotempdb.sqlplan": {
+  "headers": [
+   "insert [dbo].[FactInternetSales_Spill] select * from [dbo].[FactInternetSales_Spill]"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "INSERT"
+    ],
+    "tooltip": [
+     "INSERT",
+     "",
+     "Cached plan size = 48 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 2299.4",
+     "Degree of Parallelism = 4",
+     "Memory Grant = 413792",
+     "Estimated Number of Rows = 7368560",
+     "Statement",
+     "insert [dbo].[FactInternetSales_Spill] select * from [dbo].[FactInternetSales_Spill]"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-GatherStreams qp-iconpar",
+    "labels": [
+     "Parallelism",
+     "(Gather Streams)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Parallelism",
+     "An operation involving parallelism.",
+     "Physical Operation = Parallelism",
+     "Logical Operation = Gather Streams",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 4.64 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 4.64306",
+     "Estimated Subtree Cost = 2299.4",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 7368560",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 0"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-IndexInsert qp-iconpar",
+    "labels": [
+     "Index Insert",
+     "(Insert)",
+     "Cost: 29%"
+    ],
+    "tooltip": [
+     "Index Insert",
+     "",
+     "Physical Operation = Index Insert",
+     "Logical Operation = Insert",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 672.22 (29%)",
+     "Estimated I/O Cost = 668.535",
+     "Estimated CPU Cost = 3.68428",
+     "Estimated Subtree Cost = 2294.76",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 7368560",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Object",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].[PK_FactInternetSales_SalesOrderNumber_SalesOrderLineNumber_Spill]"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-Sort qp-iconwarn qp-iconpar",
+    "labels": [
+     "Sort",
+     "Cost: 62%"
+    ],
+    "tooltip": [
+     "Sort",
+     "Sort the input.",
+     "Physical Operation = Sort",
+     "Logical Operation = Sort",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 7368556",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 1434.471 (62%)",
+     "Estimated I/O Cost = 1296.55",
+     "Estimated CPU Cost = 137.919",
+     "Estimated Subtree Cost = 1622.54",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows = 7368560",
+     "Estimated Row Size = 220 B",
+     "Actual Rebinds = 4",
+     "Actual Rewinds = 0",
+     "Node ID = 2",
+     "Output List",
+     "RowRefSrc1006",
+     "Order By",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesOrderNumber Ascending",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesOrderLineNumber Ascending",
+     "Warnings",
+     "Operator used tempdb to spill data during execution with spill level 2 and 4 spilled thread(s)",
+     "Sort wrote 12 pages to and read 175292 pages from tempdb with granted memory 413696KB and used memory 410624KB."
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-TableScan qp-iconwarn qp-iconpar",
+    "labels": [
+     "Table Scan",
+     "[FactInternetSales_Spill]",
+     "Cost: 8%"
+    ],
+    "tooltip": [
+     "Table Scan",
+     "Scan rows from a table.",
+     "Physical Operation = Table Scan",
+     "Logical Operation = Table Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 7368556",
+     "Actual Number of Rows = 7368556",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 188.069 (8%)",
+     "Estimated I/O Cost = 184.017",
+     "Estimated CPU Cost = 4.05275",
+     "Estimated Subtree Cost = 188.069",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 4",
+     "Estimated Number of Rows to be Read = 7368560",
+     "Estimated Number of Rows = 7368560",
+     "Estimated Row Size = 220 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 3",
+     "Output List",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].ProductKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].OrderDateKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].DueDateKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].ShipDateKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].CustomerKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].PromotionKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].CurrencyKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesTerritoryKey",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesOrderNumber",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesOrderLineNumber",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].RevisionNumber",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].OrderQuantity",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].UnitPrice",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].ExtendedAmount",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].UnitPriceDiscountPct",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].DiscountAmount",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].ProductStandardCost",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].TotalProductCost",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesAmount",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].TaxAmt",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].Freight",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].CarrierTrackingNumber",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].CustomerPONumber",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].OrderDate",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].DueDate",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].ShipDate",
+     "Object",
+     "[AdventureWorksDW2017].[dbo].[FactInternetSales_Spill]",
+     "Warnings",
+     "Columns With No Statistics: [AdventureWorksDW2017].[dbo].[FactInternetSales_Spill].SalesOrderNumber"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/2",
+   "1/3"
+  ]
+ },
+ "StmtCond.sqlplan": {
+  "headers": [
+   "IF 1 = 1"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "IF 1 = 1"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "PRINT"
+    ],
+    "tooltip": [
+     "PRINT",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     " PRINT 'aa'"
+    ]
+   }
+  ],
+  "arrows": [
+   "2/"
+  ]
+ },
+ "StmtUseDb.sqlplan": {
+  "headers": [
+   "USE Master"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Catchall",
+    "labels": [
+     "USE DATABASE"
+    ],
+    "tooltip": [
+     "USE DATABASE",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "USE Master"
+    ]
+   }
+  ],
+  "arrows": []
+ },
+ "table_valued_functon.sqlplan": {
+  "headers": [
+   "SET @ProdID =  @myDoc.value('(/Root/ProductDescription/@ProductID)[1]', 'int' )"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement qp-iconwarn",
+    "labels": [
+     "ASSIGN WITH QUERY"
+    ],
+    "tooltip": [
+     "ASSIGN WITH QUERY",
+     "",
+     "Cached plan size = 32 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0050216",
+     "Degree of Parallelism = 1",
+     "Estimated Number of Rows = 1",
+     "Statement",
+     "SET @ProdID =  @myDoc.value('(/Root/ProductDescription/@ProductID)[1]', 'int' )",
+     "Warnings",
+     "Type conversion in expression (CONVERT_IMPLICIT(int,XML Reader with XPath filter.[lvalue],0)) may affect \"Cardinality Estimate\" in query plan choice.",
+     "Type conversion in expression (CONVERT_IMPLICIT(int,XML Reader with XPath filter.[value],0)) may affect \"Cardinality Estimate\" in query plan choice."
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0050216",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Node ID = 0",
+     "Output List",
+     "Expr1006"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-StreamAggregate",
+    "labels": [
+     "Stream Aggregate",
+     "(Aggregate)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Stream Aggregate",
+     "Compute summary values for groups of rows in a suitably sorted stream.",
+     "Physical Operation = Stream Aggregate",
+     "Logical Operation = Aggregate",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000011 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000011",
+     "Estimated Subtree Cost = 0.0050215",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 11 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Output List",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0050204",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 8045 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 2",
+     "Output List",
+     "[XML Reader with XPath filter].value",
+     "[XML Reader with XPath filter].lvalue",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.00002",
+     "Estimated Subtree Cost = 0.0050203",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 8949 B",
+     "Node ID = 3",
+     "Output List",
+     "[XML Reader with XPath filter].id",
+     "[XML Reader with XPath filter].value",
+     "[XML Reader with XPath filter].lvalue",
+     "Expr1004"
+    ]
+   },
+   {
+    "id": "1/4",
+    "icon": "qp-icon-TableValuedFunction",
+    "labels": [
+     "Table-valued function",
+     "[XML Reader with XPath filter]",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Table-valued function",
+     "",
+     "Physical Operation = Table-valued function",
+     "Logical Operation = Table-valued function",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0050202 (100%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 1.004",
+     "Estimated Subtree Cost = 0.0050202",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 8497 B",
+     "Actual Rebinds = 1",
+     "Actual Rewinds = 0",
+     "Node ID = 4",
+     "Output List",
+     "[XML Reader with XPath filter].id",
+     "[XML Reader with XPath filter].value",
+     "[XML Reader with XPath filter].lvalue",
+     "Object",
+     "[XML Reader with XPath filter]"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1",
+   "1/2",
+   "1/3",
+   "1/4"
+  ]
+ },
+ "unmatched_index.sqlplan": {
+  "headers": [
+   "SELECT TOP (3000) ID, DATE_INFO\r\n FROM dbo.SAMPLE_TABLE\r\n WHERE ID_1 LIKE @ID_1_2 OR ID_2 LIKE @ID_1_2\r\n ORDER BY DATE_INFO"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement qp-iconwarn",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 24 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0146866",
+     "Degree of Parallelism = 1",
+     "Memory Grant = 1024",
+     "Estimated Number of Rows = 1.56767",
+     "Statement",
+     "SELECT TOP (3000) ID, DATE_INFO\r\n FROM dbo.SAMPLE_TABLE\r\n WHERE ID_1 LIKE @ID_1_2 OR ID_2 LIKE @ID_1_2\r\n ORDER BY DATE_INFO",
+     "Warnings",
+     "Unmatched index: [Test].[dbo].[SAMPLE_TABLE].[IX_SAMPLE_TABLE__ID_2]"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-Sort",
+    "labels": [
+     "Sort",
+     "(TopN Sort)",
+     "Cost: 78%"
+    ],
+    "tooltip": [
+     "Sort",
+     "Sort the input.",
+     "Physical Operation = Sort",
+     "Logical Operation = TopN Sort",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0113881 (78%)",
+     "Estimated I/O Cost = 0.0112613",
+     "Estimated CPU Cost = 0.0001016",
+     "Estimated Subtree Cost = 0.0146866",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1.56767",
+     "Estimated Row Size = 19 B",
+     "Actual Rebinds = 1",
+     "Actual Rewinds = 0",
+     "Node ID = 0",
+     "Output List",
+     "[Test].[dbo].[SAMPLE_TABLE].ID",
+     "[Test].[dbo].[SAMPLE_TABLE].DATE_INFO"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[SAMPLE_TABLE].[PK_SAMPLE_TABLE]",
+     "Cost: 22%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Number of Rows Read = 15",
+     "Actual Number of Rows = 1",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0032985 (22%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001735",
+     "Estimated Subtree Cost = 0.0032985",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 15",
+     "Estimated Number of Rows = 1.56767",
+     "Estimated Row Size = 89 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 1",
+     "Output List",
+     "[Test].[dbo].[SAMPLE_TABLE].ID",
+     "[Test].[dbo].[SAMPLE_TABLE].DATE_INFO",
+     "Object",
+     "[Test].[dbo].[SAMPLE_TABLE].[PK_SAMPLE_TABLE]",
+     "Predicate",
+     "[Test].[dbo].[SAMPLE_TABLE].[ID_1] like [@ID_1_2] OR [Test].[dbo].[SAMPLE_TABLE].[ID_2] like [@ID_1_2]"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/0",
+   "1/1"
+  ]
+ },
+ "Columnstore/columnstore_index_merge.sqlplan": {
+  "headers": [
+   "MERGE INTO T2 AS t\r\nUSING\r\n(\r\n SELECT * FROM T1\r\n) AS s\r\n ON s.ProductKey = t.ProductKey\r\nWHEN MATCHED THEN UPDATE SET\r\n t.DueDateKey = s.DueDateKey\r\nWHEN NOT MATCHED BY TARGET THEN \r\n INSERT (DueDateKey) VALUES (s.DueDateKey);"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "MERGE"
+    ],
+    "tooltip": [
+     "MERGE",
+     "",
+     "Cached plan size = 72 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0384092",
+     "Degree of Parallelism = 1",
+     "Memory Grant = 2080",
+     "Estimated Number of Rows = 2",
+     "Statement",
+     "MERGE INTO T2 AS t\r\nUSING\r\n(\r\n SELECT * FROM T1\r\n) AS s\r\n ON s.ProductKey = t.ProductKey\r\nWHEN MATCHED THEN UPDATE SET\r\n t.DueDateKey = s.DueDateKey\r\nWHEN NOT MATCHED BY TARGET THEN \r\n INSERT (DueDateKey) VALUES (s.DueDateKey);"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-ColumnStoreIndexMerge",
+    "labels": [
+     "Columnstore Index Merge",
+     "(Merge)",
+     "Cost: 44%"
+    ],
+    "tooltip": [
+     "Columnstore Index Merge",
+     "",
+     "Physical Operation = Clustered Index Merge",
+     "Logical Operation = Merge",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0167588 (44%)",
+     "Estimated I/O Cost = 0.0167568",
+     "Estimated CPU Cost = 0.000002",
+     "Estimated Subtree Cost = 0.0384092",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 2",
+     "Estimated Row Size = 9 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 1",
+     "Object",
+     "[Test].[dbo].[T2].[cci_T2].[t]",
+     "Predicate",
+     "[Test].[dbo].[T2].[DueDateKey] as [t].[DueDateKey] = RaiseIfNullUpdate([Test].[dbo].[T2].[DueDateKey] as [t].[DueDateKey]),[Test].[dbo].[T2].[ProductKey] as [t].[ProductKey] = RaiseIfNullUpdate([Test].[dbo].[T2].[ProductKey] as [t].[ProductKey]),[Test].[dbo].[T2].[OrderDateKey] as [t].[OrderDateKey] = RaiseIfNullUpdate([Test].[dbo].[T2].[OrderDateKey] as [t].[OrderDateKey]),[Test].[dbo].[T2].[ShipDateKey] as [t].[ShipDateKey] = RaiseIfNullUpdate([Test].[dbo].[T2].[ShipDateKey] as [t].[ShipDateKey])"
+    ]
+   },
+   {
+    "id": "1/2",
+    "icon": "qp-icon-Sort",
+    "labels": [
+     "Sort",
+     "Cost: 30%"
+    ],
+    "tooltip": [
+     "Sort",
+     "Sort the input.",
+     "Physical Operation = Sort",
+     "Logical Operation = Sort",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0113644 (30%)",
+     "Estimated I/O Cost = 0.0112613",
+     "Estimated CPU Cost = 0.0001032",
+     "Estimated Subtree Cost = 0.0216504",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 2",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 1",
+     "Actual Rewinds = 0",
+     "Node ID = 2",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "OriginalMergeAction1020",
+     "Order By",
+     "Action1007 Ascending",
+     "ColStoreLoc1003 Ascending"
+    ]
+   },
+   {
+    "id": "1/3",
+    "icon": "qp-icon-Split",
+    "labels": [
+     "Split",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Split",
+     "",
+     "Physical Operation = Split",
+     "Logical Operation = Split",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000015 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000015",
+     "Estimated Subtree Cost = 0.010286",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 2",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 3",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "OriginalMergeAction1020"
+    ]
+   },
+   {
+    "id": "1/4",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0102845",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 56 B",
+     "Node ID = 4",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "Expr1008",
+     "Expr1009",
+     "Expr1010",
+     "Expr1011",
+     "OriginalMergeAction1020"
+    ]
+   },
+   {
+    "id": "1/5",
+    "icon": "qp-icon-Assert",
+    "labels": [
+     "Assert",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Assert",
+     "",
+     "Physical Operation = Assert",
+     "Logical Operation = Assert",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000005 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000005",
+     "Estimated Subtree Cost = 0.0102844",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 52 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 5",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "Expr1008",
+     "Expr1009",
+     "Expr1010",
+     "Expr1011",
+     "Predicate",
+     "CASE WHEN [Expr1019]>(1) THEN (0) ELSE NULL END"
+    ]
+   },
+   {
+    "id": "1/6",
+    "icon": "qp-icon-SequenceProject",
+    "labels": [
+     "Sequence Project",
+     "(Compute Scalar)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Sequence Project",
+     "",
+     "Physical Operation = Sequence Project",
+     "Logical Operation = Compute Scalar",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0102839",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 60 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 6",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "Expr1008",
+     "Expr1009",
+     "Expr1010",
+     "Expr1011",
+     "Expr1019"
+    ]
+   },
+   {
+    "id": "1/7",
+    "icon": "qp-icon-Segment",
+    "labels": [
+     "Segment",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Segment",
+     "",
+     "Physical Operation = Segment",
+     "Logical Operation = Segment",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0",
+     "Estimated Subtree Cost = 0.0102838",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 60 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 7",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "Expr1008",
+     "Expr1009",
+     "Expr1010",
+     "Expr1011",
+     "Segment1021"
+    ]
+   },
+   {
+    "id": "1/8",
+    "icon": "qp-icon-ComputeScalar qp-iconbatch",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0",
+     "Estimated Subtree Cost = 0.0102838",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 52 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 8",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "Expr1008",
+     "Expr1009",
+     "Expr1010",
+     "Expr1011"
+    ]
+   },
+   {
+    "id": "1/9",
+    "icon": "qp-icon-Sort qp-iconbatch",
+    "labels": [
+     "Sort",
+     "Cost: 10%"
+    ],
+    "tooltip": [
+     "Sort",
+     "Sort the input.",
+     "Physical Operation = Sort",
+     "Logical Operation = Sort",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0038552 (10%)",
+     "Estimated I/O Cost = 0.0037538",
+     "Estimated CPU Cost = 0.0001",
+     "Estimated Subtree Cost = 0.0102838",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 9",
+     "Output List",
+     "[Test].[dbo].[T1].DueDateKey",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007",
+     "Order By",
+     "ColStoreLoc1003 Ascending"
+    ]
+   },
+   {
+    "id": "1/10",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0064286",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 10",
+     "Output List",
+     "[Test].[dbo].[T1].DueDateKey",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Action1007"
+    ]
+   },
+   {
+    "id": "1/11",
+    "icon": "qp-icon-NestedLoops",
+    "labels": [
+     "Nested Loops",
+     "(Left Outer Join)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Nested Loops",
+     "For each row in the top (outer) input, scan the bottom (inner) input, and output matching rows.",
+     "Physical Operation = Nested Loops",
+     "Logical Operation = Left Outer Join",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0000045 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000042",
+     "Estimated Subtree Cost = 0.0064285",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 39 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Node ID = 11",
+     "Output List",
+     "[Test].[dbo].[T1].DueDateKey",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "TrgPrb1005",
+     "Predicate",
+     "[Test].[dbo].[T1].[ProductKey]=[Test].[dbo].[T2].[ProductKey] as [t].[ProductKey]"
+    ]
+   },
+   {
+    "id": "1/12",
+    "icon": "qp-icon-ColumnStoreIndexScan qp-iconbatch",
+    "labels": [
+     "Columnstore Index Scan (Clustered)",
+     "[T1].[cci_T1]",
+     "Cost: 8%"
+    ],
+    "tooltip": [
+     "Columnstore Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Batch",
+     "Estimated Execution Mode = Batch",
+     "Storage = ColumnStore",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0031408 (8%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0000158",
+     "Estimated Subtree Cost = 0.0031408",
+     "Estimated Number of Executions = 1",
+     "Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 15 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 12",
+     "Output List",
+     "[Test].[dbo].[T1].ProductKey",
+     "[Test].[dbo].[T1].DueDateKey",
+     "Object",
+     "[Test].[dbo].[T1].[cci_T1]"
+    ]
+   },
+   {
+    "id": "1/13",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032832",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 35 B",
+     "Node ID = 13",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "TrgPrb1005"
+    ]
+   },
+   {
+    "id": "1/14",
+    "icon": "qp-icon-ColumnStoreIndexScan",
+    "labels": [
+     "Columnstore Index Scan (Clustered)",
+     "[T2].[cci_T2].[t]",
+     "Cost: 9%"
+    ],
+    "tooltip": [
+     "Columnstore Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Actual Execution Mode = Row",
+     "Estimated Execution Mode = Row",
+     "Storage = ColumnStore",
+     "Actual Number of Rows = 0",
+     "Actual Number of Batches = 0",
+     "Estimated Operator Cost = 0.0032831 (9%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows to be Read = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 31 B",
+     "Actual Rebinds = 0",
+     "Actual Rewinds = 0",
+     "Ordered = False",
+     "Node ID = 14",
+     "Output List",
+     "ColStoreLoc1003",
+     "[Test].[dbo].[T2].[t].ProductKey",
+     "[Test].[dbo].[T2].[t].OrderDateKey",
+     "[Test].[dbo].[T2].[t].DueDateKey",
+     "[Test].[dbo].[T2].[t].ShipDateKey",
+     "Object",
+     "[Test].[dbo].[T2].[cci_T2].[t]"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/1",
+   "1/2",
+   "1/3",
+   "1/4",
+   "1/5",
+   "1/6",
+   "1/7",
+   "1/8",
+   "1/9",
+   "1/10",
+   "1/11",
+   "1/12",
+   "1/13",
+   "1/14"
+  ]
+ },
+ "Cursors/Keyset Cursor.sqlplan": {
+  "headers": [
+   "--Dynamic Cursor for Update\r\nSET NOCOUNT ON\r\n",
+   "DECLARE @Id int\r\nDECLARE @name varchar(50)\r\n DECLARE Dynamic_cur_empupdate CURSOR\r\nDYNAMIC \r\nFOR \r\nSELECT EmpID,EmpName from Employee ORDER BY EmpName",
+   "\r\nOPEN Dynamic_cur_empupdate\r\n",
+   "IF @@CURSOR_ROWS > 0",
+   "END\r\nEND\r\nCLOSE Dynamic_cur_empupdate\r\n",
+   "DEALLOCATE Dynamic_cur_empupdate\r\n",
+   "SET NOCOUNT OFF\r\n",
+   "Select * from Employee"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SET ON/OFF"
+    ],
+    "tooltip": [
+     "SET ON/OFF",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "--Dynamic Cursor for Update\r\nSET NOCOUNT ON\r\n"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-Keyset",
+    "labels": [
+     "Keyset",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Keyset",
+     "Cursor that can see updates made by others, but not inserts.",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DECLARE @Id int\r\nDECLARE @name varchar(50)\r\n DECLARE Dynamic_cur_empupdate CURSOR\r\nDYNAMIC \r\nFOR \r\nSELECT EmpID,EmpName from Employee ORDER BY EmpName"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-PopulateQuery",
+    "labels": [
+     "Population Query",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Population Query",
+     "The query used to populate a cursor's work table when the cursor is opened.",
+     "Cached plan size = 64 KB",
+     "Estimated Operator Cost = 0 (0%)"
+    ]
+   },
+   {
+    "id": "2/0",
+    "icon": "qp-icon-ClusteredIndexInsert",
+    "labels": [
+     "Clustered Index Insert",
+     "(Insert)",
+     "Cost: 41%"
+    ],
+    "tooltip": [
+     "Clustered Index Insert",
+     "",
+     "Physical Operation = Clustered Index Insert",
+     "Logical Operation = Insert",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.010005 (41%)",
+     "Estimated I/O Cost = 0.01",
+     "Estimated CPU Cost = 0.000005",
+     "Estimated Subtree Cost = 0.0246729",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 9 B",
+     "Node ID = 0",
+     "Object",
+     "[tempdb].[CWT_PrimaryKey]",
+     "Predicate",
+     "[CWT].[COLUMN0] = [Northwind].[dbo].[Employee].[EmpID],[CWT].[CHECKSUM1] = [Chk1002],[CWT].[ROWID] = [Expr1005],[CWT].[ROWSTATUS] = [Expr1006]"
+    ]
+   },
+   {
+    "id": "2/1",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000005 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000005",
+     "Estimated Subtree Cost = 0.0146679",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 23 B",
+     "Node ID = 1",
+     "Output List",
+     "Chk1002",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "Expr1005",
+     "Expr1006"
+    ]
+   },
+   {
+    "id": "2/2",
+    "icon": "qp-icon-SequenceProject",
+    "labels": [
+     "Sequence Project",
+     "(Compute Scalar)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Sequence Project",
+     "",
+     "Physical Operation = Sequence Project",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000004 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000004",
+     "Estimated Subtree Cost = 0.0146674",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 19 B",
+     "Node ID = 2",
+     "Output List",
+     "Chk1002",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "Expr1005"
+    ]
+   },
+   {
+    "id": "2/3",
+    "icon": "qp-icon-Segment",
+    "labels": [
+     "Segment",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Segment",
+     "",
+     "Physical Operation = Segment",
+     "Logical Operation = Segment",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.014667",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 19 B",
+     "Node ID = 3",
+     "Output List",
+     "Chk1002",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Segment1007"
+    ]
+   },
+   {
+    "id": "2/4",
+    "icon": "qp-icon-Sort",
+    "labels": [
+     "Sort",
+     "Cost: 46%"
+    ],
+    "tooltip": [
+     "Sort",
+     "Sort the input.",
+     "Physical Operation = Sort",
+     "Logical Operation = Sort",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0113794 (46%)",
+     "Estimated I/O Cost = 0.0112613",
+     "Estimated CPU Cost = 0.0001182",
+     "Estimated Subtree Cost = 0.0146669",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 44 B",
+     "Node ID = 4",
+     "Output List",
+     "Chk1002",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Order By",
+     "[Northwind].[dbo].[Employee].EmpName Ascending"
+    ]
+   },
+   {
+    "id": "2/5",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[Employee].[PK__Employee__AF2DBA790…",
+     "Cost: 13%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032875 (13%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001625",
+     "Estimated Subtree Cost = 0.0032875",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 44 B",
+     "Ordered = False",
+     "Node ID = 5",
+     "Output List",
+     "Chk1002",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Object",
+     "[Northwind].[dbo].[Employee].[PK__Employee__AF2DBA7901F09D04]"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-FetchQuery",
+    "labels": [
+     "Fetch Query",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Fetch Query",
+     "The query used to retrieve rows when a fetch is issued against a cursor.",
+     "Cached plan size = 64 KB",
+     "Estimated Operator Cost = 0 (0%)"
+    ]
+   },
+   {
+    "id": "2/0",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0165768",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 44 B",
+     "Node ID = 0",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Expr1008"
+    ]
+   },
+   {
+    "id": "2/1",
+    "icon": "qp-icon-NestedLoops",
+    "labels": [
+     "Nested Loops",
+     "(Left Outer Join)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Nested Loops",
+     "For each row in the top (outer) input, scan the bottom (inner) input, and output matching rows.",
+     "Physical Operation = Nested Loops",
+     "Logical Operation = Left Outer Join",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000041 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000042",
+     "Estimated Subtree Cost = 0.0165767",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 45 B",
+     "Node ID = 1",
+     "Output List",
+     "[CWT].ROWSTATUS",
+     "IsBaseRow1003",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Outer References",
+     "IsBaseRow1000",
+     "[CWT].ROWID",
+     "Chk1002"
+    ]
+   },
+   {
+    "id": "2/2",
+    "icon": "qp-icon-NestedLoops",
+    "labels": [
+     "Nested Loops",
+     "(Left Outer Join)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Nested Loops",
+     "For each row in the top (outer) input, scan the bottom (inner) input, and output matching rows.",
+     "Physical Operation = Nested Loops",
+     "Logical Operation = Left Outer Join",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000042 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000042",
+     "Estimated Subtree Cost = 0.0065704",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 57 B",
+     "Node ID = 2",
+     "Output List",
+     "IsBaseRow1000",
+     "[CWT].CHECKSUM1",
+     "[CWT].ROWID",
+     "[CWT].ROWSTATUS",
+     "Chk1002",
+     "IsBaseRow1003",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Outer References",
+     "[CWT].COLUMN0"
+    ]
+   },
+   {
+    "id": "2/3",
+    "icon": "qp-icon-ClusteredIndexSeek",
+    "labels": [
+     "Clustered Index Seek",
+     "[CWT_PrimaryKey]",
+     "Cost: 20%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (20%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 24 B",
+     "Ordered = True",
+     "Node ID = 3",
+     "Output List",
+     "IsBaseRow1000",
+     "[CWT].COLUMN0",
+     "[CWT].CHECKSUM1",
+     "[CWT].ROWID",
+     "[CWT].ROWSTATUS",
+     "Object",
+     "[tempdb].[CWT_PrimaryKey]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [CWT].ROWID = Scalar Operator(FETCH_RANGE((0)))"
+    ]
+   },
+   {
+    "id": "2/4",
+    "icon": "qp-icon-ClusteredIndexSeek",
+    "labels": [
+     "Clustered Index Seek (Clustered)",
+     "[Employee].[PK__Employee__AF2DBA790…",
+     "Cost: 20%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek (Clustered)",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (20%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 45 B",
+     "Ordered = True",
+     "Node ID = 4",
+     "Output List",
+     "Chk1002",
+     "IsBaseRow1003",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "Object",
+     "[Northwind].[dbo].[Employee].[PK__Employee__AF2DBA7901F09D04]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [Northwind].[dbo].[Employee].EmpID = Scalar Operator([CWT].[COLUMN0])"
+    ]
+   },
+   {
+    "id": "2/5",
+    "icon": "qp-icon-ClusteredIndexUpdate",
+    "labels": [
+     "Clustered Index Update",
+     "(Update)",
+     "Cost: 60%"
+    ],
+    "tooltip": [
+     "Clustered Index Update",
+     "",
+     "Physical Operation = Clustered Index Update",
+     "Logical Operation = Update",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.010001 (60%)",
+     "Estimated I/O Cost = 0.01",
+     "Estimated CPU Cost = 0.000001",
+     "Estimated Subtree Cost = 0.0100022",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 9 B",
+     "Node ID = 5",
+     "Object",
+     "[tempdb].[CWT_PrimaryKey]",
+     "Predicate",
+     "[CWT_REFRESH].[CHECKSUM1] = [Chk1002]"
+    ]
+   },
+   {
+    "id": "2/6",
+    "icon": "qp-icon-ConstantScan",
+    "labels": [
+     "Constant Scan",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Constant Scan",
+     "",
+     "Physical Operation = Constant Scan",
+     "Logical Operation = Constant Scan",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000012 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000012",
+     "Estimated Subtree Cost = 0.0000012",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 9 B",
+     "Node ID = 6"
+    ]
+   },
+   {
+    "id": "3/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "OPEN CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "OPEN CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\nOPEN Dynamic_cur_empupdate\r\n"
+    ]
+   },
+   {
+    "id": "4/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "IF @@CURSOR_ROWS > 0"
+    ]
+   },
+   {
+    "id": "5/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "FETCH CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "FETCH CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n BEGIN \r\n FETCH NEXT FROM Dynamic_cur_empupdate INTO @Id,@name\r\n "
+    ]
+   },
+   {
+    "id": "6/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "WHILE @@Fetch_status = 0"
+    ]
+   },
+   {
+    "id": "7/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n BEGIN\r\n IF @name='Mohan'"
+    ]
+   },
+   {
+    "id": "8/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "UPDATE CURSOR"
+    ],
+    "tooltip": [
+     "UPDATE CURSOR",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.013293",
+     "Estimated Number of Rows = 5",
+     "Statement",
+     "\r\n Update Employee SET Salary=15000 WHERE CURRENT OF Dynamic_cur_empupdate"
+    ]
+   },
+   {
+    "id": "8/0",
+    "icon": "qp-icon-ClusteredIndexUpdate",
+    "labels": [
+     "Clustered Index Update",
+     "(Update)",
+     "Cost: 75%"
+    ],
+    "tooltip": [
+     "Clustered Index Update",
+     "",
+     "Physical Operation = Clustered Index Update",
+     "Logical Operation = Update",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.010005 (75%)",
+     "Estimated I/O Cost = 0.01",
+     "Estimated CPU Cost = 0.000005",
+     "Estimated Subtree Cost = 0.013293",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 9 B",
+     "Node ID = 0",
+     "Object",
+     "[Northwind].[dbo].[Employee].[PK__Employee__AF2DBA7901F09D04]",
+     "Predicate",
+     "[Northwind].[dbo].[Employee].[Salary] = [Expr1002]"
+    ]
+   },
+   {
+    "id": "8/1",
+    "icon": "qp-icon-ComputeScalar",
+    "labels": [
+     "Compute Scalar",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Compute Scalar",
+     "Compute new values from existing values in a row.",
+     "Physical Operation = Compute Scalar",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000005 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000005",
+     "Estimated Subtree Cost = 0.003288",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 15 B",
+     "Node ID = 1",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "Expr1002"
+    ]
+   },
+   {
+    "id": "8/2",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[Employee].[PK__Employee__AF2DBA790…",
+     "Cost: 25%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032875 (25%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001625",
+     "Estimated Subtree Cost = 0.0032875",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 11 B",
+     "Ordered = True",
+     "Node ID = 2",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "Object",
+     "[Northwind].[dbo].[Employee].[PK__Employee__AF2DBA7901F09D04]"
+    ]
+   },
+   {
+    "id": "9/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "FETCH CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "FETCH CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n FETCH NEXT FROM Dynamic_cur_empupdate INTO @Id,@name\r\n "
+    ]
+   },
+   {
+    "id": "10/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "CLOSE CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "CLOSE CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "END\r\nEND\r\nCLOSE Dynamic_cur_empupdate\r\n"
+    ]
+   },
+   {
+    "id": "11/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "DEALLOCATE CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "DEALLOCATE CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DEALLOCATE Dynamic_cur_empupdate\r\n"
+    ]
+   },
+   {
+    "id": "12/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SET ON/OFF"
+    ],
+    "tooltip": [
+     "SET ON/OFF",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "SET NOCOUNT OFF\r\n"
+    ]
+   },
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SELECT"
+    ],
+    "tooltip": [
+     "SELECT",
+     "",
+     "Cached plan size = 16 KB",
+     "Estimated Operator Cost = 0 (0%)",
+     "Estimated Subtree Cost = 0.0032875",
+     "Estimated Number of Rows = 5",
+     "Statement",
+     "Select * from Employee"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[Employee].[PK__Employee__AF2DBA790…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032875 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001625",
+     "Estimated Subtree Cost = 0.0032875",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 146 B",
+     "Ordered = False",
+     "Node ID = 0",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "[Northwind].[dbo].[Employee].Salary",
+     "[Northwind].[dbo].[Employee].Address",
+     "Object",
+     "[Northwind].[dbo].[Employee].[PK__Employee__AF2DBA7901F09D04]"
+    ]
+   }
+  ],
+  "arrows": [
+   "2/",
+   "2/",
+   "2/0",
+   "2/1",
+   "2/2",
+   "2/3",
+   "2/4",
+   "2/5",
+   "2/0",
+   "2/1",
+   "2/2",
+   "2/5",
+   "2/3",
+   "2/4",
+   "2/6",
+   "5/",
+   "6/",
+   "7/",
+   "9/",
+   "8/",
+   "8/0",
+   "8/1",
+   "8/2",
+   "1/0"
+  ]
+ },
+ "Cursors/SnapshotCursor.sqlplan": {
+  "headers": [
+   " SET NOCOUNT ON\r\n",
+   "DECLARE @Id int\r\nDECLARE @name varchar(50)\r\nDECLARE @salary int\r\n DECLARE cur_emp CURSOR\r\nSTATIC FOR \r\nSELECT EmpID,EmpName,Salary from Employee",
+   "\r\nOPEN cur_emp\r\n",
+   "IF @@CURSOR_ROWS > 0",
+   "END\r\nEND\r\nCLOSE cur_emp\r\n",
+   "DEALLOCATE cur_emp\r\n",
+   "SET NOCOUNT OFF "
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SET ON/OFF"
+    ],
+    "tooltip": [
+     "SET ON/OFF",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     " SET NOCOUNT ON\r\n"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-SnapShot",
+    "labels": [
+     "Snapshot",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Snapshot",
+     "A cursor that does not see changes made by others.",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DECLARE @Id int\r\nDECLARE @name varchar(50)\r\nDECLARE @salary int\r\n DECLARE cur_emp CURSOR\r\nSTATIC FOR \r\nSELECT EmpID,EmpName,Salary from Employee"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-PopulateQuery",
+    "labels": [
+     "Population Query",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Population Query",
+     "The query used to populate a cursor's work table when the cursor is opened.",
+     "Cached plan size = 40 KB",
+     "Estimated Operator Cost = 0 (0%)"
+    ]
+   },
+   {
+    "id": "2/0",
+    "icon": "qp-icon-ClusteredIndexInsert",
+    "labels": [
+     "Clustered Index Insert",
+     "(Insert)",
+     "Cost: 75%"
+    ],
+    "tooltip": [
+     "Clustered Index Insert",
+     "",
+     "Physical Operation = Clustered Index Insert",
+     "Logical Operation = Insert",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.010005 (75%)",
+     "Estimated I/O Cost = 0.01",
+     "Estimated CPU Cost = 0.000005",
+     "Estimated Subtree Cost = 0.013293",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 48 B",
+     "Node ID = 0",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "[Northwind].[dbo].[Employee].Salary",
+     "Expr1004",
+     "Object",
+     "[tempdb].[CWT_PrimaryKey]",
+     "Predicate",
+     "[CWT].[COLUMN0] = [Northwind].[dbo].[Employee].[EmpID],[CWT].[COLUMN1] = [Northwind].[dbo].[Employee].[EmpName],[CWT].[COLUMN2] = [Northwind].[dbo].[Employee].[Salary],[CWT].[ROWID] = [Expr1004]"
+    ]
+   },
+   {
+    "id": "2/1",
+    "icon": "qp-icon-SequenceProject",
+    "labels": [
+     "Sequence Project",
+     "(Compute Scalar)",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Sequence Project",
+     "",
+     "Physical Operation = Sequence Project",
+     "Logical Operation = Compute Scalar",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000004 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000004",
+     "Estimated Subtree Cost = 0.003288",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 48 B",
+     "Node ID = 1",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "[Northwind].[dbo].[Employee].Salary",
+     "Expr1004"
+    ]
+   },
+   {
+    "id": "2/2",
+    "icon": "qp-icon-Segment",
+    "labels": [
+     "Segment",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Segment",
+     "",
+     "Physical Operation = Segment",
+     "Logical Operation = Segment",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000001 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032876",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 48 B",
+     "Node ID = 2",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "[Northwind].[dbo].[Employee].Salary",
+     "Segment1005"
+    ]
+   },
+   {
+    "id": "2/3",
+    "icon": "qp-icon-ClusteredIndexScan",
+    "labels": [
+     "Clustered Index Scan (Clustered)",
+     "[Employee].[PK__Employee__AF2DBA790…",
+     "Cost: 25%"
+    ],
+    "tooltip": [
+     "Clustered Index Scan (Clustered)",
+     "Scanning a clustered index, entirely or only a range.",
+     "Physical Operation = Clustered Index Scan",
+     "Logical Operation = Clustered Index Scan",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032875 (25%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001625",
+     "Estimated Subtree Cost = 0.0032875",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 5",
+     "Estimated Row Size = 44 B",
+     "Ordered = False",
+     "Node ID = 3",
+     "Output List",
+     "[Northwind].[dbo].[Employee].EmpID",
+     "[Northwind].[dbo].[Employee].EmpName",
+     "[Northwind].[dbo].[Employee].Salary",
+     "Object",
+     "[Northwind].[dbo].[Employee].[PK__Employee__AF2DBA7901F09D04]"
+    ]
+   },
+   {
+    "id": "2/",
+    "icon": "qp-icon-FetchQuery",
+    "labels": [
+     "Fetch Query",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Fetch Query",
+     "The query used to retrieve rows when a fetch is issued against a cursor.",
+     "Cached plan size = 40 KB",
+     "Estimated Operator Cost = 0 (0%)"
+    ]
+   },
+   {
+    "id": "2/0",
+    "icon": "qp-icon-ClusteredIndexSeek",
+    "labels": [
+     "Clustered Index Seek",
+     "[CWT_PrimaryKey]",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032831 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001581",
+     "Estimated Subtree Cost = 0.0032831",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 48 B",
+     "Ordered = True",
+     "Node ID = 0",
+     "Output List",
+     "[CWT].COLUMN0",
+     "[CWT].COLUMN1",
+     "[CWT].COLUMN2",
+     "[CWT].ROWID",
+     "Object",
+     "[tempdb].[CWT_PrimaryKey]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [CWT].ROWID = Scalar Operator(FETCH_RANGE((0)))"
+    ]
+   },
+   {
+    "id": "3/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "OPEN CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "OPEN CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\nOPEN cur_emp\r\n"
+    ]
+   },
+   {
+    "id": "4/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "IF @@CURSOR_ROWS > 0"
+    ]
+   },
+   {
+    "id": "5/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "FETCH CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "FETCH CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n BEGIN \r\n FETCH NEXT FROM cur_emp INTO @Id,@name,@salary\r\n "
+    ]
+   },
+   {
+    "id": "6/",
+    "icon": "qp-icon-StmtCond",
+    "labels": [
+     "COND",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "COND",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "WHILE @@Fetch_status = 0"
+    ]
+   },
+   {
+    "id": "7/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "PRINT"
+    ],
+    "tooltip": [
+     "PRINT",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "\r\n BEGIN\r\n PRINT 'ID : '+ convert(varchar(20),@Id)+', Name : '+@name+ ', Salary : '+convert(varchar(20),@salary)\r\n "
+    ]
+   },
+   {
+    "id": "8/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "FETCH CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "FETCH CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "FETCH NEXT FROM cur_emp INTO @Id,@name,@salary\r\n "
+    ]
+   },
+   {
+    "id": "9/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "CLOSE CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "CLOSE CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "END\r\nEND\r\nCLOSE cur_emp\r\n"
+    ]
+   },
+   {
+    "id": "10/",
+    "icon": "qp-icon-StmtCursor",
+    "labels": [
+     "DEALLOCATE CURSOR",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "DEALLOCATE CURSOR",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "DEALLOCATE cur_emp\r\n"
+    ]
+   },
+   {
+    "id": "11/",
+    "icon": "qp-icon-Statement",
+    "labels": [
+     "SET ON/OFF"
+    ],
+    "tooltip": [
+     "SET ON/OFF",
+     "",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "SET NOCOUNT OFF "
+    ]
+   }
+  ],
+  "arrows": [
+   "2/",
+   "2/",
+   "2/0",
+   "2/1",
+   "2/2",
+   "2/3",
+   "2/0",
+   "5/",
+   "6/",
+   "7/",
+   "8/"
+  ]
+ },
+ "Cursors/cursorPlan.sqlplan": {
+  "headers": [
+   "(@P1 nvarchar(21),@P2 numeric(32,16),@P3 int,@P4 int)SELECT TOP 1 T1.LINENUM,T1.RECID FROM WHSWORKLINE T1 WHERE (((PARTITION=5637144576) AND (DATAAREAID=N'husa')) AND ((((WORKID=@P1) AND (LINENUM<@P2)) AND (WORKTYPE<>@P3)) AND (WORKSTATUS<>@P4))) ORDER BY T1.WORKID DESC,T1.LINENUM DESC"
+  ],
+  "nodes": [
+   {
+    "id": "1/",
+    "icon": "qp-icon-FastForward",
+    "labels": [
+     "Fast Forward",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Fast Forward",
+     "Fast Forward.",
+     "Estimated Operator Cost = 0 (0%)",
+     "Statement",
+     "(@P1 nvarchar(21),@P2 numeric(32,16),@P3 int,@P4 int)SELECT TOP 1 T1.LINENUM,T1.RECID FROM WHSWORKLINE T1 WHERE (((PARTITION=5637144576) AND (DATAAREAID=N'husa')) AND ((((WORKID=@P1) AND (LINENUM<@P2)) AND (WORKTYPE<>@P3)) AND (WORKSTATUS<>@P4))) ORDER BY T1.WORKID DESC,T1.LINENUM DESC"
+    ]
+   },
+   {
+    "id": "1/",
+    "icon": "qp-icon-FetchQuery",
+    "labels": [
+     "Fetch Query",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Fetch Query",
+     "The query used to retrieve rows when a fetch is issued against a cursor.",
+     "Cached plan size = 40 KB",
+     "Estimated Operator Cost = 0 (0%)"
+    ]
+   },
+   {
+    "id": "1/0",
+    "icon": "qp-icon-Top",
+    "labels": [
+     "Top",
+     "Cost: 0%"
+    ],
+    "tooltip": [
+     "Top",
+     "Select the first few rows based on a sort order.",
+     "Physical Operation = Top",
+     "Logical Operation = Top",
+     "Estimated Execution Mode = Row",
+     "Estimated Operator Cost = 0.0000026 (0%)",
+     "Estimated I/O Cost = 0",
+     "Estimated CPU Cost = 0.0000001",
+     "Estimated Subtree Cost = 0.0032862",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 32 B",
+     "Node ID = 0",
+     "Output List",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].LINENUM",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].RECID",
+     "Top Expression",
+     "(1)"
+    ]
+   },
+   {
+    "id": "1/1",
+    "icon": "qp-icon-ClusteredIndexSeek",
+    "labels": [
+     "Clustered Index Seek (Clustered)",
+     "[WHSWORKLINE].[I_102773WORKIDLINENU…",
+     "Cost: 100%"
+    ],
+    "tooltip": [
+     "Clustered Index Seek (Clustered)",
+     "Scanning a particular range of rows from a clustered index.",
+     "Physical Operation = Clustered Index Seek",
+     "Logical Operation = Clustered Index Seek",
+     "Estimated Execution Mode = Row",
+     "Storage = RowStore",
+     "Estimated Operator Cost = 0.0032836 (100%)",
+     "Estimated I/O Cost = 0.003125",
+     "Estimated CPU Cost = 0.0001615",
+     "Estimated Subtree Cost = 0.0032836",
+     "Estimated Number of Executions = 1",
+     "Estimated Number of Rows = 1",
+     "Estimated Row Size = 62 B",
+     "Ordered = True",
+     "Node ID = 1",
+     "Output List",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].WORKID",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].LINENUM",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].WORKSTATUS",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].WORKTYPE",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[T1].RECID",
+     "Object",
+     "[CONTOSO].[dbo].[WHSWORKLINE].[I_102773WORKIDLINENUMIDX].[T1]",
+     "Seek Predicates",
+     "Seek Keys[1]: Prefix: [CONTOSO].[dbo].[WHSWORKLINE].PARTITION, [CONTOSO].[dbo].[WHSWORKLINE].DATAAREAID, [CONTOSO].[dbo].[WHSWORKLINE].WORKID = Scalar Operator((5637144576.)), Scalar Operator(N'husa'), Scalar Operator([@P1]), End: [CONTOSO].[dbo].[WHSWORKLINE].LINENUM < Scalar Operator([@P2])",
+     "Predicate",
+     "([CONTOSO].[dbo].[WHSWORKLINE].[WORKTYPE] as [T1].[WORKTYPE]<[@P3] OR [CONTOSO].[dbo].[WHSWORKLINE].[WORKTYPE] as [T1].[WORKTYPE]>[@P3]) AND ([CONTOSO].[dbo].[WHSWORKLINE].[WORKSTATUS] as [T1].[WORKSTATUS]<[@P4] OR [CONTOSO].[dbo].[WHSWORKLINE].[WORKSTATUS] as [T1].[WORKSTATUS]>[@P4])"
+    ]
+   }
+  ],
+  "arrows": [
+   "1/",
+   "1/0",
+   "1/1"
+  ]
+ }
+}

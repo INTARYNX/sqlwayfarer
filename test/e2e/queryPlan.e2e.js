@@ -5,7 +5,7 @@ const playwright = loadPlaywright();
 // A small actual plan: Nested Loops (self cost 20%) over an Index Seek (30%,
 // no warning) and an Index Scan (50%, flagged for missing statistics) - same
 // shape (and same hand-checked cost %) as webview/queryPlanAnalyzer.js's own
-// unit tests, rendered here through the real html-query-plan library instead
+// unit tests, rendered here in the page (webview/planDiagram.js) instead
 // of just the analyzer, so the data-statement-id/data-node-id selector
 // syncPlanDiagramNode relies on is checked against that library's real
 // output, not just a reading of its source.
@@ -54,7 +54,7 @@ const PLAN_XML_B = `<?xml version="1.0"?>
 </ShowPlanXML>`;
 
 // A table scan with a long Output List - the kind of node whose tooltip
-// (html-query-plan's own hover tooltip, not our Top Operations table) is
+// (the hover tooltip of the diagram, not our Top Operations table) is
 // taller than most viewports.
 function wideOutputListXml(columnCount) {
 	const cols = Array.from({ length: columnCount }, (_, i) => i)
@@ -115,7 +115,7 @@ suite('e2e: the execution plan\'s Top Operations tabular view', function () {
 		await p.fill('input[data-plan-filter]', '');
 
 		// Clicking the scan's row jumps to the diagram and highlights its node -
-		// the real html-query-plan output, not just the analyzer's own data.
+		// the real diagram, not just the analyzer's own data.
 		await p.click('.plan-op-row:has-text("Index Scan")');
 		check(await p.$eval('.plan-subtab[data-plan-subtab="diagram"]', el => el.classList.contains('active')), 'clicking a row switches to the diagram sub-tab');
 		check(await p.$('.qp-node[data-node-id="2"].qp-node-highlight') !== null, 'the matching node is highlighted');
@@ -167,13 +167,12 @@ suite('e2e: the execution plan\'s Top Operations tabular view', function () {
 		await p.click('.plan-subtab[data-plan-subtab="diagram"]');
 		await p.waitForTimeout(100);
 
-		// Hover near the bottom of the pane - exactly where html-query-plan's
-		// own tooltip (tooltip.ts) fails to nudge itself back on screen,
-		// since it measures its own size before it's even in the document.
+		// Hover near the bottom of the pane - where the tooltip has to be
+		// moved up to stay on screen.
 		const node = (await p.$$('.qp-node')).at(-1);
 		const box = await node.boundingBox();
 		await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-		// html-query-plan's own hover delay is 500ms (tooltip.ts, TOOLTIP_TIMEOUT).
+		// The delay before it shows is 500ms (PLAN_TOOLTIP_DELAY).
 		await p.waitForTimeout(650);
 
 		const rect = await p.evaluate(() => {

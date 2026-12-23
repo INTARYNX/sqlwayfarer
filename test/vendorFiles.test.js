@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { FILES } = require('../scripts/copy-vendor');
 
-// The scripts the page loads as they are (Viz.js, html-query-plan) come from
+// The scripts the page loads as they are (Viz.js, elkjs) come from
 // node_modules at the end of the build. What the panel points at has to be what
 // the build copies, or the page would load nothing and say nothing.
 suite('vendor files', () => {

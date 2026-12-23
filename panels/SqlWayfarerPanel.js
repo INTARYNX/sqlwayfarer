@@ -877,7 +877,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{VIZ_RENDER_URI}}',            u('dist', 'webview', 'vendor', 'viz.full.render.js'));
         html = html.replace('{{ELK_URI}}',                   u('dist', 'webview', 'vendor', 'elk.bundled.js'));
         html = html.replace('{{GRAPH_LIBS_URI}}',           u('dist', 'webview', 'graphLibs.js'));
-        html = html.replace('{{QUERY_PLAN_URI}}',           u('dist', 'webview', 'vendor', 'html-query-plan', 'qp.min.js'));
+        html = html.replace('{{PLAN_DIAGRAM_URI}}',         u('webview', 'planDiagram.js'));
         html = html.replace('{{MAIN_SCRIPT_URI}}',          u('webview', 'main.js'));
 
         return html;

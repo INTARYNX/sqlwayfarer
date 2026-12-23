@@ -10,8 +10,8 @@
 // Turns one or more SQL Server ShowPlan XML documents into a flat list of
 // operator rows - the data behind the "Top Operations" tabular view that
 // sits next to the graphical plan (see queryResultsGrid.js). The graphical
-// plan is drawn by html-query-plan, which already parses this same XML with
-// the browser's DOMParser; this module instead uses its own tiny XML reader
+// plan is drawn by planDiagram.js, which reads this same XML with the
+// browser's DOMParser; this module instead uses its own tiny XML reader
 // (same technique as database/miniXml.js) so the parsing - and this file's
 // tests - don't depend on a DOM being present.
 
@@ -132,8 +132,8 @@ function buildRow(relOp, depth, planIndex, stmt, totalCost) {
     const childRelOps = directChildRelOps(relOp);
     const childCostSum = childRelOps.reduce((sum, child) => sum + (numberAttr(child.attributes, 'EstimatedTotalSubtreeCost') || 0), 0);
     const subtreeCost = numberAttr(attrs, 'EstimatedTotalSubtreeCost') || 0;
-    // Same formula as html-query-plan's own "Cost: X%" node label (qp.xslt,
-    // EstimatedOperatorCost): this operator's own cost, not its subtree's.
+    // Same formula as the "Cost: X%" label of the diagram (planDiagram.js,
+    // planOwnCost): this operator's own cost, not its subtree's.
     const selfCost = Math.max(0, subtreeCost - childCostSum);
     const costPercent = totalCost > 0 ? (selfCost / totalCost) * 100 : 0;
 
