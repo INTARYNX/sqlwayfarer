@@ -213,7 +213,8 @@ says what is known of a subject: tables, links, rules with their proof, queries.
 which action makes them matter; when the table of a column is not certain, nothing is
 underlined. `webview/domainManager.js` is the tooltip and the Domains tab. Domains are
 about code and metadata: no row of a user table is ever read, and a query of a domain is
-only described by the server. `examples/` ships with the extension.
+only described by the server. With `schemaOnly` it is a small schema: tables and links alone,
+each deduced link with the code that proves it. `examples/` ships with the extension.
 
 Claude Code writes them through `claude/bridge.js`, an MCP server on stdio that it starts
 with the Node of VS Code (a local HTTP port is out of reach behind a company proxy:

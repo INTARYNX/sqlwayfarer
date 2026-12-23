@@ -67,4 +67,20 @@ suite('Claude: what is held back', () => {
 		assert.deepStrictEqual(read.problems, ['dbo.P does not exist']);
 		assert.deepStrictEqual(asked, []);
 	});
+
+	test('a schema needs links, all proved and between its own tables, and no rule', async () => {
+		const problems = async change => {
+			const domain = {
+				format: 'sqlwayfarer.domain', formatVersion: 1, title: 'S', summary: '', schemaOnly: true, rules: [], snippets: [], tables: [{ name: 'dbo.A', columns: [] }, { name: 'dbo.B', columns: [] }],
+				links: [{ from: { table: 'dbo.A', column: 'x' }, to: { table: 'dbo.B', column: 'y' }, kind: 'deduced', source: { type: 'code', object: 'dbo.Hidden', quote: 'JOIN' } }]
+			};
+			change(domain);
+			return (await reader.checkWritten(async () => [], 'Shop', domain, reader.hider('Hidden, A'))).problems.filter(text => !text.endsWith('does not exist'));
+		};
+		assert.deepStrictEqual(await problems(() => {}), []);
+		assert.match((await problems(d => { d.links = []; })).join(), /no link/);
+		assert.match((await problems(d => { delete d.links[0].source; })).join(), /needs its source/);
+		assert.match((await problems(d => { d.tables.pop(); })).join(), /dbo\.B is not in "tables"/);
+		assert.match((await problems(d => { d.schemaOnly = false; })).join(), /no rule/);
+	});
 });

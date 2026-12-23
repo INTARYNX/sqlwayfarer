@@ -831,7 +831,7 @@ class SqlWayfarerPanel {
             case 'getClaudeState':              if (this._claude) this._claude.handleState(message.database); break;
             case 'installClaude':               if (this._claude) await this._claude.handleInstall(message.installed === true); break;
             case 'setClaudeAccess':             if (this._claude) await this._claude.handleAccess(message.database, message.allowed === true, message.exclude); break;
-            case 'askClaude':                   if (this._claude) await this._claude.handleAsk(message.database, message.subject, message.how); break;
+            case 'askClaude':                   if (this._claude) await this._claude.handleAsk(message.database, message.subject, message.how, message.tables); break;
             case 'copyClaudeCommand':           if (this._claude) await this._claude.handleCopyCommand(); break;
 
             // Export

@@ -91,6 +91,8 @@ function normalizeDomain(raw) {
         language: text(raw.language, 20),
         summary: text(raw.summary)
     };
+    // The tables and their links alone: having no rule is then on purpose.
+    if (raw.schemaOnly === true) domain.schemaOnly = true;
     if (!domain.title) throw new Error('The domain has no "title".');
     if (!domain.database) throw new Error('The domain does not say which "database" it describes.');
     if (!domain.id) domain.id = domain.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'domain';

@@ -79,7 +79,7 @@ const ROW = 'a row nobody may see';
 	test('a domain is compared with the server, its queries are not run', async () => {
 		const domain = {
 			format: 'sqlwayfarer.domain', formatVersion: 1, id: 'orders', title: 'Orders', database: DATABASE, summary: '',
-			tables: [{ name: 'dbo.Orders', role: '', columns: ['Id', 'Total'] }], links: [{ from: { table: 'dbo.Orders', column: 'CustomerId' }, to: { table: 'dbo.Customer', column: 'Id' }, kind: 'foreign key' }],
+			tables: [{ name: 'dbo.Orders', role: '', columns: ['Id', 'Total'] }, { name: 'dbo.Customer', role: '', columns: ['Id'] }], links: [{ from: { table: 'dbo.Orders', column: 'CustomerId' }, to: { table: 'dbo.Customer', column: 'Id' }, kind: 'foreign key' }],
 			rules: [{ kind: 'rule', title: 'Computed', text: 'x', about: [{ object: 'dbo.Orders', column: 'Total' }], sources: [{ type: 'constraint', object: 'dbo.Orders', quote: '[Price]*[Quantity]' }] }],
 			snippets: [{ title: 'Q', why: '', about: [], parameters: [{ name: '@id', type: 'int' }], sql: 'SELECT Total FROM dbo.Orders WHERE Id = @id; DELETE dbo.Orders' }]
 		};

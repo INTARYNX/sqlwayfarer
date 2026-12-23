@@ -48,9 +48,13 @@ class ClaudeHandlers {
         this.refresh();
     }
 
-    async handleAsk(database, subject, how) {
+    // tables: the names chosen for a schema alone; without them, a whole domain is asked for.
+    async handleAsk(database, subject, how, tables = null) {
         const about = String(subject || '').trim();
-        const text = `Write a business domain for SQL Wayfarer about this subject of the ${database} database: ${about || 'the one you find most important'}\n\n`
+        const text = tables && tables.length ? `Write a schema for SQL Wayfarer with these tables of the ${database} database, and how they are linked: ${tables.join(', ')}\n${about ? `What it is for: ${about}\n` : ''}\n`
+            + 'Use the sqlwayfarer tools: read "A schema only" in domain_guide first, find the links in the foreign keys then in the code, check the schema, then save it. '
+            + `Write it in ${about ? 'the language of what it is for' : 'the language of the comments of the database'}.`
+            : `Write a business domain for SQL Wayfarer about this subject of the ${database} database: ${about || 'the one you find most important'}\n\n`
             + 'Use the sqlwayfarer tools: read domain_guide first, study the code, check the domain, then save it. Write it in the language the subject is written in.';
         if (how === 'open' && this._ui.openClaude) return this._ui.openClaude(text);
         await this._ui.copy(text);

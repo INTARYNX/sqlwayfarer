@@ -191,8 +191,10 @@ suite('Claude: the connection', () => {
 		await handlers.handleAccess('Shop', true, 'hr.*');
 		assert.strictEqual(questions.length, 2);
 		assert.deepStrictEqual([posted.at(-1).allowed, posted.at(-1).exclude], [true, 'hr.*']);
+		await handlers.handleAsk('Shop', '', 'open', ['dbo.A', 'dbo.B']);
+		assert.match(posted.findLast(message => message.copied).copied, /schema[^]*Shop[^]*dbo\.A, dbo\.B[^]*A schema only/);
 		await handlers.handleAsk('Shop', 'les factures', 'open');
-		assert.match(posted.find(message => message.copied).copied, /Shop database: les factures/);
+		assert.match(posted.findLast(message => message.copied).copied, /Shop database: les factures/);
 	});
 });
 

@@ -64,6 +64,46 @@ async function open(browser, theme, viewport = { width: 1400, height: 850 }) {
 		check.done();
 	});
 
+	test('a small schema: the tables are chosen, the request leaves with them, and the links show with their proof', async () => {
+		const page = await open(browser, 'dark');
+		const check = checker();
+		await post(page, { command: 'domainsSettings', enabled: true });
+		const objects = ['Orders', 'OrderLines', 'Customer', 'OldOrders'].map(name => ({ name, schema_name: 'dbo', qualified_name: `dbo.${name}`, object_type: 'Table' }));
+		await post(page, { command: 'objectsLoaded', database: 'AdventureWorks', objects: [...objects, { name: 'vOrders', schema_name: 'dbo', qualified_name: 'dbo.vOrders', object_type: 'View' }] });
+		await page.click('#domainsTabBtn');
+		await page.click('#domainClaudeBtn');
+		const state = { command: 'claudeState', installed: true, found: true, manual: '', server: 'srv', database: 'AdventureWorks', allowed: true, exclude: '', reads: [], canOpen: true };
+		await post(page, state);
+		await page.click('[data-kind=schema]');
+		check(await page.isDisabled('[data-claude=open]'), 'nothing to link yet');
+		await page.fill('#claudeTable', 'order');
+		check((await page.$$eval('[data-pick]', items => items.map(item => item.dataset.pick).join())) === 'dbo.Orders,dbo.OrderLines,dbo.OldOrders', 'the tables, the closest first');
+		await page.press('#claudeTable', 'Enter');
+		await page.fill('#claudeTable', 'cust');
+		await page.click('[data-pick="dbo.Customer"]');
+		await post(page, { ...state, reads: [{ name: 'dbo.Orders', time: '2026-12-23T10:00:00Z' }] });
+		check(await page.locator('[data-unpick]').count() === 2, 'an answer of the extension keeps the choice');
+		await clearSent(page);
+		await page.click('[data-claude=open]');
+		check((await sent(page)).some(m => m.command === 'askClaude' && m.tables.join() === 'dbo.Orders,dbo.Customer'), 'the request leaves with the tables');
+		await page.click('[data-unpick="dbo.Orders"]');
+		check(await page.isDisabled('[data-claude=open]'), 'one table alone is no schema');
+		await page.click('[data-kind=domain]');
+		check(await page.isEnabled('[data-claude=open]'), 'a domain needs no table');
+		await post(page, { command: 'domainsList', unreadable: [], select: { database: 'AdventureWorks', id: 's' }, domains: [{
+			id: 's', title: 'Orders and customers', database: 'AdventureWorks', summary: 'Who ordered what.', schemaOnly: true, rules: [], snippets: [],
+			tables: [{ name: 'dbo.Orders', role: 'The order', columns: ['Id'] }, { name: 'dbo.Customer', role: 'Who', columns: ['Id'] }],
+			links: [{ from: { table: 'dbo.Orders', column: 'Client' }, to: { table: 'dbo.Customer', column: 'Id' }, kind: 'deduced', note: '', source: { type: 'code', object: 'dbo.Load', quote: 'ON o.Client = c.Id' } }]
+		}] }, 500);
+		const side = await page.textContent('#domainSide');
+		check(side.includes('ON o.Client = c.Id') && !side.includes('What to know'), `the links and their proof: ${side}`);
+		check(await page.locator('.domain-edge.deduced').count() === 1, 'the deduced link is on the map');
+		check((await page.textContent('.domains-item-meta')).includes('schema'), 'the list says it is a schema');
+		check(page.errors.length === 0, `errors: ${page.errors.join('; ')}`);
+		await page.close();
+		check.done();
+	});
+
 	test('the map is moved, zoomed, and found again on the small one', async () => {
 		const page = await open(browser, 'dark', { width: 1100, height: 700 });
 		const check = checker();

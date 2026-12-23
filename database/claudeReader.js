@@ -298,7 +298,17 @@ async function checkWritten(run, database, value, hidden) {
         delete rule.tested;
         if (!rule.about.length) problems.push(`rule "${rule.title}": "about" is empty, nobody would ever see it`);
     }
-    if (!domain.rules.length) problems.push('there is no rule');
+    if (domain.schemaOnly) {
+        if (!domain.links.length) problems.push('there is no link between the tables: tell the user instead of saving it');
+        if (domain.rules.length || domain.snippets.length) problems.push('"schemaOnly" has neither rules nor snippets');
+    } else if (!domain.rules.length) problems.push('there is no rule');
+    const listed = new Set(domain.tables.map(table => table.name.toLowerCase()));
+    for (const { from, to, kind, source } of domain.links) {
+        const link = `link ${from.table}.${from.column} -> ${to.table}.${to.column}`;
+        // The map would leave it out without a word.
+        for (const { table } of [from, to]) if (!listed.has(table.toLowerCase())) problems.push(`${link}: ${table} is not in "tables"`);
+        if (kind === 'deduced' && !source) problems.push(`${link}: a deduced link needs its source`);
+    }
     const kept = objectsOf(domain).filter(hidden);
     if (kept.length) return { domain, problems: [...problems, ...kept.map(name => `${name} does not exist`)] };
     const result = checkDomain(domain, await collectFacts(run, domain));

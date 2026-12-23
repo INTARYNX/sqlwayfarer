@@ -52,6 +52,15 @@ class DomainManager {
         document.getElementById('domainOpenBtn').addEventListener('click', () => vscode.postMessage({ command: 'openDomainFile' }));
         this.claudeButton.addEventListener('click', () => { this.withClaude = !this.withClaude; this.render(); });
         this.claudePage.addEventListener('click', event => this._onClaudeClick(event));
+        this.claudePage.addEventListener('input', event => { if (event.target.id === 'claudeTable') this._renderTablePicker(); });
+        this.claudePage.addEventListener('keydown', event => {
+            if (event.key !== 'Enter' || event.target.id !== 'claudeTable') return;
+            event.preventDefault();
+            const first = this.claudePage.querySelector('[data-pick]');
+            if (first) this._pickTable(first.dataset.pick);
+        });
+        this.askKind = 'domain';   // or 'schema': the tables and their links alone
+        this.picked = { database: null, tables: [] };
         this.items.addEventListener('click', event => {
             const item = event.target.closest('[data-domain]');
             if (item) this.select(this.domains[Number(item.dataset.domain)]);
@@ -160,7 +169,7 @@ class DomainManager {
             ${entries.map(({ domain, index }) => `
                 <button class="domains-item${domain === current ? ' active' : ''}" data-domain="${index}"${domain === current ? ' aria-current="true"' : ''}>
                     <span class="domains-item-title">${escapeHtml(domain.title)}</span>
-                    <span class="domains-item-meta">${domain.tables.length} tables · ${this._toReview(domain)}${domain.example ? ' · example' : ''}</span>
+                    <span class="domains-item-meta">${domain.tables.length} tables · ${domain.schemaOnly ? 'schema' : this._toReview(domain)}${domain.example ? ' · example' : ''}</span>
                 </button>`).join('')}`).join('')
             + (this.unreadable || []).map(file => `<div class="domains-unreadable"><i class="codicon codicon-warning"></i> ${escapeHtml(file)}</div>`).join('');
     }
@@ -257,22 +266,69 @@ class DomainManager {
                ${state.reads.length ? `<ul>${state.reads.map(read => `<li><code>${escapeHtml(read.name)}</code> <time>${escapeHtml(new Date(read.time).toLocaleString())}</time></li>`).join('')}</ul>` : '<p>Nothing yet.</p>'}</details>`
             : `<p>One answer for the whole database: its names, structure, code and descriptions. What Claude reads is sent to Anthropic, under your Claude Code account. The rows are never read, and passwords recognized in the code are masked.</p>${hide}
                <div class="domain-answers"><button class="primary" id="claudeAllow" data-claude="allow">Allow ${database}</button></div>`;
-        const ask = `<label for="claudeSubject">The subject</label>
+        const schema = this.askKind === 'schema';
+        if (this.picked.database !== state.database) this.picked = { database: state.database, tables: [] };
+        const kind = (value, label) => `<button data-kind="${value}" aria-pressed="${this.askKind === value}">${label}</button>`;
+        const ask = `<div class="claude-kinds" role="group" aria-label="What to ask for">${kind('domain', 'A domain')}${kind('schema', 'A small schema')}</div>
+            ${schema ? `<p>Choose the tables: Claude finds how they are linked, in the foreign keys and in the joins of the code.</p>
+            <div id="claudePicked" class="claude-picked"></div>
+            <label for="claudeTable">Add a table</label>
+            <input id="claudeTable" type="text" spellcheck="false" autocomplete="off" placeholder="Part of its name, then Enter">
+            <div id="claudeMatches" class="claude-matches"></div>
+            <label for="claudeSubject">What it is for (optional)</label>
+            <textarea id="claudeSubject" rows="2" placeholder="To list the orders of a customer"></textarea>
+            <p class="claude-note">A table that is needed to reach another one is added. Each link that is not a foreign key comes with the code that proves it.</p>`
+            : `<label for="claudeSubject">The subject</label>
             <textarea id="claudeSubject" rows="3" placeholder="How an order becomes an invoice"></textarea>
-            <p class="claude-note">Claude writes in the language you write it in. The domain shows here once it is checked against the database.</p>
+            <p class="claude-note">Claude writes in the language you write it in. The domain shows here once it is checked against the database.</p>`}
             <div class="domain-answers">${state.canOpen ? '<button class="primary" data-claude="open">Open in Claude Code</button>' : ''}<button${state.canOpen ? '' : ' class="primary"'} data-claude="copy">Copy the request</button></div>`;
-        this.claudePage.innerHTML = `<h2>Write a domain with Claude</h2>
+        this.claudePage.innerHTML = `<h2>Write with Claude</h2>
             ${step(1, state.installed, true, 'Connect Claude Code', connect)}
             ${step(2, state.allowed, state.installed, state.database ? `Let it read ${database}` : 'Let it read a database', allow)}
-            ${step(3, false, state.installed && state.allowed, 'Ask for a domain', ask)}`;
+            ${step(3, false, state.installed && state.allowed, schema ? 'Ask for a schema' : 'Ask for a domain', ask)}`;
         for (const [id, value] of Object.entries(typed)) {
             const field = document.getElementById(id);
             if (field && same) field.value = value;
         }
+        this._renderTablePicker();
         if (focused && document.getElementById(focused)) document.getElementById(focused).focus();
     }
 
+    // The tables chosen for a schema, and those that match what is typed.
+    _renderTablePicker() {
+        const matches = document.getElementById('claudeMatches');
+        if (!matches) return;
+        const { tables } = this.picked;
+        const typed = document.getElementById('claudeTable').value.trim().toLowerCase();
+        const all = appState.currentDatabase === this.picked.database
+            ? (appState.allObjects || []).filter(object => object.object_type === 'Table').map(object => object.qualified_name || `${object.schema_name || 'dbo'}.${object.name}`) : [];
+        const at = name => { const index = name.toLowerCase().split('.').pop().indexOf(typed); return index < 0 ? 1e6 : index; };
+        const found = typed ? all.filter(name => name.toLowerCase().includes(typed) && !tables.includes(name)).sort((a, b) => at(a) - at(b) || a.length - b.length || a.localeCompare(b)) : [];
+        const more = found.length - 12;
+        matches.innerHTML = found.slice(0, 12).map(name => `<button data-pick="${escapeHtml(name)}">${escapeHtml(name)}</button>`).join('')
+            + (more > 0 ? `<span class="claude-note">and ${more} more</span>` : '')
+            + (typed && !found.length ? `<span class="claude-note">${all.length ? 'No other table has this in its name.' : 'The tables of this database are not loaded yet.'}</span>` : '');
+        document.getElementById('claudePicked').innerHTML = tables.map(name => `<button data-unpick="${escapeHtml(name)}" title="Take ${escapeHtml(name)} out">${escapeHtml(name)} <i class="codicon codicon-close"></i></button>`).join('');
+        for (const button of this.claudePage.querySelectorAll('[data-claude=open], [data-claude=copy]')) button.disabled = tables.length < 2;
+    }
+
+    _pickTable(name) {
+        this.picked.tables.push(name);
+        const field = document.getElementById('claudeTable');
+        field.value = '';
+        field.focus();
+        this._renderTablePicker();
+    }
+
     _onClaudeClick(event) {
+        const choice = event.target.closest('[data-kind], [data-pick], [data-unpick]');
+        if (choice) {
+            const { kind, pick, unpick } = choice.dataset;
+            if (kind) { this.askKind = kind; this._renderClaude(); this.claudePage.querySelector(`[data-kind=${kind}]`).focus(); }
+            if (pick) this._pickTable(pick);
+            if (unpick) { this.picked.tables = this.picked.tables.filter(name => name !== unpick); this._renderTablePicker(); document.getElementById('claudeTable').focus(); }
+            return;
+        }
         const button = event.target.closest('[data-claude]');
         if (!button) return;
         const { database } = this.claude;
@@ -285,7 +341,7 @@ class DomainManager {
             case 'command': vscode.postMessage({ command: 'copyClaudeCommand' }); break;
             case 'allow': case 'hide': vscode.postMessage({ command: 'setClaudeAccess', database, allowed: true, exclude: value('claudeExclude') }); break;
             case 'forbid': vscode.postMessage({ command: 'setClaudeAccess', database, allowed: false }); break;
-            case 'open': case 'copy': vscode.postMessage({ command: 'askClaude', database, subject: value('claudeSubject'), how: button.dataset.claude }); break;
+            case 'open': case 'copy': vscode.postMessage({ command: 'askClaude', database, subject: value('claudeSubject'), how: button.dataset.claude, tables: this.askKind === 'schema' ? this.picked.tables : null }); break;
         }
     }
 
@@ -423,7 +479,8 @@ class DomainManager {
         const rules = domain.rules.map((rule, index) => ({ rule, index })).filter(({ rule }) => !wanted || wanted.has(rule)).sort(byKind);
         const snippets = domain.snippets.map((snippet, index) => ({ snippet, index }))
             .filter(({ snippet }) => !table || (snippet.about || []).some(about => DomainManager._same(about.object, table.name)));
-        const links = table ? domain.links.map((link, index) => ({ link, index })).filter(({ link }) => [link.from.table, link.to.table].some(name => DomainManager._same(name, table.name))) : [];
+        const links = table ? domain.links.map((link, index) => ({ link, index })).filter(({ link }) => [link.from.table, link.to.table].some(name => DomainManager._same(name, table.name)))
+            : domain.schemaOnly ? domain.links.map((link, index) => ({ link, index })) : [];
 
         this.side.innerHTML = `
             ${table ? `
@@ -432,11 +489,13 @@ class DomainManager {
                 <p>${escapeHtml(table.role)}</p>
                 ${problem('tables', domain.tables.indexOf(table))}
                 ${table.columns.length ? `<div class="domain-columns">${table.columns.map(column => `<code>${escapeHtml(column)}</code>`).join('')}</div>` : ''}
-                ${links.length ? `<h4>Links</h4>${links.map(({ link, index }) => `
+` : ''}
+            ${links.length ? `<h4>Links <span class="domain-count">${links.length}</span></h4>${links.map(({ link, index }) => `
                     <div class="domain-link"><code>${escapeHtml(`${link.from.table}.${link.from.column}`)}</code> → <code>${escapeHtml(`${link.to.table}.${link.to.column}`)}</code>
-                    ${link.kind === 'deduced' ? `<span class="domain-deduced">deduced from the code${link.note ? `: ${escapeHtml(link.note)}` : ''}</span>` : ''}${problem('links', index)}</div>`).join('')}` : ''}` : ''}
-            <h4>What to know <span class="domain-count">${rules.length}</span></h4>
-            ${rules.length ? rules.map(({ rule, index }) => this._rule(domain, rule, index, problem('rules', index))).join('') : '<p class="domain-none">Nothing is known about this table.</p>'}
+                    ${link.kind === 'deduced' ? `<span class="domain-deduced">deduced from the code${link.note ? `: ${escapeHtml(link.note)}` : ''}</span>` : ''}
+                    ${link.source && link.kind === 'deduced' ? `<div class="domain-source">${this._object(domain, link.source.object)} <span>${escapeHtml(link.source.type)}</span><code>${escapeHtml(link.source.quote)}</code></div>` : ''}${problem('links', index)}</div>`).join('')}` : ''}
+            ${domain.schemaOnly ? '' : `<h4>What to know <span class="domain-count">${rules.length}</span></h4>`}
+            ${domain.schemaOnly && !rules.length ? '' : rules.length ? rules.map(({ rule, index }) => this._rule(domain, rule, index, problem('rules', index))).join('') : '<p class="domain-none">Nothing is known about this table.</p>'}
             ${snippets.length ? `<h4>Queries <span class="domain-count">${snippets.length}</span></h4>${snippets.map(({ snippet, index }) => `
                 <div class="domain-snippet">
                     <div class="domain-snippet-title">${escapeHtml(snippet.title)}</div>

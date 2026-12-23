@@ -114,6 +114,14 @@ A "rule" without "on" stays on the map and underlines nothing: right for what is
 
 About 4 to 12 tables and 4 to 12 rules. Several small domains are better than a big one. Write in the language the user speaks to you, and keep the SQL names as they are.
 
+## A schema only
+When the user asks for a schema, not a domain: the tables they name and how they are linked, nothing else.
+1. read_objects on these tables: their foreign keys, both ways.
+2. For the tables still apart, search the code for their names (who_uses, then read_objects on what uses several of them) and read the joins. Give such a link the kind "deduced" and quote the join, with the condition it needs in "note".
+3. Add a table they did not name only when it is needed to reach another one, and say so in its "role". Never more than that.
+4. Two columns with the same name prove nothing. When no code joins two tables, leave them apart and tell the user.
+Write it with "schemaOnly": true, "rules": [] and "snippets": [], every key column in "columns", and one link for each pair of columns.
+
 ## Format
 {
   "format": "sqlwayfarer.domain", "formatVersion": 1,
