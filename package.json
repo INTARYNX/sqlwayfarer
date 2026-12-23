@@ -205,7 +205,7 @@
         "sqlwayfarer.experimental.domains": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Experimental. Business domains: a Domains tab that maps the tables of a business subject with their traps, and an underline in the query editor on what a domain warns about. Domains are files (`.domain.json`) that can be shared; nothing is sent anywhere."
+          "markdownDescription": "Experimental. Business domains: a Domains tab that maps the tables of a business subject with their traps, and an underline in the query editor on what a domain warns about. Domains are files (`.domain.json`) that can be shared. Claude Code can write them: once you connect it and allow a database, the structure and the code it reads are sent to Anthropic, never the rows. Without that, nothing is sent anywhere."
         },
         "sqlwayfarer.diagnostics.syntax": {
           "type": "boolean",
