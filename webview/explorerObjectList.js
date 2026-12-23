@@ -87,32 +87,7 @@ class ExplorerObjectListMethods {
         if (items.length === 0) return;
         const returnFocus = document.activeElement;
 
-        const menu = document.createElement('div');
-        menu.className = 'script-menu';
-        menu.setAttribute('role', 'menu');
-        items.forEach(({ label, title, onClick, separatorBefore }) => {
-            if (separatorBefore) {
-                const separator = document.createElement('div');
-                separator.className = 'script-menu-separator';
-                separator.setAttribute('role', 'separator');
-                menu.appendChild(separator);
-            }
-            const item = document.createElement('button');
-            item.className = 'script-menu-item';
-            item.setAttribute('role', 'menuitem');
-            item.textContent = label;
-            if (title) item.title = title;
-            item.addEventListener('click', (e) => {
-                e.stopPropagation();
-                this.closePopupMenu();
-                onClick();
-            });
-            // The mouse moving over an item takes focus along with it - otherwise
-            // the item auto-focused on open (below) and the one under the mouse
-            // can be two different ones, both highlighted at once.
-            item.addEventListener('mouseenter', () => item.focus());
-            menu.appendChild(item);
-        });
+        const menu = this._buildPopupMenu(items);
         menu.addEventListener('keydown', (e) => this._onPopupMenuKey(e, menu, returnFocus));
 
         document.body.appendChild(menu);
@@ -128,7 +103,7 @@ class ExplorerObjectListMethods {
 
         this._popupMenu = menu;
         this._popupMenuCloser = (e) => {
-            if (!menu.contains(e.target)) this.closePopupMenu();
+            if (!menu.contains(e.target) && !(this._popupSubmenu && this._popupSubmenu.contains(e.target))) this.closePopupMenu();
         };
         // Taken on the document, in the capture phase: a control that stops
         // the propagation of its own click does not keep the menu open, and
@@ -136,6 +111,85 @@ class ExplorerObjectListMethods {
         document.addEventListener('click', this._popupMenuCloser, true);
         const first = menu.querySelector('.script-menu-item');
         if (first) first.focus();
+    }
+
+    // The menu itself, not placed yet. An item has a label and either what it
+    // does (`onClick`) or the items it opens beside it (`submenu`, one level).
+    _buildPopupMenu(items, isSubmenu = false) {
+        const menu = document.createElement('div');
+        menu.className = 'script-menu';
+        menu.setAttribute('role', 'menu');
+        items.forEach(({ label, title, onClick, separatorBefore, submenu }) => {
+            if (separatorBefore) {
+                const separator = document.createElement('div');
+                separator.className = 'script-menu-separator';
+                separator.setAttribute('role', 'separator');
+                menu.appendChild(separator);
+            }
+            const item = document.createElement('button');
+            item.className = 'script-menu-item';
+            item.setAttribute('role', 'menuitem');
+            item.textContent = label;
+            if (title) item.title = title;
+            if (submenu) {
+                item.classList.add('has-submenu');
+                item.setAttribute('aria-haspopup', 'menu');
+                item.setAttribute('aria-expanded', 'false');
+                item._openSubmenu = focusFirst => this._openSubmenu(item, submenu, focusFirst);
+            }
+            item.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (submenu) { item._openSubmenu(false); return; }
+                this.closePopupMenu();
+                onClick();
+            });
+            // The mouse moving over an item takes focus along with it - otherwise
+            // the item auto-focused on open (below) and the one under the mouse
+            // can be two different ones, both highlighted at once.
+            item.addEventListener('mouseenter', () => {
+                item.focus();
+                if (submenu) item._openSubmenu(false);
+                else if (!isSubmenu) this._closeSubmenu();
+            });
+            menu.appendChild(item);
+        });
+        return menu;
+    }
+
+    // Beside its item, on the side that has room for it.
+    _openSubmenu(item, items, focusFirst) {
+        if (!this._popupSubmenu || this._popupSubmenu._opener !== item) {
+            this._closeSubmenu();
+            const menu = this._buildPopupMenu(items, true);
+            menu._opener = item;
+            menu.addEventListener('keydown', (e) => this._onSubmenuKey(e, menu));
+            document.body.appendChild(menu);
+            const rect = item.getBoundingClientRect();
+            const right = rect.right + menu.offsetWidth <= window.innerWidth - 8;
+            menu.style.left = `${Math.max(8, right ? rect.right : rect.left - menu.offsetWidth)}px`;
+            menu.style.top = `${Math.max(8, Math.min(rect.top - 5, window.innerHeight - menu.offsetHeight - 8))}px`;
+            item.setAttribute('aria-expanded', 'true');
+            this._popupSubmenu = menu;
+        }
+        if (focusFirst) this._popupSubmenu.querySelector('.script-menu-item').focus();
+    }
+
+    _closeSubmenu() {
+        if (!this._popupSubmenu) return;
+        this._popupSubmenu._opener.setAttribute('aria-expanded', 'false');
+        this._popupSubmenu.remove();
+        this._popupSubmenu = null;
+    }
+
+    _onSubmenuKey(event, menu) {
+        if (event.key === 'ArrowLeft' || event.key === 'Escape') {
+            event.preventDefault();
+            const opener = menu._opener;
+            this._closeSubmenu();
+            opener.focus();
+            return;
+        }
+        this._onPopupMenuKey(event, menu, null);
     }
 
     _onPopupMenuKey(event, menu, returnFocus) {
@@ -147,6 +201,11 @@ class ExplorerObjectListMethods {
             case 'ArrowUp': next = entries[(index - 1 + entries.length) % entries.length]; break;
             case 'Home': next = entries[0]; break;
             case 'End': next = entries[entries.length - 1]; break;
+            case 'ArrowRight':
+                if (index < 0 || !entries[index]._openSubmenu) return;
+                event.preventDefault();
+                entries[index]._openSubmenu(true);
+                return;
             case 'Escape':
             case 'Tab':
                 event.preventDefault();
@@ -160,6 +219,7 @@ class ExplorerObjectListMethods {
     }
 
     closePopupMenu() {
+        this._closeSubmenu();
         if (this._popupMenu) {
             this._popupMenu.remove();
             document.removeEventListener('click', this._popupMenuCloser, true);
@@ -298,20 +358,24 @@ class ExplorerObjectListMethods {
     // The Management actions of an object (or of a database): the first ones in the menu itself,
     // the others behind "Manage…", which opens in its place.
     managementItems(anchor, at, type, name, database) {
+        const items = this.managementActionsOf(type, name, database);
+        const menu = items.filter(item => item.short);
+        const others = items.filter(item => !item.short);
+        if (others.length) menu.push({ label: 'Manage…', title: 'The other actions of the Management tab', onClick: () => this._openPopupMenu(anchor, others, { at }) });
+        if (menu.length) menu[0].separatorBefore = true;
+        return menu;
+    }
+
+    managementActionsOf(type, name, database) {
         const manager = window.managementManager;
         if (!manager) return [];
-        const items = (OBJECT_LINKS[type] || []).filter(link => manager.actions.has(link.action) && !manager.blockedReason(manager.actions.get(link.action)))
+        return (OBJECT_LINKS[type] || []).filter(link => manager.actions.has(link.action) && !manager.blockedReason(manager.actions.get(link.action)))
             .map(link => ({
                 short: link.short,
                 label: link.label,
                 title: manager.actions.get(link.action).description,
                 onClick: () => manager.openAction(link.action, link.values(name), database)
             }));
-        const menu = items.filter(item => item.short);
-        const others = items.filter(item => !item.short);
-        if (others.length) menu.push({ label: 'Manage…', title: 'The other actions of the Management tab', onClick: () => this._openPopupMenu(anchor, others, { at }) });
-        if (menu.length) menu[0].separatorBefore = true;
-        return menu;
     }
 
     _buildStatsBadge(qualifiedName) {
