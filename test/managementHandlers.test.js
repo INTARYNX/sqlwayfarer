@@ -1,5 +1,6 @@
 const assert = require('assert');
 const ManagementHandlers = require('../panels/handlers/ManagementHandlers');
+const management = require('../database/management');
 const { MANAGEMENT_GROUPS, resolveParam } = require('../webview/managementManager');
 
 const ACTIONS = MANAGEMENT_GROUPS.flatMap(group => group.actions);
@@ -8,6 +9,16 @@ const BY_ID = new Map(ACTIONS.map(action => [action.id, action]));
 // The welcome values of every parameter of the inventory. Selects take their
 // default option, server-fed selects a representative value; the few colliding
 // names are resolved per action.
+// What a name says in one action and not in the others.
+const OWN_VALUES = {
+	HA13: { ip: '10.0.0.50', mask: '255.255.255.0' }, HA14: { url: 'TCP://sql2:1433' }, HA17: { firstUrl: 'TCP://a:5022', secondUrl: 'TCP://b:5022' }, HA26: { address: 'TCP://a:5022' },
+	S44: { flags: '1222' }, S36: { option: 'rpc out' }, S34: { rules: 'LOGIN app = Reports' },
+	T14: { boundaries: '20260101' }, T17: { partitions: '1, 3 TO 5' }, P19: { hints: 'MAXDOP 1' }, I18: { operation: 'dbo.Orders | IX_Orders_Date' },
+	SEC43: { certificate: 'Cert' },
+	B37: { recovery: 'FULL' }, B41: { dataFolder: 'C:\\Data' },
+	B36: { option: 'MAXDOP', value: '4' }, B30: { url: 'https://a.blob.core.windows.net/c/a.bak' }, B38: { pages: '1:57' }, B55: { collation: 'French_CI_AS' }
+};
+
 function paramsFor(action) {
 	const values = {
 		objectName: 'dbo.Orders',
@@ -63,6 +74,7 @@ function paramsFor(action) {
 		top: '10',
 		sort: 'CPU'
 	};
+	Object.assign(values, OWN_VALUES[action.id]);
 	const params = {};
 	for (const param of action.params || []) {
 		const resolved = resolveParam(param, params);
@@ -96,9 +108,10 @@ function paramsFor(action) {
 }
 
 // Nothing the Management tab reads may modify the server. RESTORE is allowed
-// only in its three metadata forms; EXEC only for xp_dirtree (the listing of a folder) and sp_readerrorlog (reading the log); DECLARE and IF are the header of the
+// only in its three metadata forms; EXEC only for xp_dirtree (the listing of a folder) and sp_readerrorlog (reading the log), and the
+// estimate of a compression (a sample in tempdb); DECLARE and IF are the header of the
 // "Modified since" query.
-const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+master\.(?:sys\.xp_dirtree|dbo\.sp_readerrorlog)\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
+const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+(?:master\.(?:sys\.xp_dirtree|dbo\.sp_readerrorlog)|sys\.sp_estimate_data_compression_savings)\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
 
 function assertReadOnly(text, label) {
 	const withoutStrings = String(text).replace(/'(?:[^']|'')*'/g, "''");
@@ -137,6 +150,9 @@ function fakeConnection() {
 			] };
 		}
 		if (text.includes('RESTORE VERIFYONLY')) return { recordset: [] };
+		if (text.includes('definition FROM sys.')) return { recordset: [{ definition: 'CREATE VIEW dbo.Orders2 AS SELECT 1 AS n' }] };
+		if (text.includes('sys.server_file_audits')) return { recordset: [{ folder: 'C:\\Audits\\', guid: '0A' }] };
+		if (text.includes("'PasswordHash'")) return { recordset: [{ name: 'app', type: 'S', sid: '0x01AB', password_hash: '0x0200AB', default_database_name: 'master' }] };
 		if (text.includes('AS key_index')) {
 			return { recordset: [{ key_index: 'PK_Orders' }] };
 		}
@@ -184,6 +200,8 @@ function fakeConnection() {
 				{ column_name: 'name', is_included_column: 1, key_ordinal: 0, index_column_id: 2 }
 			] };
 		}
+		if (text.includes('FROM sys.server_event_session_fields') || text.includes('JOIN sys.server_event_session_fields')) return { recordset: [{ file_name: 'Slow.xel' }] };
+		if (text.includes('FROM sys.availability_databases_cluster adc')) return { recordset: [{ database_name: 'Demo' }] };
 		if (text.includes('f.type_desc, f.size, f.max_size, f.growth, f.is_percent_growth')) {
 			return { recordset: [
 				{ name: 'Demo', physical_name: 'C:\\Data\\Demo.mdf', type_desc: 'ROWS', size: 1024, max_size: -1, growth: 8192, is_percent_growth: 0 },
@@ -810,11 +828,15 @@ suite('Management scripts', () => {
 	test('every script of the catalogue posts scriptGenerated and never writes to the server', async () => {
 		const scripts = ACTIONS.filter(action => action.kind === 'script');
 		assert.ok(scripts.length > 30);
+		const refused = [];
 		for (const action of scripts) {
 			const { handlers, last, connection } = setup();
 			await handlers.handleScript(action.id, 'Demo', paramsFor(action));
 			const message = last();
-			assert.strictEqual(message.command, 'scriptGenerated', action.id + ': ' + (message.message || ''));
+			if (message.command !== 'scriptGenerated') {
+				refused.push(action.id + ': ' + message.message);
+				continue;
+			}
 			assert.strictEqual(message.objectName, action.id, action.id);
 			assert.strictEqual(message.scriptType, 'management', action.id);
 			assert.strictEqual(message.preview, false, action.id);
@@ -822,10 +844,13 @@ suite('Management scripts', () => {
 			assert.strictEqual(connection.writes, 0, action.id + ' attempted a write');
 			for (const query of connection.executed) assertReadOnly(query.sql, action.id);
 		}
+		assert.deepStrictEqual(refused, []);
 	});
 
 	test('database-naming and server scripts carry no USE database, database-scoped ones do', async () => {
-		const noUse = new Set(['S6', 'S11', 'S18', 'S19', 'S20', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'M4', 'M6', 'M7', 'M8']);
+		// The scripts of database/management say it themselves.
+		const named = Object.keys(management.scripts).filter(id => management.scripts[id].scope !== 'database');
+		const noUse = new Set([...named, 'S6', 'S11', 'S18', 'S19', 'S20', 'S23', 'SEC2', 'SEC3', 'SEC4', 'SEC12', 'B2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B10', 'B12', 'B13', 'B14', 'B15', 'B17', 'B18', 'B19', 'B20', 'B23', 'B26', 'B27', 'M4', 'M6', 'M7', 'M8']);
 		for (const action of ACTIONS.filter(item => item.kind === 'script')) {
 			const { handlers, last } = setup();
 			await handlers.handleScript(action.id, 'Demo', paramsFor(action));

@@ -5,17 +5,44 @@ const {
 	proposePath, unavailableOn, optionsFor, engineLabel
 } = require('../webview/managementManager');
 
+const management = require('../database/management');
+const { MANAGEMENT_ACTIONS, MANAGEMENT_SERVER_LISTS } = require('../webview/managementActions');
+
 const actions = MANAGEMENT_GROUPS.flatMap(group => group.actions.map(action => ({ ...action, group: group.id })));
 const actionById = new Map(actions.map(action => [action.id, action]));
 
 suite('Management catalogue', () => {
+	const added = [...Object.keys(management.scripts), ...Object.keys(management.reports)];
+	const original = actions.filter(action => !added.includes(action.id));
+
+	test('the actions of database/management and the ones the page adds are the same', () => {
+		const listed = Object.values(MANAGEMENT_ACTIONS).flat();
+		assert.deepStrictEqual(listed.map(action => action.id).sort(), [...added].sort());
+		for (const action of listed) {
+			const known = management[action.kind === 'report' ? 'reports' : 'scripts'][action.id];
+			assert.ok(known, action.id + ' is a ' + action.kind);
+			assert.ok(['server', 'named', 'database'].includes(known.scope), action.id);
+			if (known.instance) assert.ok(action.notOnAzureSql, action.id + ' reads the instance');
+		}
+	});
+
+	test('a list read from the server is one the extension knows, and says whether it depends on the database', () => {
+		const sources = new Set(Object.values(MANAGEMENT_ACTIONS).flat().flatMap(action => action.params || [])
+			.flatMap(param => [param, ...Object.values((param.variants || { cases: {} }).cases)]).map(def => def.source).filter(Boolean));
+		for (const [kind, list] of Object.entries(management.lists)) {
+			assert.strictEqual(MANAGEMENT_SERVER_LISTS.includes(kind), list.scope === 'server', kind);
+			assert.ok(sources.has(kind), kind + ' is used');
+		}
+		assert.deepStrictEqual(MANAGEMENT_SERVER_LISTS.filter(kind => !management.lists[kind]), []);
+	});
+
 	test('holds every P1 and P2 function of the inventory, and the P3 ones', () => {
-		const byPriority = actions.reduce((counts, action) => {
+		const byPriority = original.reduce((counts, action) => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
 		assert.deepStrictEqual(byPriority, { P1: 37, P2: 59, P3: 30 });
-		assert.strictEqual(actions.length, 126);
+		assert.strictEqual(original.length, 126);
 		assert.deepStrictEqual(MANAGEMENT_GROUPS.map(group => group.id), ['server', 'availability', 'database', 'table', 'view', 'module', 'index', 'security', 'maintenance']);
 	});
 
@@ -130,7 +157,7 @@ suite('Management catalogue', () => {
 	});
 
 	test('the actions Azure SQL Database cannot run are flagged, and the risky options are opt-in', () => {
-		const flagged = [...actionById.values()].filter(action => action.notOnAzureSql).map(action => action.id);
+		const flagged = original.filter(action => action.notOnAzureSql).map(action => action.id);
 		assert.deepStrictEqual(flagged, ['S2', 'S3', 'S6', 'S21', 'S18', 'S19', 'S20', 'S10', 'S12', 'S15', 'S17', 'S22', 'S23', 'HA1', 'HA2', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B21', 'B14', 'B15', 'B25', 'SEC18']);
 		for (const id of ['B7', 'B8']) {
 			const replace = actionById.get(id).params.find(param => param.name === 'replace');

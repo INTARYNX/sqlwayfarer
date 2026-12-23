@@ -6,6 +6,7 @@ const { buildDatabaseScript } = require('../../database/databaseScript');
 const ManagementReports = require('../../database/managementReports');
 const { ActivitySampler } = require('../../database/managementActivity');
 const { ENGINE_SQL, describeEngine, writesCompressedBackups } = require('../../database/serverVersion');
+const management = require('../../database/management');
 const { choiceParam } = ManagementReports;
 
 // === Management handler ====================================================
@@ -106,6 +107,10 @@ class ManagementHandlers {
             if (!raw) throw new Error('Select a table first.');
             return splitObjectName(raw, 'Table name');
         };
+        if (management.lists[kind]) {
+            const list = management.lists[kind];
+            return list.read(this._reader(), list.scope === 'server' ? null : requireDb(), tableName);
+        }
         switch (kind) {
             case 'databases': {
                 const rows = await this._rows(null, `
@@ -342,6 +347,15 @@ class ManagementHandlers {
         }
     }
 
+    // What the scripts of database/management read the server with.
+    _reader() {
+        return {
+            rows: (database, sql, params) => this._rows(database, sql, params),
+            engine: () => this._engine(),
+            definition: (database, objectName) => this._databaseService.getObjectDefinition(database, objectName)
+        };
+    }
+
     async _engine() {
         return describeEngine((await this._rows(null, ENGINE_SQL))[0]);
     }
@@ -401,6 +415,13 @@ class ManagementHandlers {
             if (!raw) throw new Error(`${label} is required.`);
             return raw;
         };
+
+        const extra = management.scripts[action];
+        if (extra) {
+            const db = extra.scope === 'server' ? database : this._requireDatabase(database);
+            const context = extra.context ? await extra.context(this._reader(), db, p) : {};
+            return { script: extra.build(p, db, context), database: extra.scope === 'database' ? db : null };
+        }
 
         // Existing "Script as" actions: the generator service already does them.
         switch (action) {

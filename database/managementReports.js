@@ -7,6 +7,7 @@ const { setFromHeader, planRestores, buildRestoreScript } = require('./backupPla
 const diagnostics = require('./managementDiagnostics');
 const security = require('./managementSecurity');
 const availability = require('./managementAvailability');
+const management = require('./management');
 
 const {
     cleanRows,
@@ -274,6 +275,7 @@ ORDER BY bs.backup_finish_date`;
 
     async run(action, database, params) {
         const p = params || {};
+        if (management.reports[action]) return management.runReport(this, action, database, p);
         if (diagnostics.DIAGNOSTIC_REPORTS.has(action)) return diagnostics.run(this, action, database, p);
         if (security.SECURITY_REPORTS.has(action)) return security.run(this, action, database, p);
         if (availability.AVAILABILITY_REPORTS.has(action)) return availability.run(this, action, database, p);

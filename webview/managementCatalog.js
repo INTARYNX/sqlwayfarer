@@ -472,6 +472,21 @@ const MANAGEMENT_GROUPS = [
 ];
 
 
+// The actions described by subject (webview/managementActions.js) take their place in the group,
+// after the action they go with.
+const MANAGEMENT_ADDED = (typeof module !== 'undefined' && module.exports)
+    ? require('./managementActions').MANAGEMENT_ACTIONS
+    : MANAGEMENT_ACTIONS;
+
+for (const [groupId, added] of Object.entries(MANAGEMENT_ADDED)) {
+    const { actions } = MANAGEMENT_GROUPS.find(group => group.id === groupId);
+    for (const { after, ...action } of added) {
+        const index = after ? actions.findIndex(item => item.id === after) : actions.length - 1;
+        if (index < 0) throw new Error('Management catalogue: ' + action.id + ' goes after an unknown action');
+        actions.splice(index + 1, 0, action);
+    }
+}
+
 // === Parameter controls ====================================================
 // Each parameter declares the control that matches its nature: a server-fed
 // select, a closed list, a native file picker path, a number or a date/time.

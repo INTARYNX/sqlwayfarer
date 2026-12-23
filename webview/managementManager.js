@@ -15,6 +15,10 @@ const MANAGEMENT_CATEGORY_LIST = (typeof module !== 'undefined' && module.export
     ? require('./managementCatalog').MANAGEMENT_CATEGORIES
     : MANAGEMENT_CATEGORIES;
 
+const MANAGEMENT_SERVER_KINDS = (typeof module !== 'undefined' && module.exports)
+    ? require('./managementActions').MANAGEMENT_SERVER_LISTS
+    : MANAGEMENT_SERVER_LISTS;
+
 // === Input masks ===========================================================
 // What a field may hold while it is typed, the value it sends and what is
 // checked when the action is run. The mask of a parameter is declared in the
@@ -332,6 +336,7 @@ function nextSort(sort, column) {
 
 // Option lists that do not depend on the selected database: one cache entry serves every database.
 const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'schemaPermissions', 'databasePermissions', 'serverPermissions', 'oledbProviders', 'engine', 'serverCertificates']);
+for (const kind of MANAGEMENT_SERVER_KINDS) SERVER_LEVEL_LISTS.add(kind);
 // A list read from the server stays valid this long; after that it is read again when its action is on screen.
 const OPTION_TTL_MS = 5 * 60 * 1000;
 
