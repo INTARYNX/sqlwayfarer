@@ -1034,10 +1034,9 @@ ORDER BY (ISNULL(u.user_seeks, 0) + ISNULL(u.user_scans, 0) + ISNULL(u.user_look
                 // LIMITED reads only the pages above the leaf: the cheap default for a whole database.
                 const mode = choiceParam(p.mode, 'Mode', ['LIMITED', 'SAMPLED'], 'LIMITED');
                 const filter = tableFilter(p);
-                const sql = `SELECT s.name AS schema_name, t.name AS table_name, i.name AS index_name, i.type_desc,
-       CAST(ips.avg_fragmentation_in_percent AS decimal(5,2)) AS avg_fragmentation_in_percent,
-       ips.fragment_count, ips.page_count,
-       CAST(ips.avg_page_space_used_in_percent AS decimal(5,2)) AS avg_page_space_used_in_percent,
+                const sql = `SELECT CAST(ips.avg_fragmentation_in_percent AS decimal(5,2)) AS fragmentation_percent, ips.page_count,
+       s.name + N'.' + t.name AS table_name, i.name AS index_name, i.type_desc, ips.fragment_count,
+       CAST(ips.avg_page_space_used_in_percent AS decimal(5,2)) AS page_fullness,
        ips.record_count
 FROM sys.tables t
 JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -1045,10 +1044,11 @@ JOIN sys.indexes i ON i.object_id = t.object_id AND i.type > 0 AND i.name IS NOT
 CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(), t.object_id, i.index_id, NULL, '${mode}') ips
 WHERE t.is_ms_shipped = 0 AND ips.index_level = 0
   AND ${filter.clause}
-ORDER BY ips.avg_fragmentation_in_percent DESC, s.name, t.name, i.name`;
+ORDER BY CASE WHEN ips.page_count >= 1000 THEN 0 ELSE 1 END, ips.avg_fragmentation_in_percent DESC, s.name, t.name, i.name`;
                 const rows = await this.rows(db, sql, filter.params);
                 return {
-                    sections: [section('Fragmentation', ['schema_name', 'table_name', 'index_name', 'type_desc', 'avg_fragmentation_in_percent', 'fragment_count', 'page_count', 'avg_page_space_used_in_percent', 'record_count'], rows)],
+                    sections: [section('Fragmentation', ['fragmentation_percent', 'page_count', 'table_name', 'index_name', 'type_desc', 'fragment_count', 'page_fullness', 'record_count'], rows)],
+                    note: `${rows.filter(row => Number(row.page_count) >= 1000).length} of ${rows.length} indexes have 1000 pages or more: they come first. Below that, fragmentation changes nothing.`,
                     sql: sqlWithParams(sql, filter.params)
                 };
             }

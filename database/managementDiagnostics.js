@@ -104,7 +104,11 @@ const BENIGN_WAITS = [
     'SP_SERVER_DIAGNOSTICS_SLEEP', 'SQLTRACE_BUFFER_FLUSH', 'SQLTRACE_INCREMENTAL_FLUSH_SLEEP', 'SQLTRACE_WAIT_ENTRIES',
     'VDI_CLIENT_OTHER', 'WAIT_FOR_RESULTS', 'WAITFOR', 'WAITFOR_TASKTHREAD', 'WAIT_XTP_RECOVERY', 'WAIT_XTP_HOST_WAIT',
     'WAIT_XTP_OFFLINE_CKPT_NEW_LOG', 'WAIT_XTP_CKPT_CLOSE', 'XE_DISPATCHER_JOIN', 'XE_DISPATCHER_WAIT',
-    'XE_LIVE_TARGET_TVF', 'XE_TIMER_EVENT'
+    'XE_LIVE_TARGET_TVF', 'XE_TIMER_EVENT',
+    // Background threads of 2019 and later, mirroring, and what only waits for the operating system to be asked.
+    'PVS_PREALLOCATE', 'AZURE_IMDS_VERSIONS', 'DBMIRROR_DBM_EVENT', 'DBMIRROR_EVENTS_QUEUE', 'DBMIRROR_WORKER_QUEUE', 'DBMIRRORING_CMD',
+    'HADR_FABRIC_CALLBACK', 'POPULATE_LOCK_ORDINALS', 'PREEMPTIVE_HADR_LEASE_MECHANISM', 'PREEMPTIVE_OS_FLUSHFILEBUFFERS', 'PREEMPTIVE_SP_SERVER_DIAGNOSTICS',
+    'PWAIT_EXTENSIBILITY_CLEANUP_TASK', 'UCS_SESSION_REGISTRATION', 'XTP_PREEMPTIVE_TASK'
 ];
 
 // A short reading of the waits that come up most often.
@@ -121,6 +125,11 @@ const WAIT_MEANING = `CASE
            WHEN wait_type = 'IO_COMPLETION' THEN 'Non-data I/O (sorts, spills, backups)'
            WHEN wait_type LIKE 'HADR[_]SYNC[_]COMMIT' THEN 'Availability group: waiting for the synchronous replica'
            WHEN wait_type = 'WRITE_COMPLETION' THEN 'Writing to a file (backup, checkpoint)'
+           WHEN wait_type = 'PRINT_ROLLBACK_PROGRESS' THEN 'ALTER DATABASE waits for the sessions it rolls back'
+           WHEN wait_type = 'MSQL_XP' THEN 'An extended procedure is running'
+           WHEN wait_type = 'CXSYNC_PORT' THEN 'Parallelism: threads of a parallel query open and close together'
+           WHEN wait_type IN ('ASYNC_IO_COMPLETION', 'BACKUPTHREAD') THEN 'Long I/O: a backup, a restore, a file that is created'
+           WHEN wait_type LIKE 'PREEMPTIVE[_]OS[_]%' THEN 'Waiting for a call to the operating system'
            WHEN wait_type = 'BACKUPIO' OR wait_type = 'BACKUPBUFFER' THEN 'A backup is running'
        END`;
 
@@ -595,7 +604,7 @@ ORDER BY ips.avg_fragmentation_in_percent DESC, s.name, t.name, i.name`;
     });
     const header = `-- Indexes of ${bracketIdentifier(db)} with at least ${minPages} pages: reorganize from ${reorganize}% of fragmentation, rebuild from ${rebuild}%.${online ? '' : '\n-- ONLINE = OFF: a rebuild locks its table; add WITH (ONLINE = ON) on Enterprise or Azure SQL.'}\n`;
     return {
-        sections: [section('Indexes to maintain', ['schema_name', 'table_name', 'index_name', 'type_desc', 'partition_number', 'avg_fragmentation_in_percent', 'page_count', 'action', 'statement'], rows)],
+        sections: [section('Indexes to maintain', ['action', 'avg_fragmentation_in_percent', 'page_count', 'schema_name', 'table_name', 'index_name', 'type_desc', 'partition_number', 'statement'], rows)],
         sql: rows.length ? header + rows.map(row => `${row.statement} -- ${row.avg_fragmentation_in_percent}%, ${row.page_count} pages`).join('\n') : sqlWithParams(sql, filter.params),
         note: `${rows.length} index${rows.length === 1 ? '' : 'es'} above the thresholds. The scan is LIMITED but still reads the upper levels of every index: run it outside peak hours on a big database. Nothing is run: "Open in query" writes the ALTER INDEX statements.`
     };

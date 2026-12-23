@@ -128,7 +128,7 @@ suite('Diagnostic reports', () => {
 		const report = await diagnostics.run(reports, 'S14', null, { top: '5' });
 		const sql = reports.queries[0].sql;
 		assert.ok(sql.includes('SELECT TOP (5)'));
-		assert.ok(sql.includes("N'SLEEP_TASK'") && sql.includes("N'LAZYWRITER_SLEEP'"));
+		assert.ok(sql.includes("N'SLEEP_TASK'") && sql.includes("N'PVS_PREALLOCATE'") && sql.includes("N'LAZYWRITER_SLEEP'"));
 		assert.ok(sql.includes('Flushing the transaction log to disk'));
 		assert.strictEqual(report.sections[0].title, 'Waits');
 	});
