@@ -4,6 +4,22 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.38] - 2026-12-23
+
+### Added
+
+- **The Instance panel is laid out like the Object Explorer of SSMS**: the server, its databases, Tables, Views, Programmability, Security, Always On, Management and SQL Server Agent. A table opens on its columns, keys, constraints, triggers and indexes, a procedure on its parameters.
+- **New Query** is at the top of the panel, with the name of the database it opens on, and in every right click.
+- **The right clicks of SSMS**: Select Top 1000 Rows, Edit Rows, Design, Modify, Execute Stored Procedure, Script Table as, Tasks, Reports, Properties. Logins, Jobs, Activity Monitor and the like open the matching report or form of the Management and Agent tabs.
+- **`ALTER`, `DROP` and `DELETE` scripts** of an object, next to the others.
+
+### Changed
+
+- **The panel shows on the first opening, on the instance**, then comes back the way you left it. It also stays beside the Management and Agent tabs.
+- **The lists under the Query and Explorer tabs** include the one on screen and show an extract of the text, the folder of the file or the type of the object. A long list has a filter, the keyboard and the middle click work in it, and one button closes what is unchanged.
+- **A script made from the Instance panel opens on the database of its object**, without a `USE` line.
+- **The name of the open query keeps its room in the toolbar**: under 1500 pixels, Management, Agent and Data are icons.
+
 ## [0.99.37] - 2026-12-23
 
 ### Added
