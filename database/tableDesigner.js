@@ -8,24 +8,24 @@ const { bracketIdentifier, escapeLiteral } = require('./sqlIdentifier');
 // description of a table into T-SQL; nothing here connects to a server, and
 // the generated script is only text: the designer never runs it.
 //
-// design (create):
-//   { schema, name, columns: [{ name, type, args, nullable, identity,
-//     primaryKey, default }], indexes: [{ name, unique, columns: [names] }],
-//   foreignKeys: [{ name, columns: [names], refSchema, refTable,
-//     refColumns: [names], onDelete, onUpdate }],
-//   checks: [{ name, expression }] }
+// design:
+//   { schema, name, description,
+//     columns: [{ originalName, name, type, args, nullable, identity, identitySeed,
+//       identityIncrement, primaryKey, default, collation, sparse, mask, description,
+//       computed, expression, persisted }],
+//     primaryKey: { name, clustered, keys: [{ name, descending }], fillFactor, compression },
+//     indexes: [{ originalName, name, constraint, unique, clustered, columnstore,
+//       keys: [{ name, descending }], included, filter, fillFactor, compression }],
+//     foreignKeys: [{ name, columns, refSchema, refTable, refColumns, onDelete, onUpdate }],
+//     checks: [{ name, expression }],
+//     dropIndexes, dropForeignKeys, dropChecks: [names] }
 //
-// design (alter):
-//   same columns (each existing row carries originalName; a column without
-//   one is new), plus dropIndexes: [names], dropForeignKeys: [names],
-//   dropChecks: [names], indexes (new only), foreignKeys (new only), checks
-//   (new only).
+//   A column with an originalName is one the table has; an index with one replaces that index.
+//   The other indexes, foreign keys and checks are new, and what is not named in the drop lists
+//   stays. Without `primaryKey`, the key is made of the columns whose primaryKey is true.
 //
 // original is what the catalog held when the designer opened (see
-// DataBrowserHandlers._readTableDesign): columns with type/args/nullable/
-// identity/computed/defaultName/defaultValue, primaryKey { name, columns },
-// indexes [{ name, unique, columns, isConstraint }], foreignKeys,
-// checks [{ name, expression }].
+// DataBrowserHandlers._readTableDesign).
 
 const q = bracketIdentifier;
 const MAX_NAME = 128;
@@ -209,7 +209,7 @@ function defaultKey(text) {
 function validateDefaultExpression(raw) {
     const text = String(raw == null ? '' : raw).trim();
     if (!text) return '';
-    if (/;|--|\/\*|\*\//.test(text)) throw new Error('a single expression without ; or comments');
+    if (/;|--|\/\*|\*\//.test(stripStringLiterals(text))) throw new Error('a single expression without ; or comments');
     let depth = 0;
     let inQuote = false;
     for (let i = 0; i < text.length; i++) {
@@ -268,7 +268,7 @@ function expressionReferencesColumn(expression, columnName) {
     const name = String(columnName == null ? '' : columnName);
     if (!name) return false;
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const bracketed = name.replace(/]/g, '\\]').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const bracketed = name.replace(/]/g, ']]').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`\\[${bracketed}\\]`, 'i').test(source)) return true;
     return new RegExp(`(^|[^A-Za-z0-9_@#$])${escaped}([^A-Za-z0-9_@#$]|$)`, 'i').test(source);
 }
@@ -311,9 +311,30 @@ function autoName(prefix, tableName, columns) {
 
 // === Columns of the form ===================================================
 
-function normalizeDesignColumn(raw, index) {
+const CHARACTER_TYPE = /^(n?char|n?varchar|n?text)\b/i;
+
+function integerText(value, fallback, label) {
+    const text = String(value == null ? '' : value).trim() || fallback;
+    if (!/^-?\d+$/.test(text)) throw new Error(`${label} must be a whole number.`);
+    return text;
+}
+
+// `original` is the column as the catalog holds it, or null for a new one: what the form does
+// not say (an attribute left undefined) stays as it is.
+function normalizeDesignColumn(raw, index, original = null) {
     if (!raw || typeof raw !== 'object') throw new Error(`Column ${index + 1} is invalid.`);
     const name = cleanColumnName(raw.name, index);
+    const kept = (key, fallback) => (raw[key] === undefined ? (original && original[key]) || fallback : raw[key]);
+    const description = String(kept('description', '') || '').replace(/\r\n/g, '\n').trim();
+    if (description.length > 3750) throw new Error(`The description of [${name}] is longer than 3750 characters.`);
+    const common = {
+        name, description,
+        primaryKey: !!raw.primaryKey,
+        isNew: !raw.originalName,
+        originalName: raw.originalName == null || raw.originalName === '' ? null : String(raw.originalName).trim()
+    };
+    if (raw.computed) return { ...common, ...computedPart(raw, name, original), nullable: raw.nullable !== false && !raw.primaryKey, identity: false, computed: true, defaultText: '', defaultKey: '', collation: '', sparse: false, mask: '' };
+
     let canonicalType;
     try {
         canonicalType = normalizeColumnType(raw.type, raw.args);
@@ -332,36 +353,73 @@ function normalizeDesignColumn(raw, index) {
             throw new Error(`[${name}] has an invalid default value: ${error.message}`);
         }
     }
+    let seed = '1';
+    let increment = '1';
     if (identity) {
         if (!isIdentityType(canonicalType)) {
             throw new Error(`[${name}] must be an integer type (or decimal with scale 0) to be an identity column.`);
         }
         if (nullable) throw new Error(`[${name}] is an identity column and must be NOT NULL.`);
         if (defaultText) throw new Error(`[${name}] is an identity column and cannot have a default value.`);
+        seed = integerText(raw.identitySeed, '1', `The first value of [${name}]`);
+        increment = integerText(raw.identityIncrement, '1', `The step of [${name}]`);
+        if (/^-?0+$/.test(increment)) throw new Error(`The step of [${name}] cannot be 0.`);
     }
     if (primaryKey && nullable) {
         throw new Error(`[${name}] is in the primary key and must be NOT NULL.`);
     }
+    // A type that is not a character one any more has no collation left to keep.
+    const character = CHARACTER_TYPE.test(canonicalType);
+    const collation = character || raw.collation ? String(kept('collation', '') || '').trim() : '';
+    if (collation && !/^\w+$/.test(collation)) throw new Error(`[${name}] has an invalid collation: "${collation}".`);
+    if (collation && !character) throw new Error(`[${name}] is not a character column: it has no collation.`);
+    const sparse = raw.sparse === undefined ? !!(original && original.sparse && nullable) : !!raw.sparse;
+    if (sparse && !nullable) throw new Error(`[${name}] is sparse and must allow NULL.`);
+    const mask = String(kept('mask', '') || '').trim();
     return {
-        name, canonicalType, nullable, identity, primaryKey,
+        ...common, canonicalType, nullable, identity, seed, increment, collation, sparse, mask,
         defaultText, defaultKey: defaultText ? defaultKey(defaultText) : '',
-        computed: !!raw.computed,
-        isNew: !raw.originalName,
-        originalName: raw.originalName == null || raw.originalName === '' ? null : String(raw.originalName).trim()
+        computed: false
     };
 }
 
-function columnDefinition(column) {
+function computedPart(raw, name, original) {
+    const given = raw.expression != null ? raw.expression : raw.computedDefinition;
+    let expression = '';
+    if (String(given == null ? '' : given).trim()) {
+        try {
+            expression = validateDefaultExpression(given);
+        } catch (error) {
+            throw new Error(`[${name}] has an invalid expression: ${error.message}`);
+        }
+    } else if (original && original.computed) {
+        expression = unwrapDefault(original.computedDefinition || '');
+    } else {
+        throw new Error(`[${name}] is computed: it needs an expression, such as [Quantity] * [Price].`);
+    }
+    const persisted = raw.persisted === undefined ? !!(original && original.persisted) : !!raw.persisted;
+    if (raw.primaryKey && !persisted) throw new Error(`[${name}] is computed: it has to be persisted to be in the primary key.`);
+    return { expression, persisted };
+}
+
+// `defaultName` names the default: a name of its own is the one the next script can refer to.
+function columnDefinition(column, defaultName) {
+    if (column.computed) return `${q(column.name)} AS (${column.expression})${column.persisted ? ` PERSISTED${column.nullable ? '' : ' NOT NULL'}` : ''}`;
     let text = `${q(column.name)} ${column.canonicalType}`;
-    if (column.identity) text += ' IDENTITY(1,1)';
+    if (column.collation) text += ` COLLATE ${column.collation}`;
+    if (column.sparse) text += ' SPARSE';
+    if (column.mask) text += ` MASKED WITH (FUNCTION = '${escapeLiteral(column.mask)}')`;
+    if (column.identity) text += ` IDENTITY(${column.seed},${column.increment})`;
     text += column.nullable ? ' NULL' : ' NOT NULL';
-    if (column.defaultText) text += ` DEFAULT (${column.defaultText})`;
+    if (column.defaultText) text += `${defaultName ? ` CONSTRAINT ${q(defaultName)}` : ''} DEFAULT (${column.defaultText})`;
     return text;
 }
 
 function tableRef(schema, name) {
     return `${q(schema)}.${q(name)}`;
 }
+
+const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 // Resolves the column names an index or a foreign key lists against the final
 // columns of the table (case-insensitive), in the order given.
@@ -382,26 +440,91 @@ function resolveColumnList(list, columns, context) {
     return out;
 }
 
-function normalizeIndexes(rawIndexes, columns, tableName, usedNames, label) {
-    const list = Array.isArray(rawIndexes) ? rawIndexes : [];
-    return list.map((raw, index) => {
-        if (!raw || typeof raw !== 'object') throw new Error(`Index ${index + 1} is invalid.`);
-        let name = String(raw.name == null ? '' : raw.name).trim();
-        const cols = resolveColumnList(raw.columns, columns, name ? `Index [${name}]` : `Index ${index + 1}`);
-        if (name) {
-            cleanName(name, 'Index name');
-            if (usedNames.has(name.toLowerCase())) throw new Error(`An index named [${name}] already exists on ${label}.`);
-            usedNames.add(name.toLowerCase());
-        } else {
-            name = uniqueGeneratedName(autoName('IX', tableName, cols), usedNames);
+// === Indexes and keys ======================================================
+//
+// What the form says of an index: { originalName, name, constraint, unique, clustered,
+// columnstore, keys: [{ name, descending }] (or columns: [names]), included: [names], filter,
+// fillFactor, compression }. It becomes the same `definition` as the one read from the catalog
+// (readIndexDefinition), so one function writes both.
+
+const CLUSTERED_TYPES = new Set([1, 5]);
+const COLUMNSTORE_TYPES = new Set([5, 6]);
+const COMPRESSIONS = { rowstore: ['NONE', 'ROW', 'PAGE'], columnstore: ['COLUMNSTORE', 'COLUMNSTORE_ARCHIVE'] };
+
+function normalizeKeys(raw, columns, context) {
+    const keys = Array.isArray(raw.keys) ? raw.keys : (raw.columns || []).map(name => ({ name }));
+    const names = resolveColumnList(keys.map(key => key && key.name), columns, context);
+    return names.map((name, index) => ({ name, descending: !!keys[index].descending }));
+}
+
+// The options of the form, and those it does not show (`others`), kept from the catalog.
+function indexOptions(raw, context, columnstore, others = []) {
+    const options = [];
+    const fill = String(raw.fillFactor == null ? '' : raw.fillFactor).trim();
+    if (fill && fill !== '0') {
+        if (!/^\d+$/.test(fill) || Number(fill) > 100) throw new Error(`${context}: the fill factor is between 1 and 100.`);
+        if (columnstore) throw new Error(`${context} is a columnstore index: it has no fill factor.`);
+        options.push(`FILLFACTOR = ${Number(fill)}`);
+    }
+    options.push(...others.filter(option => !/^(FILLFACTOR|DATA_COMPRESSION)\b/.test(option)));
+    const compression = String(raw.compression == null ? '' : raw.compression).trim().toUpperCase();
+    if (compression === 'BY PARTITION') options.push(...others.filter(option => /^DATA_COMPRESSION\b/.test(option)));
+    else if (compression) {
+        if (!COMPRESSIONS[columnstore ? 'columnstore' : 'rowstore'].includes(compression)) throw new Error(`${context}: unknown compression "${raw.compression}".`);
+        if (compression !== 'NONE' && compression !== 'COLUMNSTORE') options.push(`DATA_COMPRESSION = ${compression}`);
+    }
+    return options;
+}
+
+function normalizeIndex(raw, index, { columns, tableName, usedNames, label, original, columnName }) {
+    if (!raw || typeof raw !== 'object') throw new Error(`Index ${index + 1} is invalid.`);
+    let name = String(raw.name == null ? '' : raw.name).trim();
+    const context = name ? `Index [${name}]` : `Index ${index + 1}`;
+    const constraint = !!raw.constraint;
+    const columnstore = !!raw.columnstore;
+    const clustered = !!raw.clustered;
+    const unique = constraint || (!!raw.unique && !columnstore);
+    const everyColumn = columnstore && clustered;
+    const keys = columnstore ? [] : normalizeKeys(raw, columns, context);
+    const listed = columnstore && !everyColumn ? normalizeKeys(raw, columns, context).map(key => key.name) : [];
+    const included = columnstore ? listed : (Array.isArray(raw.included) && raw.included.length ? resolveColumnList(raw.included, columns, context) : []);
+    if (!columnstore) {
+        for (const column of included) if (keys.some(key => same(key.name, column))) throw new Error(`${context} has [${column}] both in its key and in INCLUDE.`);
+        if (included.length && constraint) throw new Error(`${context} is a unique constraint: INCLUDE is for an index.`);
+        if (included.length && clustered) throw new Error(`${context} is clustered: it already holds every column, INCLUDE is for a nonclustered index.`);
+    }
+    let filter = null;
+    if (String(raw.filter == null ? '' : raw.filter).trim()) {
+        if (constraint) throw new Error(`${context} is a unique constraint: a filter is for an index.`);
+        if (clustered) throw new Error(`${context} is clustered: a filter is for a nonclustered index.`);
+        try {
+            filter = validateDefaultExpression(raw.filter);
+            // A filter nobody touched follows the columns that are renamed.
+            const kept = original && original.definition && original.definition.filter;
+            if (kept && defaultKey(kept) === defaultKey(filter)) filter = renameInExpression(unwrapDefault(kept), columnName);
+        } catch (error) {
+            throw new Error(`${context} has an invalid filter: ${error.message}`);
         }
-        return {
-            name,
-            unique: !!raw.unique,
-            columns: cols,
-            sql: `CREATE ${raw.unique ? 'UNIQUE ' : ''}INDEX ${q(name)} ON ${label} (${cols.map(q).join(', ')});`
-        };
-    });
+    }
+    if (name) {
+        cleanName(name, 'Index name');
+        if (usedNames.has(name.toLowerCase())) throw new Error(`An index named [${name}] already exists on ${label}.`);
+        usedNames.add(name.toLowerCase());
+    } else {
+        name = uniqueGeneratedName(autoName(constraint ? 'UQ' : everyColumn ? 'CCI' : columnstore ? 'NCCI' : 'IX', tableName, keys.map(key => key.name)), usedNames);
+    }
+    const before = (original && original.definition) || {};
+    return {
+        name, unique, isConstraint: constraint, columns: keys.map(key => key.name),
+        definition: {
+            type: columnstore ? (clustered ? 5 : 6) : (clustered ? 1 : 2),
+            keys, included, filter,
+            options: indexOptions(raw, context, columnstore, before.options),
+            disabled: !!before.disabled,
+            space: before.space || null, partitionColumn: before.partitionColumn || null,
+            properties: before.properties || []
+        }
+    };
 }
 
 function normalizeChecks(rawChecks, tableName, usedNames, label) {
@@ -490,6 +613,74 @@ function finishScript(kind, schema, name, database, statements, now) {
 
 // === CREATE TABLE ==========================================================
 
+function checkColumnNames(columns) {
+    const seen = new Set();
+    for (const column of columns) {
+        const lower = column.name.toLowerCase();
+        if (seen.has(lower)) throw new Error(`Column name [${column.name}] is used twice.`);
+        seen.add(lower);
+    }
+    if (columns.filter(column => column.identity).length > 1) throw new Error('A table can have only one identity column.');
+}
+
+// The keys of the primary key: those of `primaryKey.keys`, else the columns ticked in the list.
+// `before` gives the order and the directions of the key the table has: opening a table does not
+// change the order of its key.
+function primaryKeyColumns(design, columns, before = []) {
+    if (design.primaryKey && Array.isArray(design.primaryKey.keys)) {
+        if (design.primaryKey.keys.length === 0) return [];
+        const keys = normalizeKeys(design.primaryKey, columns, 'The primary key');
+        for (const key of keys) {
+            const column = columns.find(item => item.name === key.name);
+            if (column.computed) {
+                if (!column.persisted) throw new Error(`[${key.name}] is computed: it has to be persisted to be in the primary key.`);
+                column.nullable = false;
+            } else if (column.nullable) throw new Error(`[${key.name}] is in the primary key and must be NOT NULL.`);
+        }
+        return keys;
+    }
+    const ticked = columns.filter(column => column.primaryKey).map(column => column.name);
+    const known = before.filter(key => ticked.some(name => same(name, key.name)));
+    if (known.length === before.length && known.length === ticked.length) return known;
+    return ticked.map(name => ({ name, descending: known.some(key => same(key.name, name) && key.descending) }));
+}
+
+function checkClustered(indexes) {
+    const clustered = indexes.filter(ix => ix && ix.definition && CLUSTERED_TYPES.has(ix.definition.type));
+    if (clustered.length > 1) throw new Error(`A table can have only one clustered index: ${clustered.map(ix => `[${ix.name}]`).join(' and ')} are clustered.`);
+}
+
+function primaryKeyIndex(design, name, keys, { columns, original, otherIndexes }) {
+    const raw = design.primaryKey || {};
+    const before = (original && original.definition) || {};
+    const clustered = raw.clustered !== undefined ? !!raw.clustered
+        : before.type ? before.type === 1 : !otherIndexes.some(ix => CLUSTERED_TYPES.has(ix.definition.type));
+    // A key that does not hold the column of the partitions any more leaves the partition scheme.
+    const partitioned = before.partitionColumn && !keys.some(key => same(key.name, columns(before.partitionColumn)));
+    return {
+        name, unique: true, isPrimaryKey: true, isConstraint: true, columns: keys.map(key => key.name),
+        definition: {
+            type: clustered ? 1 : 2, keys, included: [], filter: null,
+            options: design.primaryKey && ('fillFactor' in raw || 'compression' in raw) ? indexOptions(raw, 'The primary key', false, before.options) : before.options || [],
+            space: partitioned ? null : before.space || null, partitionColumn: partitioned ? null : before.partitionColumn || null,
+            properties: before.properties || []
+        }
+    };
+}
+
+function propertySql(procedure, name, value, schema, table, level, item) {
+    const text = part => `N'${escapeLiteral(part)}'`;
+    return `EXEC sys.${procedure} @name = ${text(name)}${value === null ? '' : `, @value = ${text(value)}`}, @level0type = N'SCHEMA', @level0name = ${text(schema)}, @level1type = N'TABLE', @level1name = ${text(table)}${level ? `, @level2type = N'${level}', @level2name = ${text(item)}` : ''};`;
+}
+
+// The statement that brings a description from `before` to `after`, or none.
+function descriptionSql(before, after, schema, table, column) {
+    // The form trims what it holds: spaces at the end of the old text are not a change.
+    if (String(before || '').replace(/\r\n/g, '\n').trim() === (after || '')) return [];
+    const procedure = !after ? 'sp_dropextendedproperty' : before ? 'sp_updateextendedproperty' : 'sp_addextendedproperty';
+    return [propertySql(procedure, 'MS_Description', after ? after : null, schema, table, column ? 'COLUMN' : '', column)];
+}
+
 function buildCreateTableScript(design, { database = '', now = new Date() } = {}) {
     if (!design || typeof design !== 'object') throw new Error('No table definition was given.');
     const schema = cleanName(design.schema, 'Schema name');
@@ -498,42 +689,45 @@ function buildCreateTableScript(design, { database = '', now = new Date() } = {}
     if (rawColumns.length === 0) throw new Error('A table needs at least one column.');
 
     const columns = rawColumns.map((raw, index) => {
-        if (raw && raw.computed) throw new Error(`[${String(raw.name || '').trim() || 'Column ' + (index + 1)}] is computed: computed columns can only be kept from an existing table.`);
         if (raw && raw.originalName) throw new Error(`Column [${String(raw.name || '').trim()}] refers to an existing column: creating a table takes only new columns.`);
         return normalizeDesignColumn(raw, index);
     });
-
-    const seen = new Map();
-    for (const column of columns) {
-        const lower = column.name.toLowerCase();
-        if (seen.has(lower)) throw new Error(`Column name [${column.name}] is used twice.`);
-        seen.set(lower, column);
-    }
-    const identities = columns.filter(column => column.identity);
-    if (identities.length > 1) throw new Error('A table can have only one identity column.');
+    checkColumnNames(columns);
+    if (columns.every(column => column.computed)) throw new Error('A table needs at least one column that is not computed.');
 
     const label = tableRef(schema, name);
     const constraintNames = new Set();
     const indexNames = new Set();
-    const pkColumns = columns.filter(column => column.primaryKey);
 
-    const lines = columns.map(column => `    ${columnDefinition(column)}`);
+    const keys = primaryKeyColumns(design, columns);
     let pkName = null;
-    if (pkColumns.length > 0) {
-        pkName = uniqueGeneratedName(autoName('PK', name, []), constraintNames);
+    if (keys.length > 0) {
+        const given = String((design.primaryKey && design.primaryKey.name) || '').trim();
+        pkName = given ? cleanName(given, 'Primary key name') : autoName('PK', name, []);
+        constraintNames.add(pkName.toLowerCase());
         indexNames.add(pkName.toLowerCase());
-        lines.push(`    CONSTRAINT ${q(pkName)} PRIMARY KEY (${pkColumns.map(column => q(column.name)).join(', ')})`);
     }
+    const indexes = (Array.isArray(design.indexes) ? design.indexes : [])
+        .map((raw, index) => normalizeIndex(raw, index, { columns, tableName: name, usedNames: indexNames, label }));
+    const primaryKey = pkName ? primaryKeyIndex(design, pkName, keys, { columns: column => column, otherIndexes: indexes }) : null;
+    checkClustered([primaryKey, ...indexes]);
+    for (const ix of indexes) if (ix.isConstraint) constraintNames.add(ix.name.toLowerCase());
+
     const checks = normalizeChecks(design.checks, name, constraintNames, label);
-    for (const check of checks) {
-        lines.push(`    CONSTRAINT ${q(check.name)} CHECK (${check.expression})`);
-    }
+    const foreignKeys = normalizeForeignKeys(design.foreignKeys, columns, constraintNames, name, label);
+    const lines = columns.map(column => `    ${columnDefinition(column, column.defaultText ? uniqueGeneratedName(autoName('DF', name, [column.name]), constraintNames) : '')}`);
+    if (primaryKey) lines.push(`    ${keyConstraint(primaryKey, column => column)}`);
+    for (const check of checks) lines.push(`    CONSTRAINT ${q(check.name)} CHECK (${check.expression})`);
     const createSql = `CREATE TABLE ${label} (\n${lines.join(',\n')}\n);`;
 
-    const indexes = normalizeIndexes(design.indexes, columns, name, indexNames, label);
-    const foreignKeys = normalizeForeignKeys(design.foreignKeys, columns, constraintNames, name, label);
-
-    return finishScript('new table', schema, name, database, [createSql, ...indexes.map(ix => ix.sql), ...foreignKeys.map(fk => fk.sql)], now);
+    const place = { schema, name, label, columnName: column => column };
+    return finishScript('new table', schema, name, database, [
+        createSql,
+        ...clusteredFirst(indexes).flatMap(ix => recreateIndex(ix, place)),
+        ...foreignKeys.map(fk => fk.sql),
+        ...descriptionSql('', String(design.description || '').trim(), schema, name),
+        ...columns.flatMap(column => descriptionSql('', column.description, schema, name, column.name))
+    ], now);
 }
 
 // === What is dropped for an ALTER COLUMN, and created again as it was =======
@@ -548,19 +742,26 @@ function readIndexDefinition(row, columnRows) {
     try { partitions = JSON.parse(row.partitions_json || '[]'); } catch { /* an older reader */ }
     try { properties = JSON.parse(row.properties_json || '[]'); } catch { /* an older reader */ }
     if (!info.type) return null;
+    const kinds = [...new Set(partitions.map(part => part.kind))];
     return {
         type: info.type,
         kind: String(info.type_desc || ''),
         keys: columnRows.filter(item => Number(item.key_ordinal) > 0).map(item => ({ name: item.column_name, descending: !!item.is_descending_key })),
         included: columnRows.filter(item => !!item.is_included_column).map(item => item.column_name),
         filter: info.has_filter ? info.filter_definition : null,
+        // An XML or a spatial index has no key of its own: every column it lists counts.
+        others: Number(info.type) > 2 ? columnRows.map(item => item.column_name) : [],
+        order: columnRows.map(columnOrder).filter(item => item.ordinal > 0).sort((a, b) => a.ordinal - b.ordinal).map(item => item.name),
+        fillFactor: Number(info.fill_factor) > 0 ? Number(info.fill_factor) : null,
+        compression: kinds.length > 1 ? 'BY PARTITION' : kinds[0] || 'NONE',
         options: [
             info.fill_factor > 0 && `FILLFACTOR = ${Number(info.fill_factor)}`,
             info.is_padded && 'PAD_INDEX = ON',
             info.ignore_dup_key && 'IGNORE_DUP_KEY = ON',
             row.no_recompute && 'STATISTICS_NORECOMPUTE = ON',
-            info.allow_row_locks === false && 'ALLOW_ROW_LOCKS = OFF',
-            info.allow_page_locks === false && 'ALLOW_PAGE_LOCKS = OFF',
+            !COLUMNSTORE_TYPES.has(info.type) && info.allow_row_locks === false && 'ALLOW_ROW_LOCKS = OFF',
+            !COLUMNSTORE_TYPES.has(info.type) && info.allow_page_locks === false && 'ALLOW_PAGE_LOCKS = OFF',
+            info.compression_delay > 0 && `COMPRESSION_DELAY = ${Number(info.compression_delay)}`,
             info.optimize_for_sequential_key && 'OPTIMIZE_FOR_SEQUENTIAL_KEY = ON',
             ...compressionOptions(partitions)
         ].filter(Boolean),
@@ -571,22 +772,38 @@ function readIndexDefinition(row, columnRows) {
     };
 }
 
+// The place of a column in the ORDER of a columnstore index: SQL Server 2022 and later.
+function columnOrder(row) {
+    let info = {};
+    try { info = JSON.parse(row.column_json || '{}'); } catch { /* an older reader */ }
+    return { name: row.column_name, ordinal: Number(info.column_store_order_ordinal) || 0 };
+}
+
 // One option when every partition is compressed the same way, else one by kind.
 function compressionOptions(partitions) {
     const kinds = new Map();
     for (const part of partitions) kinds.set(part.kind, [...(kinds.get(part.kind) || []), part.number]);
-    if (kinds.size < 2) return [...kinds.keys()].filter(kind => kind !== 'NONE').map(kind => `DATA_COMPRESSION = ${kind}`);
+    if (kinds.size < 2) return [...kinds.keys()].filter(kind => kind !== 'NONE' && kind !== 'COLUMNSTORE').map(kind => `DATA_COMPRESSION = ${kind}`);
     return [...kinds].map(([kind, numbers]) => `DATA_COMPRESSION = ${kind} ON PARTITIONS (${numbers.join(', ')})`);
 }
 
 // Every column an index depends on: its keys, its INCLUDE, its filter, its partitions.
 function indexUsesColumn(ix, column) {
-    const same = name => String(name).toLowerCase() === String(column).toLowerCase();
     const definition = ix.definition;
-    if ((ix.columns || []).some(same)) return true;
-    return !!definition && (definition.included.some(same)
-        || (!!definition.partitionColumn && same(definition.partitionColumn))
+    if ((ix.columns || []).some(name => same(name, column))) return true;
+    return !!definition && ([...definition.included, ...(definition.others || [])].some(name => same(name, column))
+        || (!!definition.partitionColumn && same(definition.partitionColumn, column))
         || (!!definition.filter && expressionReferencesColumn(definition.filter, column)));
+}
+
+// An expression of the catalog with the columns that are renamed: SQL Server always writes them
+// in brackets. What is between quotes stays.
+function renameInExpression(expression, columnName) {
+    return String(expression).replace(/'(?:[^']|'')*'|\[((?:[^\]]|\]\])+)\]/g, (text, inside) => {
+        if (inside === undefined) return text;
+        const name = inside.replace(/\]\]/g, ']');
+        return columnName(name) === name ? text : q(columnName(name));
+    });
 }
 
 function indexTail(definition, columnName) {
@@ -596,37 +813,67 @@ function indexTail(definition, columnName) {
 }
 
 const keyList = (definition, columnName) => definition.keys.map(key => `${q(columnName(key.name))}${key.descending ? ' DESC' : ''}`).join(', ');
+const clusteredLast = list => [...list.filter(ix => !CLUSTERED_TYPES.has(ix.definition.type)), ...list.filter(ix => CLUSTERED_TYPES.has(ix.definition.type))];
+const clusteredFirst = list => [...list.filter(ix => CLUSTERED_TYPES.has(ix.definition.type)), ...list.filter(ix => !CLUSTERED_TYPES.has(ix.definition.type))];
 
-function restoreProperties(properties, schema, table, level, name) {
-    return (properties || []).map(property => `EXEC sys.sp_addextendedproperty @name = N'${escapeLiteral(property.name)}', @value = N'${escapeLiteral(property.value)}', @level0type = N'SCHEMA', @level0name = N'${escapeLiteral(schema)}', @level1type = N'TABLE', @level1name = N'${escapeLiteral(table)}', @level2type = N'${level}', @level2name = N'${escapeLiteral(name)}';`);
+// An older reader (or a test) only gives the columns.
+function withDefinition(ix, type) {
+    if (!ix || ix.definition) return ix;
+    return { ...ix, definition: { type, keys: (ix.columns || []).map(name => ({ name, descending: false })), included: [], filter: null, options: [], properties: [] } };
 }
 
-// The statements that create an index, or the key behind a constraint, the way it was.
+function restoreProperties(properties, schema, table, level, name) {
+    return (properties || []).map(property => propertySql('sp_addextendedproperty', property.name, String(property.value), schema, table, level, name));
+}
+
+function keyConstraint(ix, columnName) {
+    const definition = ix.definition;
+    return `CONSTRAINT ${q(ix.name)} ${ix.isPrimaryKey ? 'PRIMARY KEY' : 'UNIQUE'} ${definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED'} (${keyList(definition, columnName)})${indexTail(definition, columnName)}`;
+}
+
+// The statements that create an index, or the key behind a constraint, the way it is described.
 function recreateIndex(ix, { schema, name, label, columnName }) {
     const definition = ix.definition;
-    if (!definition) {
-        const cols = ix.columns.map(columnName).map(q).join(', ');
-        return [ix.isConstraint ? `ALTER TABLE ${label} ADD CONSTRAINT ${q(ix.name)} UNIQUE (${cols});` : `CREATE ${ix.unique ? 'UNIQUE ' : ''}INDEX ${q(ix.name)} ON ${label} (${cols});`];
-    }
-    const keys = keyList(definition, columnName);
-    const kind = definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED';
+    const names = list => list.map(columnName).map(q).join(', ');
     const tail = indexTail(definition, columnName);
-    const included = definition.included.length ? ` INCLUDE (${definition.included.map(columnName).map(q).join(', ')})` : '';
-    const filter = definition.filter ? ` WHERE ${definition.filter}` : '';
+    const filter = definition.filter ? ` WHERE ${renameInExpression(definition.filter, columnName)}` : '';
+    const ordered = definition.order && definition.order.length ? ` ORDER (${names(definition.order)})` : '';
+    let create;
+    if (ix.isConstraint) create = `ALTER TABLE ${label} ADD ${keyConstraint(ix, columnName)};`;
+    else if (definition.type === 5) create = `CREATE CLUSTERED COLUMNSTORE INDEX ${q(ix.name)} ON ${label}${ordered}${tail};`;
+    else if (definition.type === 6) create = `CREATE NONCLUSTERED COLUMNSTORE INDEX ${q(ix.name)} ON ${label} (${names(definition.included)})${ordered}${filter}${tail};`;
+    else {
+        const included = definition.included.length ? ` INCLUDE (${names(definition.included)})` : '';
+        create = `CREATE ${ix.unique ? 'UNIQUE ' : ''}${definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED'} INDEX ${q(ix.name)} ON ${label} (${keyList(definition, columnName)})${included}${filter}${tail};`;
+    }
     return [
-        ix.isConstraint
-            ? `ALTER TABLE ${label} ADD CONSTRAINT ${q(ix.name)} UNIQUE ${kind} (${keys})${tail};`
-            : `CREATE ${ix.unique ? 'UNIQUE ' : ''}${kind} INDEX ${q(ix.name)} ON ${label} (${keys})${included}${filter}${tail};`,
+        create,
         ...(definition.disabled ? [`ALTER INDEX ${q(ix.name)} ON ${label} DISABLE;`] : []),
         ...restoreProperties(definition.properties, schema, name, ix.isConstraint ? 'CONSTRAINT' : 'INDEX', ix.name)
     ];
+}
+
+// Two indexes that are made the same way, whatever their names.
+function sameIndex(before, after, columnName) {
+    const picture = (ix, rename) => {
+        const definition = ix.definition;
+        const list = names => names.map(name => rename(name).toLowerCase()).sort();
+        return JSON.stringify([
+            definition.type, !!ix.unique, !!ix.isConstraint,
+            definition.keys.map(key => [rename(key.name).toLowerCase(), !!key.descending]),
+            definition.type === 5 ? [] : list(definition.included),
+            definition.filter ? defaultKey(renameInExpression(definition.filter, rename)) : '',
+            [...definition.options].sort()
+        ]);
+    };
+    return picture(before, columnName) === picture(after, name => name);
 }
 
 // What an ALTER COLUMN takes away when it does not repeat it: the collation (back to the one of
 // the database), SPARSE, and the mask that hides the data.
 function keptAttributes(column) {
     const original = column.original || {};
-    let kept = original.collation && /char|text/i.test(column.canonicalType) ? ` COLLATE ${original.collation}` : '';
+    let kept = column.collation ? ` COLLATE ${column.collation}` : '';
     if (original.sparse && column.nullable) kept += ' SPARSE';
     if (original.mask) kept += ` MASKED WITH (FUNCTION = '${escapeLiteral(original.mask)}')`;
     return kept;
@@ -641,21 +888,19 @@ function onlyWidens(before, after) {
 
 // === ALTER TABLE ===========================================================
 
-function sameNameList(a, b) {
-    if (a.length !== b.length) return false;
-    return a.every((name, index) => name.toLowerCase() === b[index].toLowerCase());
+function addForeignKeySql(label, fk, columnName, refColumnName) {
+    // A key that was not trusted, or was disabled, stays so: the rows are not checked again.
+    let sql = `ALTER TABLE ${label}${fk.notTrusted || fk.disabled ? ' WITH NOCHECK' : ''} ADD CONSTRAINT ${q(fk.name)} FOREIGN KEY (${fk.columns.map(columnName).map(q).join(', ')}) REFERENCES ${q(fk.refSchema)}.${q(fk.refTable)} (${fk.refColumns.map(refColumnName).map(q).join(', ')})`;
+    if (fk.onDelete && fk.onDelete !== 'NO ACTION') sql += ` ON DELETE ${fk.onDelete}`;
+    if (fk.onUpdate && fk.onUpdate !== 'NO ACTION') sql += ` ON UPDATE ${fk.onUpdate}`;
+    if (fk.notForReplication) sql += ' NOT FOR REPLICATION';
+    return [`${sql};`, ...(fk.disabled ? [`ALTER TABLE ${label} NOCHECK CONSTRAINT ${q(fk.name)};`] : [])];
 }
 
-function buildAlterTableScript(original, design, { database = '', now = new Date() } = {}) {
-    if (!original || typeof original !== 'object') throw new Error('Open the table in the designer first.');
-    if (!design || typeof design !== 'object') throw new Error('No table definition was given.');
-    const schema = cleanName(original.schema, 'Schema name');
-    const name = cleanName(original.name, 'Table name');
-    const label = tableRef(schema, name);
-
-    const originalColumns = Array.isArray(original.columns) ? original.columns : [];
+// The columns of the form, each beside the one it comes from, with what changes in it.
+function pairColumns(original, design, tableLabel) {
     const originalByName = new Map();
-    for (const column of originalColumns) {
+    for (const column of original.columns || []) {
         let canonicalType;
         try {
             canonicalType = normalizeColumnType(column.type, column.args);
@@ -672,300 +917,308 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
 
     const rawColumns = Array.isArray(design.columns) ? design.columns : [];
     if (rawColumns.length === 0) throw new Error('A table needs at least one column.');
-
-    const desired = [];
-    const referencedOriginals = new Set();
-    rawColumns.forEach((raw, index) => {
+    const referenced = new Set();
+    const desired = rawColumns.map((raw, index) => {
         const nameText = cleanColumnName(raw && raw.name, index);
         const originalName = raw && raw.originalName != null && raw.originalName !== '' ? String(raw.originalName).trim() : null;
         let orig = null;
         if (originalName) {
             orig = originalByName.get(originalName.toLowerCase());
-            if (!orig) throw new Error(`The column [${originalName}] is not part of ${schema}.${name} any more. Open the designer again.`);
-            if (referencedOriginals.has(orig.name.toLowerCase())) throw new Error(`Column [${originalName}] appears twice.`);
-            referencedOriginals.add(orig.name.toLowerCase());
+            if (!orig) throw new Error(`The column [${originalName}] is not part of ${tableLabel} any more. Open the designer again.`);
+            if (referenced.has(orig.name.toLowerCase())) throw new Error(`Column [${originalName}] appears twice.`);
+            referenced.add(orig.name.toLowerCase());
+            if (!!raw.computed !== !!orig.computed) throw new Error(`[${orig.name}] is ${orig.computed ? 'a computed column' : 'not a computed column'}: remove it, and add ${orig.computed ? 'a column' : 'a computed one'} instead.`);
+            if (!!raw.identity !== !!orig.identity) {
+                throw new Error(`[${orig.name}] is ${orig.identity ? 'an identity column' : 'not an identity column'}: identity cannot be ${orig.identity ? 'removed from' : 'added to'} an existing column.`);
+            }
         }
-        const column = normalizeDesignColumn(raw, index);
-        column.name = nameText;
+        const column = normalizeDesignColumn(raw, index, orig);
         column.originalName = orig ? orig.name : null;
-
-        if (orig) {
-            const isComputed = !!orig.computed;
-            const isIdentity = !!orig.identity;
-            if (!!raw.identity !== isIdentity) {
-                throw new Error(`[${orig.name}] is ${isIdentity ? 'an identity column' : 'not an identity column'}: identity cannot be ${isIdentity ? 'removed from' : 'added to'} an existing column.`);
-            }
-            if (isComputed) {
-                const changed = column.name.toLowerCase() !== orig.name.toLowerCase()
-                    || column.canonicalType !== orig.canonicalType
-                    || column.nullable !== !!orig.nullable
-                    || column.identity !== isIdentity
-                    || !!column.defaultText;
-                if (changed) throw new Error(`[${orig.name}] is a computed column and cannot be altered here.`);
-            } else if (isIdentity) {
-                if (column.nullable !== !!orig.nullable || column.canonicalType !== orig.canonicalType) {
-                    throw new Error(`[${orig.name}] is an identity column: only its name can be changed.`);
-                }
-            }
-            column.computed = isComputed;
-            column.original = orig;
-            column.alterNeeded = !isComputed && (column.canonicalType !== orig.canonicalType || column.nullable !== !!orig.nullable);
-            column.defaultChanged = column.defaultKey !== orig.defaultKey;
-            column.defaultAdded = !isComputed && column.defaultChanged && !!column.defaultText;
-            column.defaultDropped = !isComputed && column.defaultChanged && !!orig.defaultName;
-            column.renameNeeded = !isComputed && column.name !== orig.name;
-        } else {
-            if (raw && raw.computed) throw new Error(`[${nameText}] is computed: new columns cannot be computed here.`);
-            column.computed = false;
-            column.original = null;
-            column.alterNeeded = false;
-            column.defaultChanged = false;
-            column.defaultAdded = false;
-            column.defaultDropped = false;
-            column.renameNeeded = false;
-            if (!column.nullable && !column.identity && !column.defaultText) {
+        column.original = orig;
+        if (!orig) {
+            if (!column.nullable && !column.identity && !column.defaultText && !column.computed) {
                 throw new Error(`New column [${nameText}] is NOT NULL with no default: existing rows need a value. Give it a default, an identity, or allow NULL.`);
             }
+            return column;
         }
-        desired.push(column);
+        column.renameNeeded = column.name !== orig.name;
+        if (column.computed) {
+            // The type of a computed column is the one of its expression.
+            if (raw.type !== undefined && normalizeColumnType(raw.type, raw.args) !== orig.canonicalType) {
+                throw new Error(`[${orig.name}] is a computed column: its type is the one of its expression.`);
+            }
+            column.nullable = !!orig.nullable && !column.primaryKey;
+            column.expressionChanged = defaultKey(column.expression) !== defaultKey(orig.computedDefinition || '');
+            column.changed = column.expressionChanged || column.persisted !== !!orig.persisted;
+            return column;
+        }
+        column.collationChanged = !same(column.collation, orig.collation || '') && CHARACTER_TYPE.test(orig.canonicalType) && CHARACTER_TYPE.test(column.canonicalType);
+        column.alterNeeded = column.canonicalType !== orig.canonicalType || column.nullable !== !!orig.nullable || column.collationChanged;
+        if (orig.identity && column.alterNeeded) throw new Error(`[${orig.name}] is an identity column: only its name can be changed.`);
+        column.widens = column.alterNeeded && !column.collationChanged && column.nullable === !!orig.nullable && onlyWidens(orig.canonicalType, column.canonicalType);
+        column.defaultChanged = column.defaultKey !== orig.defaultKey;
+        return column;
     });
+    checkColumnNames(desired);
+    const dropped = [...originalByName.values()].filter(column => !referenced.has(column.name.toLowerCase()));
+    return { desired, dropped };
+}
 
-    const finalSeen = new Map();
-    for (const column of desired) {
-        const lower = column.name.toLowerCase();
-        if (finalSeen.has(lower)) throw new Error(`Column name [${column.name}] is used twice.`);
-        finalSeen.set(lower, column);
-    }
-    if (desired.filter(column => column.identity).length > 1) throw new Error('A table can have only one identity column.');
+function buildAlterTableScript(original, design, { database = '', now = new Date() } = {}) {
+    if (!original || typeof original !== 'object') throw new Error('Open the table in the designer first.');
+    if (!design || typeof design !== 'object') throw new Error('No table definition was given.');
+    const schema = cleanName(original.schema, 'Schema name');
+    const name = cleanName(original.name, 'Table name');
+    const label = tableRef(schema, name);
+    const { desired, dropped } = pairColumns(original, design, `${schema}.${name}`);
 
-    const dropped = originalColumns
-        .filter(column => !referencedOriginals.has(String(column.name).toLowerCase()))
-        .map(column => originalByName.get(String(column.name).toLowerCase()));
-    const droppedNames = new Map(dropped.map(column => [column.name.toLowerCase(), column.name]));
+    // A renamed column keeps its place in what is created again.
+    const renamed = new Map(desired.filter(column => column.renameNeeded).map(column => [column.original.name.toLowerCase(), column.name]));
+    const columnName = column => renamed.get(String(column).toLowerCase()) || column;
+    const asIs = column => column;
 
-    // Existing indexes, foreign keys and check constraints stay unless named
-    // in the drop lists.
-    const originalIndexes = Array.isArray(original.indexes) ? original.indexes : [];
-    const originalForeignKeys = Array.isArray(original.foreignKeys) ? original.foreignKeys : [];
-    const originalChecks = Array.isArray(original.checks) ? original.checks : [];
-    const normalizeDropList = (list, pool, kind) => {
-        const names = [];
-        const seenLower = new Set();
+    // === What goes away because the form says so.
+    const pick = (list, pool, kind) => {
+        const found = new Map();
         for (const raw of Array.isArray(list) ? list : []) {
             const text = String(raw == null ? '' : raw).trim();
             if (!text) continue;
-            const lower = text.toLowerCase();
-            if (seenLower.has(lower)) continue;
-            const found = pool.find(item => String(item.name).toLowerCase() === lower);
-            if (!found) throw new Error(`The ${kind} [${text}] does not exist on ${schema}.${name}.`);
-            seenLower.add(lower);
-            names.push(found);
+            const item = pool.find(entry => same(entry.name, text));
+            if (!item) throw new Error(`The ${kind} [${text}] does not exist on ${schema}.${name}.`);
+            found.set(item.name, item);
         }
-        return names;
+        return [[...found.values()], pool.filter(item => !found.has(item.name))];
     };
-    const droppedIndexes = normalizeDropList(design.dropIndexes, originalIndexes, 'index');
-    const droppedForeignKeys = normalizeDropList(design.dropForeignKeys, originalForeignKeys, 'foreign key');
-    const droppedChecks = normalizeDropList(design.dropChecks, originalChecks, 'check constraint');
-    const droppedIndexLower = new Set(droppedIndexes.map(ix => String(ix.name).toLowerCase()));
-    const droppedFkLower = new Set(droppedForeignKeys.map(fk => String(fk.name).toLowerCase()));
-    const droppedCheckLower = new Set(droppedChecks.map(check => String(check.name).toLowerCase()));
-    const keptIndexes = originalIndexes.filter(ix => !droppedIndexLower.has(String(ix.name).toLowerCase()));
-    const keptForeignKeys = originalForeignKeys.filter(fk => !droppedFkLower.has(String(fk.name).toLowerCase()));
-    const keptChecks = originalChecks.filter(check => !droppedCheckLower.has(String(check.name).toLowerCase()));
+    const [droppedIndexes, keptIndexes] = pick(design.dropIndexes, (original.indexes || []).map(ix => withDefinition(ix, 2)), 'index');
+    const [droppedForeignKeys, keptForeignKeys] = pick(design.dropForeignKeys, original.foreignKeys || [], 'foreign key');
+    const [droppedChecks, keptChecks] = pick(design.dropChecks, original.checks || [], 'check constraint');
+    const checkText = check => (check.expression != null ? check.expression : check.definition);
 
-    for (const check of keptChecks) {
-        for (const originalName of droppedNames.values()) {
-            const expression = check.expression != null ? check.expression : check.definition;
-            if (expressionReferencesColumn(expression, originalName)) {
-                throw new Error(`Check [${check.name}] uses the dropped column [${originalName}]: drop the check constraint too.`);
-            }
-        }
+    // === What the columns that change take with them. The server refuses an ALTER COLUMN, a DROP
+    // COLUMN or a rename while something depends on the column (Msg 5074, 4922, 15336): it is
+    // dropped before, and created again after, as it was.
+    const altered = desired.filter(column => column.alterNeeded).map(column => column.original.name);
+    const strictlyAltered = desired.filter(column => column.alterNeeded && !column.widens).map(column => column.original.name);
+    const renamedFrom = desired.filter(column => column.renameNeeded).map(column => column.original.name);
+    const mentions = (expression, names) => names.some(column => expressionReferencesColumn(expression, column));
+    for (const column of desired) {
+        if (!column.computed || !column.original || column.expressionChanged) continue;
+        const text = column.original.computedDefinition || '';
+        const gone = dropped.find(item => expressionReferencesColumn(text, item.name));
+        if (gone) throw new Error(`Computed column [${column.original.name}] uses the dropped column [${gone.name}]: change its expression, or remove it too.`);
+        if (mentions(text, renamedFrom)) column.expression = unwrapDefault(renameInExpression(text, columnName));
+        column.changed = column.changed || mentions(text, [...altered, ...renamedFrom]);
+    }
+    const remade = desired.filter(column => column.computed && column.original && column.changed);
+    const remadeNames = remade.map(column => column.original.name);
+    const uses = (names, list) => (names || []).some(item => list.some(column => same(column, item)));
+
+    const editedIndexes = new Map();
+    for (const raw of Array.isArray(design.indexes) ? design.indexes : []) {
+        if (!raw || !raw.originalName) continue;
+        const found = keptIndexes.find(ix => same(ix.name, raw.originalName));
+        if (!found) throw new Error(`The index [${raw.originalName}] is not part of ${schema}.${name} any more. Open the designer again.`);
+        if (found.definition.type > 2) throw new Error(`Index [${found.name}] cannot be changed here: drop it, and add another one.`);
+        editedIndexes.set(found.name, raw);
     }
 
-    for (const ix of keptIndexes) {
-        for (const column of droppedNames.values()) {
-            if (indexUsesColumn(ix, column)) throw new Error(`Index [${ix.name}] uses the dropped column [${column}]: drop the index too.`);
-        }
-    }
-    for (const fk of keptForeignKeys) {
-        for (const col of fk.columns || []) {
-            const lower = String(col).toLowerCase();
-            if (droppedNames.has(lower)) {
-                throw new Error(`Foreign key [${fk.name}] uses the dropped column [${droppedNames.get(lower)}]: drop the foreign key too.`);
-            }
-        }
+    for (const column of dropped) {
+        const check = keptChecks.find(item => expressionReferencesColumn(checkText(item), column.name));
+        if (check) throw new Error(`Check [${check.name}] uses the dropped column [${column.name}]: drop the check constraint too.`);
+        const ix = keptIndexes.find(item => !editedIndexes.has(item.name) && item.definition.type !== 5 && indexUsesColumn(item, column.name));
+        if (ix) throw new Error(`Index [${ix.name}] uses the dropped column [${column.name}]: drop the index too.`);
+        const fk = keptForeignKeys.find(item => uses(item.columns, [column.name]));
+        if (fk) throw new Error(`Foreign key [${fk.name}] uses the dropped column [${column.name}]: drop the foreign key too.`);
     }
 
-    // Primary key: the columns checked in the list, in list order.
-    const originalPkColumns = original.primaryKey && Array.isArray(original.primaryKey.columns) ? original.primaryKey.columns : [];
-    const desiredPkColumns = desired.filter(column => column.primaryKey).map(column => column.name);
-    const pkChanged = originalPkColumns.length !== desiredPkColumns.length
-        || !sameNameList(desiredPkColumns, originalPkColumns);
+    // === Names.
+    const constraintNames = new Set([...keptForeignKeys, ...keptChecks].map(item => String(item.name).toLowerCase()));
+    for (const column of original.columns || []) if (column.defaultName) constraintNames.add(String(column.defaultName).toLowerCase());
+    const indexNames = new Set(keptIndexes.filter(ix => !editedIndexes.has(ix.name)).map(ix => String(ix.name).toLowerCase()));
 
-    const constraintNames = new Set();
-    for (const fk of keptForeignKeys) constraintNames.add(String(fk.name).toLowerCase());
-    for (const check of keptChecks) constraintNames.add(String(check.name).toLowerCase());
-    for (const column of originalColumns) {
-        const defaultName = originalByName.get(String(column.name).toLowerCase()).defaultName;
-        if (defaultName) constraintNames.add(String(defaultName).toLowerCase());
-    }
-    let pkName = null;
-    if (desiredPkColumns.length > 0) {
-        if (original.primaryKey) {
-            pkName = original.primaryKey.name;
-            constraintNames.add(String(pkName).toLowerCase());
-        } else {
-            pkName = uniqueGeneratedName(autoName('PK', name, []), constraintNames);
-        }
-    } else if (original.primaryKey) {
-        constraintNames.add(String(original.primaryKey.name).toLowerCase());
+    // === The primary key.
+    const beforeKey = original.primaryKey ? { ...withDefinition(original.primaryKey, 1), isConstraint: true, isPrimaryKey: true, unique: true } : null;
+    const keys = primaryKeyColumns(design, desired, beforeKey ? beforeKey.definition.keys.map(key => ({ ...key, name: columnName(key.name) })) : []);
+    let keyName = null;
+    if (keys.length > 0) {
+        const given = String((design.primaryKey && design.primaryKey.name) || '').trim();
+        keyName = given ? cleanName(given, 'Primary key name') : beforeKey ? beforeKey.name : uniqueGeneratedName(autoName('PK', name, []), new Set([...constraintNames, ...indexNames]));
+        if (constraintNames.has(keyName.toLowerCase()) || indexNames.has(keyName.toLowerCase())) throw new Error(`The name [${keyName}] is already used on ${label}.`);
+        constraintNames.add(keyName.toLowerCase());
+        indexNames.add(keyName.toLowerCase());
     }
 
-    const indexNames = new Set(keptIndexes.map(ix => String(ix.name).toLowerCase()));
-    if (original.primaryKey) indexNames.add(String(original.primaryKey.name).toLowerCase());
-    if (pkName) indexNames.add(String(pkName).toLowerCase());
-    const indexes = normalizeIndexes(design.indexes, desired, name, indexNames, label);
-    const foreignKeys = normalizeForeignKeys(design.foreignKeys, desired, constraintNames, name, label);
-    const checks = normalizeChecks(design.checks, name, constraintNames, label);
-
-    // The columns whose type or nullability changes: the server refuses the
-    // ALTER COLUMN while a key, an index or a foreign key uses them. Those
-    // are dropped before the change and created again after it.
-    const altered = desired
-        .filter(column => column.alterNeeded && column.original)
-        .map(column => String(column.original.name).toLowerCase());
-    const usesAlteredColumn = names => (names || []).some(name => altered.includes(String(name).toLowerCase()));
-    const altersIndexed = desired.filter(column => column.alterNeeded && column.original
-        && !(column.nullable === !!column.original.nullable && onlyWidens(column.original.canonicalType, column.canonicalType)));
-    const blockedIndexes = keptIndexes.filter(ix => altersIndexed.some(column => indexUsesColumn(ix, column.original.name)));
+    // === The indexes: those that change, those that make way, the new ones.
+    const context = { columns: desired, tableName: name, usedNames: indexNames, label, columnName };
+    const changedIndexes = [];
+    const renamedIndexes = [];
+    const newIndexes = [];
+    (Array.isArray(design.indexes) ? design.indexes : []).forEach((raw, index) => {
+        const before = raw && raw.originalName ? keptIndexes.find(ix => same(ix.name, raw.originalName)) : null;
+        const after = normalizeIndex(before && !raw.name ? { ...raw, name: before.name } : raw, index, { ...context, original: before });
+        if (!before) newIndexes.push(after);
+        else if (!sameIndex(before, after, columnName)) changedIndexes.push({ before, after });
+        else if (before.name !== after.name) renamedIndexes.push({ before, after });
+    });
+    const isChanged = ix => changedIndexes.some(item => item.before === ix);
+    const blockedIndexes = keptIndexes.filter(ix => !isChanged(ix) && (
+        [...strictlyAltered, ...remadeNames].some(column => indexUsesColumn(ix, column)) || (!!ix.definition.filter && mentions(ix.definition.filter, renamedFrom))));
     for (const ix of blockedIndexes) {
-        if (ix.definition && ix.definition.type > 2) {
-            throw new Error(`Index [${ix.name}] (${ix.definition.kind.toLowerCase()}) uses a column whose type changes: drop it first, and create it again after.`);
+        if (ix.definition.type > 2 && !COLUMNSTORE_TYPES.has(ix.definition.type)) {
+            throw new Error(`Index [${ix.name}] (${String(ix.definition.kind || '').toLowerCase()}) uses a column that changes: drop it first, and create it again after.`);
         }
     }
-    const blockedForeignKeys = keptForeignKeys.filter(fk => usesAlteredColumn(fk.columns));
-    const primaryKeyBlocked = !!original.primaryKey && usesAlteredColumn(original.primaryKey.columns);
+    const finalName = ix => (renamedIndexes.find(item => item.before === ix) || { after: ix }).after.name;
+    const comesBack = [
+        ...blockedIndexes.map(ix => ({ ...ix, name: finalName(ix), rename: columnName })),
+        ...changedIndexes.map(item => ({ ...item.after, rename: asIs })),
+        ...newIndexes.map(ix => ({ ...ix, rename: asIs }))
+    ];
+    const untouched = keptIndexes.filter(ix => !isChanged(ix) && !blockedIndexes.includes(ix));
+    const primaryKey = keyName ? primaryKeyIndex(design, keyName, keys, { columns: columnName, original: beforeKey, otherIndexes: [...untouched, ...comesBack] }) : null;
+    checkClustered([primaryKey, ...untouched, ...comesBack]);
+    const keySame = !!primaryKey && !!beforeKey && sameIndex(beforeKey, primaryKey, columnName);
+    const keyRemade = !keySame ? !!(primaryKey || beforeKey) : uses(beforeKey.definition.keys.map(key => key.name), [...altered, ...remadeNames]);
+    if (primaryKey && keyRemade) comesBack.push({ ...primaryKey, rename: asIs });
+    const goneIndexes = new Set([...droppedIndexes, ...blockedIndexes, ...changedIndexes.map(item => item.before)].map(ix => ix.name));
+    if (beforeKey && keyRemade) goneIndexes.add(beforeKey.name);
 
-    // A column that was renamed keeps its place in the indexes and the foreign
-    // keys: they are created again with the new name.
-    const renamedColumns = new Map(desired
-        .filter(column => column.renameNeeded && column.original)
-        .map(column => [String(column.original.name).toLowerCase(), column.name]));
-    const columnName = name => renamedColumns.get(String(name).toLowerCase()) || name;
+    // === The foreign keys: those of the table, and those that point to it.
+    const references = (original.references || []).filter(fk => !fk.self || keptForeignKeys.some(own => own.name === fk.name));
+    const finalKeys = [primaryKey, ...untouched, ...comesBack].filter(ix => ix && ix.unique && !ix.definition.filter);
+    const blockedReferences = references.filter(fk => goneIndexes.has(fk.keyIndex) || uses(fk.refColumns, altered) || dropped.some(column => uses(fk.refColumns, [column.name])));
+    const keyOrders = new Map();
+    const inKeyOrder = fk => {
+        const order = keyOrders.get(fk.name);
+        return order ? { ...fk, columns: order.map(index => fk.columns[index]), refColumns: order.map(index => fk.refColumns[index]) } : fk;
+    };
+    for (const fk of blockedReferences) {
+        const from = `The foreign key [${fk.name}] of ${fk.schema}.${fk.table}`;
+        const wanted = fk.refColumns.map(column => columnName(column).toLowerCase()).sort().join('\n');
+        const keyNames = ix => ix.definition.keys.map(key => (ix.rename || columnName)(key.name).toLowerCase());
+        const matching = finalKeys.filter(ix => keyNames(ix).sort().join('\n') === wanted);
+        if (matching.length === 0) throw new Error(`${from} needs a primary key or a unique index on (${fk.refColumns.map(column => q(columnName(column))).join(', ')}): keep it, or drop that foreign key first.`);
+        // The server wants the columns in the order of the key: the pairs follow it.
+        const order = keyNames(matching[0]);
+        keyOrders.set(fk.name, [...fk.refColumns.keys()].sort((a, b) => order.indexOf(columnName(fk.refColumns[a]).toLowerCase()) - order.indexOf(columnName(fk.refColumns[b]).toLowerCase())));
+        const retyped = fk.self ? null : desired.find(column => column.alterNeeded && column.canonicalType !== column.original.canonicalType && uses(fk.refColumns, [column.original.name]));
+        if (retyped) throw new Error(`${from} points to [${retyped.original.name}]: both columns need the same type. Drop that foreign key, change ${fk.schema}.${fk.table} as well, and create it again.`);
+    }
+    const blockedForeignKeys = keptForeignKeys.filter(fk => uses(fk.columns, [...altered, ...remadeNames]) || blockedReferences.some(ref => ref.self && ref.name === fk.name));
+    const incoming = blockedReferences.filter(fk => !fk.self);
+
+    // === Checks, defaults and statistics.
+    const blockedChecks = keptChecks.filter(check => mentions(checkText(check), [...strictlyAltered, ...remadeNames, ...renamedFrom]));
+    const statistics = (original.statistics || []).filter(item => uses(item.columns, [...strictlyAltered, ...remadeNames, ...dropped.map(column => column.name)]) || (!!item.filter && mentions(item.filter, [...strictlyAltered, ...remadeNames, ...renamedFrom, ...dropped.map(column => column.name)])));
+    const statisticsBack = statistics.filter(item => !dropped.some(column => uses(item.columns, [column.name]) || (!!item.filter && expressionReferencesColumn(item.filter, column.name))));
+    const baseType = type => splitColumnType(type).type.toLowerCase();
+    // A default stands in the way of a new type, not of a new length.
+    const blockedDefaults = desired.filter(column => column.original && column.original.defaultName && !column.defaultChanged && column.alterNeeded
+        && (column.collationChanged || baseType(column.canonicalType) !== baseType(column.original.canonicalType)));
+    const newConstraints = {
+        foreignKeys: normalizeForeignKeys(design.foreignKeys, desired, constraintNames, name, label),
+        checks: normalizeChecks(design.checks, name, constraintNames, label)
+    };
+
+    // The script is one batch, and SQL Server binds the expressions of a batch before it runs: one
+    // that names a column this script adds or renames is only read when its turn comes.
+    const fresh = desired.filter(column => !column.original || column.renameNeeded).map(column => column.name);
+    const late = (sql, ...expressions) => (expressions.some(text => text && mentions(text, fresh)) ? `EXEC sys.sp_executesql N'${escapeLiteral(sql)}';` : sql);
 
     const statements = [];
+    const dropConstraint = (constraint, table = label) => statements.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(constraint)};`);
+    const dropIndex = ix => (ix.isConstraint ? dropConstraint(ix.name) : statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`));
 
-    // 1. Constraints and indexes that were removed or must make way.
-    for (const fk of droppedForeignKeys) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(fk.name)};`);
-    for (const check of droppedChecks) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(check.name)};`);
-    for (const ix of droppedIndexes) {
-        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(ix.name)};`);
-        else statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`);
+    // 1. What was removed, then what makes way. The clustered index goes last, and comes back
+    //    first: the others are not built twice.
+    for (const fk of [...droppedForeignKeys, ...blockedForeignKeys]) dropConstraint(fk.name);
+    for (const fk of incoming) dropConstraint(fk.name, tableRef(fk.schema, fk.table));
+    for (const check of [...droppedChecks, ...blockedChecks]) dropConstraint(check.name);
+    for (const column of [...dropped, ...desired.filter(item => item.original && item.defaultChanged).map(item => item.original), ...blockedDefaults.map(item => item.original)]) {
+        if (column.defaultName) dropConstraint(column.defaultName);
+    }
+    for (const item of statistics) statements.push(`DROP STATISTICS ${label}.${q(item.name)};`);
+    const leaving = [...droppedIndexes, ...blockedIndexes, ...changedIndexes.map(item => item.before), ...(beforeKey && keyRemade ? [beforeKey] : [])];
+    for (const ix of clusteredLast(leaving)) dropIndex(ix);
+
+    // 2. The columns: a computed one goes before those it reads.
+    for (const column of [...remade.map(item => item.original), ...dropped.filter(item => item.computed), ...dropped.filter(item => !item.computed)]) {
+        statements.push(`ALTER TABLE ${label} DROP COLUMN ${q(column.name)};`);
     }
 
-    // 2. Default constraints that go away (dropped columns, changed defaults).
-    const droppedDefaults = new Set();
-    for (const column of dropped) {
-        if (column.defaultName) droppedDefaults.add(column.defaultName.toLowerCase());
+    //    Renames, ordered so a name is free before it is taken.
+    const pending = desired.filter(column => column.renameNeeded && !remade.includes(column)).map(column => ({ from: column.original.name, to: column.name }));
+    const taken = new Set((original.columns || []).map(column => column.name.toLowerCase()));
+    for (const column of [...dropped, ...remade.map(item => item.original)]) taken.delete(column.name.toLowerCase());
+    while (pending.length > 0) {
+        const index = pending.findIndex(rename => !taken.has(rename.to.toLowerCase()) || same(rename.from, rename.to));
+        if (index === -1) throw new Error('Column renames swap names: rename one column through a temporary name instead.');
+        const [rename] = pending.splice(index, 1);
+        statements.push(`EXEC sp_rename N'${escapeLiteral(`${label}.${q(rename.from)}`)}', N'${escapeLiteral(rename.to)}', N'COLUMN';`);
+        taken.delete(rename.from.toLowerCase());
+        taken.add(rename.to.toLowerCase());
+    }
+
+    for (const column of desired) {
+        if (column.alterNeeded) statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${column.canonicalType}${keptAttributes(column)} ${column.nullable ? 'NULL' : 'NOT NULL'};`);
     }
     for (const column of desired) {
-        if (column.defaultDropped && column.original.defaultName) droppedDefaults.add(column.original.defaultName.toLowerCase());
-    }
-    for (const column of [...dropped.map(c => ({ defaultName: c.defaultName })), ...desired.filter(c => c.original).map(c => ({ defaultName: c.original.defaultName }))]) {
-        if (!column.defaultName) continue;
-        const lower = column.defaultName.toLowerCase();
-        if (!droppedDefaults.has(lower)) continue;
-        droppedDefaults.delete(lower);
-        statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(column.defaultName)};`);
-    }
-
-    // 3. What uses a column whose type changes: the server refuses the ALTER COLUMN while it is
-    //    there (Msg 5074, Msg 4922). The clustered index goes last, and comes back first: the
-    //    others are not built twice.
-    const clusteredLast = [...blockedIndexes].sort((a, b) => Number(!!a.definition && a.definition.type === 1) - Number(!!b.definition && b.definition.type === 1));
-    for (const fk of blockedForeignKeys) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(fk.name)};`);
-    for (const ix of clusteredLast) {
-        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(ix.name)};`);
-        else statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`);
-    }
-
-    //    The primary key, when its columns changed (a rename counts as a change),
-    //    or when a column of it changes.
-    if ((pkChanged || primaryKeyBlocked) && original.primaryKey) {
-        statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(original.primaryKey.name)};`);
-    }
-
-    // 4. Dropped columns.
-    for (const column of dropped) statements.push(`ALTER TABLE ${label} DROP COLUMN ${q(column.name)};`);
-
-    // 5. Renames, ordered so a name is free before it is taken.
-    const pendingRenames = desired.filter(column => column.renameNeeded).map(column => ({ from: column.original.name, to: column.name }));
-    if (pendingRenames.length > 0) {
-        const currentNames = new Set(originalColumns
-            .filter(column => !droppedNames.has(String(column.name).toLowerCase()))
-            .map(column => String(column.name).toLowerCase()));
-        while (pendingRenames.length > 0) {
-            const index = pendingRenames.findIndex(rename => !currentNames.has(rename.to.toLowerCase()));
-            if (index === -1) {
-                throw new Error('Column renames swap names: rename one column through a temporary name instead.');
-            }
-            const rename = pendingRenames.splice(index, 1)[0];
-            const oldPath = `${q(schema)}.${q(name)}.${q(rename.from)}`;
-            statements.push(`EXEC sp_rename N'${escapeLiteral(oldPath)}', N'${escapeLiteral(rename.to)}', N'COLUMN';`);
-            currentNames.delete(rename.from.toLowerCase());
-            currentNames.add(rename.to.toLowerCase());
+        if (!column.original || column.computed) continue;
+        const attribute = text => statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${text};`);
+        // An ALTER COLUMN to NOT NULL already left SPARSE out.
+        if (column.sparse !== !!column.original.sparse && !(column.alterNeeded && !column.nullable)) attribute(column.sparse ? 'ADD SPARSE' : 'DROP SPARSE');
+        if (column.mask !== (column.original.mask || '')) {
+            if (column.original.mask) attribute('DROP MASKED');
+            if (column.mask) attribute(`ADD MASKED WITH (FUNCTION = '${escapeLiteral(column.mask)}')`);
         }
     }
-
-    // 6. Altered columns and new ones.
-    for (const column of desired) {
-        if (column.alterNeeded) {
-            statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${column.canonicalType}${keptAttributes(column)} ${column.nullable ? 'NULL' : 'NOT NULL'};`);
-        }
-    }
-    for (const column of desired) {
-        if (column.isNew) statements.push(`ALTER TABLE ${label} ADD ${columnDefinition(column)};`);
+    const defaultName = column => uniqueGeneratedName(autoName('DF', name, [column.name]), constraintNames);
+    const added = desired.filter(column => !column.original || remade.includes(column));
+    for (const column of [...added.filter(item => !item.computed), ...added.filter(item => item.computed)]) {
+        statements.push(late(`ALTER TABLE ${label} ADD ${columnDefinition(column, column.defaultText ? defaultName(column) : '')};`, column.expression));
     }
 
-    // 7. New defaults on columns that already existed.
+    // 3. Everything comes back: defaults, indexes, statistics, foreign keys, checks, descriptions.
     for (const column of desired) {
-        if (column.defaultAdded) {
-            statements.push(`ALTER TABLE ${label} ADD DEFAULT (${column.defaultText}) FOR ${q(column.name)};`);
-        }
+        if (!column.original || !column.defaultText || !(column.defaultChanged || blockedDefaults.includes(column))) continue;
+        statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(column.original.defaultName || defaultName(column))} DEFAULT (${column.defaultText}) FOR ${q(column.name)};`);
     }
-
-    // 8. The new primary key, then indexes and foreign keys.
-    // The indexes and the foreign keys that were dropped for the altered columns come back as
-    // they were, once the columns are changed.
-    const comesBack = [...clusteredLast].reverse().map(ix => ({ clustered: !!ix.definition && ix.definition.type === 1, sql: recreateIndex(ix, { schema, name, label, columnName }) }));
-    if ((pkChanged || primaryKeyBlocked) && desiredPkColumns.length > 0) {
-        const definition = original.primaryKey && original.primaryKey.definition;
-        const known = definition ? new Map(definition.keys.map(key => [columnName(key.name).toLowerCase(), key.descending])) : new Map();
-        const keys = desiredPkColumns.map(column => `${q(column)}${known.get(column.toLowerCase()) ? ' DESC' : ''}`).join(', ');
-        const partitioned = definition && definition.partitionColumn && !desiredPkColumns.some(column => column.toLowerCase() === columnName(definition.partitionColumn).toLowerCase());
-        const kind = definition ? ` ${definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED'}` : '';
-        comesBack.push({
-            clustered: !definition || definition.type === 1,
-            sql: [
-                `ALTER TABLE ${label} ADD CONSTRAINT ${q(pkName)} PRIMARY KEY${kind} (${keys})${definition && !partitioned ? indexTail(definition, columnName) : ''};`,
-                ...(definition ? restoreProperties(definition.properties, schema, name, 'CONSTRAINT', pkName) : [])
-            ]
-        });
+    for (const ix of clusteredFirst(comesBack)) {
+        const [create, ...rest] = recreateIndex(ix, { schema, name, label, columnName: ix.rename });
+        statements.push(late(create, ix.definition.filter && renameInExpression(ix.definition.filter, ix.rename)), ...rest);
     }
-    for (const item of [...comesBack.filter(entry => entry.clustered), ...comesBack.filter(entry => !entry.clustered)]) statements.push(...item.sql);
+    for (const { before, after } of renamedIndexes) {
+        if (goneIndexes.has(before.name)) continue;
+        statements.push(before.isConstraint
+            ? `EXEC sp_rename N'${escapeLiteral(`${q(schema)}.${q(before.name)}`)}', N'${escapeLiteral(after.name)}', N'OBJECT';`
+            : `EXEC sp_rename N'${escapeLiteral(`${label}.${q(before.name)}`)}', N'${escapeLiteral(after.name)}', N'INDEX';`);
+    }
+    if (beforeKey && primaryKey && !keyRemade && beforeKey.name !== keyName) {
+        statements.push(`EXEC sp_rename N'${escapeLiteral(`${q(schema)}.${q(beforeKey.name)}`)}', N'${escapeLiteral(keyName)}', N'OBJECT';`);
+    }
+    for (const item of statisticsBack) statements.push(late(`CREATE STATISTICS ${q(item.name)} ON ${label} (${item.columns.map(columnName).map(q).join(', ')})${item.filter ? ` WHERE ${renameInExpression(item.filter, columnName)}` : ''}${item.noRecompute ? ' WITH NORECOMPUTE' : ''};`, item.filter && renameInExpression(item.filter, columnName)));
     for (const fk of blockedForeignKeys) {
-        // A key that was not trusted, or was disabled, stays so: the rows are not checked again.
-        let sql = `ALTER TABLE ${label}${fk.notTrusted || fk.disabled ? ' WITH NOCHECK' : ''} ADD CONSTRAINT ${q(fk.name)} FOREIGN KEY (${fk.columns.map(columnName).map(q).join(', ')}) REFERENCES ${q(fk.refSchema)}.${q(fk.refTable)} (${fk.refColumns.map(q).join(', ')})`;
-        if (fk.onDelete && fk.onDelete !== 'NO ACTION') sql += ` ON DELETE ${fk.onDelete}`;
-        if (fk.onUpdate && fk.onUpdate !== 'NO ACTION') sql += ` ON UPDATE ${fk.onUpdate}`;
-        if (fk.notForReplication) sql += ' NOT FOR REPLICATION';
-        statements.push(`${sql};`);
-        if (fk.disabled) statements.push(`ALTER TABLE ${label} NOCHECK CONSTRAINT ${q(fk.name)};`);
-        statements.push(...restoreProperties(fk.properties, schema, name, 'CONSTRAINT', fk.name));
+        const self = same(fk.refSchema, schema) && same(fk.refTable, name);
+        statements.push(...addForeignKeySql(label, self ? inKeyOrder(fk) : fk, columnName, self ? columnName : asIs), ...restoreProperties(fk.properties, schema, name, 'CONSTRAINT', fk.name));
     }
-    for (const ix of indexes) statements.push(ix.sql);
-    for (const fk of foreignKeys) statements.push(fk.sql);
-    for (const check of checks) statements.push(check.sql);
+    for (const fk of incoming) {
+        statements.push(...addForeignKeySql(tableRef(fk.schema, fk.table), { ...inKeyOrder(fk), refSchema: schema, refTable: name }, asIs, columnName), ...restoreProperties(fk.properties, fk.schema, fk.table, 'CONSTRAINT', fk.name));
+    }
+    for (const fk of newConstraints.foreignKeys) statements.push(fk.sql);
+    for (const check of blockedChecks) {
+        const text = renameInExpression(checkText(check), columnName);
+        statements.push(late(`ALTER TABLE ${label}${check.notTrusted || check.disabled ? ' WITH NOCHECK' : ''} ADD CONSTRAINT ${q(check.name)} CHECK ${check.notForReplication ? 'NOT FOR REPLICATION ' : ''}(${text});`, text));
+        if (check.disabled) statements.push(`ALTER TABLE ${label} NOCHECK CONSTRAINT ${q(check.name)};`);
+        statements.push(...restoreProperties(check.properties, schema, name, 'CONSTRAINT', check.name));
+    }
+    for (const check of newConstraints.checks) statements.push(late(check.sql, check.expression));
+    if (design.description !== undefined) statements.push(...descriptionSql(original.description, String(design.description || '').replace(/\r\n/g, '\n').trim(), schema, name));
+    for (const column of desired) {
+        // A computed column that was made again lost its properties.
+        if (remade.includes(column)) statements.push(...restoreProperties(column.original.properties, schema, name, 'COLUMN', column.name));
+        const before = column.original && !remade.includes(column) ? column.original.description : '';
+        statements.push(...descriptionSql(before, column.description, schema, name, column.name));
+    }
 
     if (statements.length === 0) throw new Error('There are no changes to generate.');
     return finishScript('alter table', schema, name, database, statements, now);
@@ -977,7 +1230,9 @@ const TABLE_DESIGN_COLUMNS_SQL = `
     SELECT c.column_id, c.name, t.name AS data_type, bt.name AS base_type,
            c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed,
            ic.seed_value, ic.increment_value,
-           cc.definition AS computed_definition,
+           cc.definition AS computed_definition, cc.is_persisted,
+           (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
+            WHERE ep.class = 1 AND ep.major_id = c.object_id AND ep.minor_id = c.column_id FOR JSON PATH) AS properties_json,
            dc.name AS default_name, dc.definition AS default_definition,
            CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS sysname) THEN c.collation_name END AS own_collation,
            c.is_sparse, (SELECT mc.masking_function FROM sys.masked_columns mc WHERE mc.object_id = c.object_id AND mc.column_id = c.column_id AND mc.is_masked = 1) AS masking_function
@@ -996,6 +1251,7 @@ const TABLE_DESIGN_INDEXES_SQL = `
            i.has_filter, c.name AS column_name, ic.key_ordinal, ic.is_included_column, ic.is_descending_key, ic.partition_ordinal,
            ds.name AS data_space, RTRIM(ds.type) AS data_space_type, ds.is_default AS data_space_is_default, st.no_recompute,
            (SELECT x.* FROM sys.indexes x WHERE x.object_id = i.object_id AND x.index_id = i.index_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS index_json,
+           (SELECT x.* FROM sys.index_columns x WHERE x.object_id = ic.object_id AND x.index_id = ic.index_id AND x.index_column_id = ic.index_column_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS column_json,
            (SELECT p.partition_number AS number, p.data_compression_desc AS kind FROM sys.partitions p
             WHERE p.object_id = i.object_id AND p.index_id = i.index_id ORDER BY p.partition_number FOR JSON PATH) AS partitions_json,
            (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
@@ -1032,11 +1288,51 @@ const TABLE_DESIGN_FOREIGN_KEYS_SQL = `
 
 const TABLE_DESIGN_CHECKS_SQL = `
     SELECT cc.name AS check_name, cc.definition AS check_definition,
-           cc.is_disabled, cc.is_not_trusted
+           cc.is_disabled, cc.is_not_trusted, cc.is_not_for_replication,
+           (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
+            WHERE ep.class = 1 AND ep.major_id = cc.object_id AND ep.minor_id = 0 FOR JSON PATH) AS properties_json
     FROM sys.check_constraints cc
     WHERE cc.parent_object_id = @objectId
     ORDER BY cc.name
 `;
+
+// The foreign keys that point to the table (its own ones too), and the key each of them holds.
+const TABLE_DESIGN_REFERENCES_SQL = `
+    SELECT fk.name AS reference_name, ps.name AS parent_schema, pt.name AS parent_table,
+           CASE WHEN fk.parent_object_id = fk.referenced_object_id THEN 1 ELSE 0 END AS is_self,
+           fk.delete_referential_action_desc AS on_delete, fk.update_referential_action_desc AS on_update,
+           fk.is_disabled, fk.is_not_trusted, fk.is_not_for_replication,
+           ki.name AS key_index, pc.name AS column_name, rc.name AS ref_column,
+           (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
+            WHERE ep.class = 1 AND ep.major_id = fk.object_id AND ep.minor_id = 0 FOR JSON PATH) AS properties_json
+    FROM sys.foreign_keys fk
+    JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
+    JOIN sys.tables pt ON pt.object_id = fk.parent_object_id
+    JOIN sys.schemas ps ON ps.schema_id = pt.schema_id
+    JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+    JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+    LEFT JOIN sys.indexes ki ON ki.object_id = fk.referenced_object_id AND ki.index_id = fk.key_index_id
+    WHERE fk.referenced_object_id = @objectId
+    ORDER BY ps.name, pt.name, fk.name, fkc.constraint_column_id
+`;
+
+// The statistics somebody created: those of the indexes and of the server follow by themselves.
+const TABLE_DESIGN_STATISTICS_SQL = `
+    SELECT s.name AS statistics_name, s.filter_definition, s.no_recompute, c.name AS column_name
+    FROM sys.stats s
+    JOIN sys.stats_columns sc ON sc.object_id = s.object_id AND sc.stats_id = s.stats_id
+    JOIN sys.columns c ON c.object_id = sc.object_id AND c.column_id = sc.column_id
+    WHERE s.object_id = @objectId AND s.user_created = 1
+    ORDER BY s.name, sc.stats_column_id
+`;
+
+const TABLE_DESIGN_DESCRIPTION_SQL = `
+    SELECT CAST(ep.value AS nvarchar(4000)) AS table_description
+    FROM sys.extended_properties ep
+    WHERE ep.class = 1 AND ep.major_id = @objectId AND ep.minor_id = 0 AND ep.name = N'MS_Description'
+`;
+
+const COLLATIONS_SQL = 'SELECT name AS collation FROM sys.fn_helpcollations() ORDER BY name';
 
 const TARGET_COLUMNS_SQL = `
     SELECT c.name, t.name AS data_type, bt.name AS base_type,
@@ -1057,5 +1353,6 @@ module.exports = {
     expressionReferencesColumn,
     buildCreateTableScript, buildAlterTableScript, readIndexDefinition,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
-    TABLE_DESIGN_CHECKS_SQL, TARGET_COLUMNS_SQL
+    TABLE_DESIGN_CHECKS_SQL, TABLE_DESIGN_REFERENCES_SQL, TABLE_DESIGN_STATISTICS_SQL,
+    TABLE_DESIGN_DESCRIPTION_SQL, COLLATIONS_SQL, TARGET_COLUMNS_SQL
 };

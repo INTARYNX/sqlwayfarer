@@ -41,6 +41,10 @@ function harness(options = {}) {
 		}
 		if (text.includes('FROM sys.check_constraints cc')) return { recordset: options.checks || [] };
 		if (text.includes('AS computed_definition')) return { recordset: options.designColumns || [] };
+		if (text.includes('AS reference_name')) return { recordset: options.references || [] };
+		if (text.includes('AS statistics_name')) return { recordset: options.statistics || [] };
+		if (text.includes('AS table_description')) return { recordset: options.description ? [{ table_description: options.description }] : [] };
+		if (text.includes('fn_helpcollations')) return { recordset: [{ collation: 'French_CI_AS' }, { collation: 'Latin1_General_BIN2' }] };
 		if (text.includes('fk.delete_referential_action_desc')) return { recordset: options.foreignKeys || [] };
 		if (text.includes('i.is_unique_constraint')) return { recordset: options.designIndexes || [] };
 		if (text.includes("o.type = 'U'")) return { recordset: options.targetColumns || [] };
@@ -405,6 +409,34 @@ suite('DataBrowserHandlers: table designer', () => {
 		assert.deepStrictEqual(original.checks, [
 			{ name: 'CK_People_Total', expression: '[Total]>=(0)' }
 		]);
+	});
+
+	test('reading a table for the designer collects what its script would have to drop and make again', async () => {
+		const reference = { reference_name: 'FK_Child', parent_schema: 'dbo', parent_table: 'Child', is_self: 0, on_delete: 'SET_NULL', on_update: 'NO_ACTION', key_index: 'PK_People', is_not_trusted: true };
+		const h = harness({
+			designColumns: [{ ...DESIGN_COLUMNS[0], properties_json: '[{"name":"Owner","value":"hr"},{"name":"MS_Description","value":"The number"}]' }, { ...DESIGN_COLUMNS[1], is_computed: true, computed_definition: '(upper([x]))', is_persisted: true }],
+			designIndexes: DESIGN_INDEXES,
+			references: [{ ...reference, column_name: 'A', ref_column: 'Id' }, { ...reference, column_name: 'B', ref_column: 'Name' }, { ...reference, reference_name: 'FK_Self', parent_table: 'People', is_self: 1, column_name: 'Name', ref_column: 'Id' }],
+			statistics: [{ statistics_name: 'ST', column_name: 'Id', filter_definition: '([Id]>(1))', no_recompute: true }, { statistics_name: 'ST', column_name: 'Name', filter_definition: '([Id]>(1))', no_recompute: true }],
+			checks: [{ check_name: 'CK', check_definition: '([Id]>(0))', is_disabled: true, is_not_trusted: true, properties_json: '[{"name":"MS_Description","value":"c"}]' }],
+			description: 'People'
+		});
+		await h.handler.handleDesignerLoad('Demo', 'dbo', 'People', 7);
+		const { original } = h.posts[0];
+		assert.strictEqual(original.description, 'People');
+		assert.deepStrictEqual([original.columns[0].description, original.columns[0].properties, original.columns[1].persisted], ['The number', [{ name: 'Owner', value: 'hr' }], true]);
+		assert.deepStrictEqual(original.references.map(fk => [fk.name, fk.table, fk.self, fk.keyIndex, fk.columns, fk.refColumns, fk.onDelete, !!fk.notTrusted]), [
+			['FK_Child', 'Child', false, 'PK_People', ['A', 'B'], ['Id', 'Name'], 'SET NULL', true],
+			['FK_Self', 'People', true, 'PK_People', ['Name'], ['Id'], 'SET NULL', true]
+		]);
+		assert.deepStrictEqual(original.statistics, [{ name: 'ST', columns: ['Id', 'Name'], filter: '([Id]>(1))', noRecompute: true }]);
+		assert.deepStrictEqual(original.checks, [{ name: 'CK', expression: '[Id]>(0)', disabled: true, notTrusted: true, properties: [{ name: 'MS_Description', value: 'c' }] }]);
+	});
+
+	test('the collations of the server are listed when they are asked for', async () => {
+		const h = harness();
+		await h.handler.handleDesignerCollations('Demo', 4);
+		assert.deepStrictEqual(h.posts[0], { command: 'dataBrowserDesignerCollations', requestId: 4, collations: ['French_CI_AS', 'Latin1_General_BIN2'] });
 	});
 
 	test('a view cannot be designed, and a missing table is reported', async () => {

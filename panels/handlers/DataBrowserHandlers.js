@@ -12,7 +12,8 @@ const {
 const {
     splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript, readIndexDefinition,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
-    TABLE_DESIGN_CHECKS_SQL, TARGET_COLUMNS_SQL
+    TABLE_DESIGN_CHECKS_SQL, TABLE_DESIGN_REFERENCES_SQL, TABLE_DESIGN_STATISTICS_SQL, TABLE_DESIGN_DESCRIPTION_SQL, COLLATIONS_SQL,
+    TARGET_COLUMNS_SQL
 } = require('../../database/tableDesigner');
 
 // === Data Browser handler ===================================================
@@ -27,6 +28,35 @@ const {
 // the time zone of a datetimeoffset survives the round trip. Row ids are
 // derived from the key values, so they are the same when a page is read again
 // (going to another page and back keeps the pending edits on the right rows).
+// What a constraint has beyond its text: written again when it has to be dropped for a while.
+function constraintState(row) {
+    return {
+        ...(row.is_disabled ? { disabled: true } : {}),
+        ...(row.is_not_trusted ? { notTrusted: true } : {}),
+        ...(row.is_not_for_replication ? { notForReplication: true } : {}),
+        ...(row.properties_json ? { properties: JSON.parse(row.properties_json) } : {})
+    };
+}
+
+// The description of a column, and its other extended properties.
+function describedBy(json) {
+    const all = json ? JSON.parse(json) : [];
+    const description = all.find(property => property.name === 'MS_Description');
+    const properties = all.filter(property => property !== description);
+    return { ...(description ? { description: String(description.value) } : {}), ...(properties.length ? { properties } : {}) };
+}
+
+// Rows of one item each on several lines: one entry per key, in the order of the rows.
+function grouped(rows, keyOf, start, add) {
+    const entries = new Map();
+    for (const row of rows || []) {
+        const key = keyOf(row);
+        if (!entries.has(key)) entries.set(key, start(row));
+        add(entries.get(key), row);
+    }
+    return [...entries.values()];
+}
+
 class DataBrowserHandlers {
     constructor(post, { connectionManager, now = () => new Date(), importFileUi = null, readFile = filePath => fs.readFile(filePath) }) {
         this._post = post;
@@ -487,6 +517,8 @@ class DataBrowserHandlers {
                 ...(row.masking_function ? { mask: row.masking_function } : {}),
                 computed: !!row.is_computed,
                 computedDefinition: row.computed_definition || null,
+                ...(row.is_persisted ? { persisted: true } : {}),
+                ...describedBy(row.properties_json),
                 defaultName: row.default_name || null,
                 defaultValue: row.default_definition ? unwrapDefault(row.default_definition) : ''
             };
@@ -538,10 +570,7 @@ class DataBrowserHandlers {
                     refColumns: [],
                     onDelete: String(row.on_delete || 'NO_ACTION').replace(/_/g, ' '),
                     onUpdate: String(row.on_update || 'NO_ACTION').replace(/_/g, ' '),
-                    ...(row.is_disabled ? { disabled: true } : {}),
-                    ...(row.is_not_trusted ? { notTrusted: true } : {}),
-                    ...(row.is_not_for_replication ? { notForReplication: true } : {}),
-                    ...(row.properties_json ? { properties: JSON.parse(row.properties_json) } : {})
+                    ...constraintState(row)
                 };
                 foreignKeysByFk.set(row.fk_name, entry);
             }
@@ -552,17 +581,38 @@ class DataBrowserHandlers {
         const checkRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_CHECKS_SQL, { objectId });
         const checks = (checkRows.recordset || []).map(row => ({
             name: row.check_name,
-            expression: unwrapDefault(row.check_definition || '')
+            expression: unwrapDefault(row.check_definition || ''),
+            ...constraintState(row)
         }));
+
+        const referenceRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_REFERENCES_SQL, { objectId });
+        const references = grouped(referenceRows.recordset, row => `${row.parent_schema}.${row.parent_table}.${row.reference_name}`, row => ({
+            name: row.reference_name, schema: row.parent_schema, table: row.parent_table, self: !!row.is_self, keyIndex: row.key_index,
+            columns: [], refColumns: [],
+            onDelete: String(row.on_delete || 'NO_ACTION').replace(/_/g, ' '),
+            onUpdate: String(row.on_update || 'NO_ACTION').replace(/_/g, ' '),
+            ...constraintState(row)
+        }), (entry, row) => { entry.columns.push(row.column_name); entry.refColumns.push(row.ref_column); });
+
+        const statisticsRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_STATISTICS_SQL, { objectId });
+        const statistics = grouped(statisticsRows.recordset, row => row.statistics_name, row => ({
+            name: row.statistics_name, columns: [], filter: row.filter_definition || null, noRecompute: !!row.no_recompute
+        }), (entry, row) => entry.columns.push(row.column_name));
+
+        const descriptionRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_DESCRIPTION_SQL, { objectId });
+        const description = String((descriptionRows.recordset && descriptionRows.recordset[0] && descriptionRows.recordset[0].table_description) || '');
 
         return {
             schema,
             name,
+            description,
             columns,
             primaryKey,
             indexes,
             foreignKeys: [...foreignKeysByFk.values()],
-            checks
+            checks,
+            references,
+            statistics
         };
     }
 
@@ -590,6 +640,15 @@ class DataBrowserHandlers {
             this._post({ command: 'dataBrowserDesignerColumns', requestId, database, schema, name, columns });
         } catch (error) {
             this._error('designerColumns', error, { requestId, database, schema, name });
+        }
+    }
+
+    async handleDesignerCollations(database, requestId) {
+        try {
+            const result = await this._connectionManager.executeQueryInDatabase(database, COLLATIONS_SQL, {});
+            this._post({ command: 'dataBrowserDesignerCollations', requestId, collations: (result.recordset || []).map(row => row.collation) });
+        } catch (error) {
+            this._error('designerCollations', error, { requestId, database });
         }
     }
 

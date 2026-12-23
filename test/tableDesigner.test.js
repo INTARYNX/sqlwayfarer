@@ -150,15 +150,15 @@ suite('tableDesigner: CREATE TABLE', () => {
 			'CREATE TABLE [dbo].[Orders] (',
 			'    [Id] int IDENTITY(1,1) NOT NULL,',
 			'    [CustomerId] int NOT NULL,',
-			"    [Code] nvarchar(20) NOT NULL DEFAULT (N'none'),",
+			"    [Code] nvarchar(20) NOT NULL CONSTRAINT [DF_Orders_Code] DEFAULT (N'none'),",
 			'    [Total] decimal(18,2) NULL,',
-			'    [CreatedAt] datetime2(7) NOT NULL DEFAULT (GETDATE()),',
-			'    CONSTRAINT [PK_Orders] PRIMARY KEY ([Id])',
+			'    [CreatedAt] datetime2(7) NOT NULL CONSTRAINT [DF_Orders_CreatedAt] DEFAULT (GETDATE()),',
+			'    CONSTRAINT [PK_Orders] PRIMARY KEY CLUSTERED ([Id])',
 			');',
 			'',
-			'CREATE INDEX [IX_Orders_CustomerId_CreatedAt] ON [dbo].[Orders] ([CustomerId], [CreatedAt]);',
+			'CREATE NONCLUSTERED INDEX [IX_Orders_CustomerId_CreatedAt] ON [dbo].[Orders] ([CustomerId], [CreatedAt]);',
 			'',
-			'CREATE UNIQUE INDEX [UQ_Orders_Code] ON [dbo].[Orders] ([Code]);',
+			'CREATE UNIQUE NONCLUSTERED INDEX [UQ_Orders_Code] ON [dbo].[Orders] ([Code]);',
 			'',
 			'ALTER TABLE [dbo].[Orders] ADD CONSTRAINT [FK_Orders_Customers] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customers] ([Id]) ON DELETE CASCADE;',
 			'',
@@ -182,7 +182,7 @@ suite('tableDesigner: CREATE TABLE', () => {
 			foreignKeys: []
 		});
 		const built = buildCreateTableScript(design, { now: NOW });
-		assert.match(built.script, /CONSTRAINT \[PK_Orders\] PRIMARY KEY \(\[A\], \[B\]\)/);
+		assert.match(built.script, /CONSTRAINT \[PK_Orders\] PRIMARY KEY CLUSTERED \(\[A\], \[B\]\)/);
 		const noKey = buildCreateTableScript({ ...design, columns: design.columns.map(c => ({ ...c, primaryKey: false })) }, { now: NOW });
 		assert.strictEqual(noKey.script.includes('PRIMARY KEY'), false);
 		assert.strictEqual(noKey.steps, 1);
@@ -207,8 +207,8 @@ suite('tableDesigner: CREATE TABLE', () => {
 		const built = buildCreateTableScript(design, { now: NOW });
 		assert.match(built.script, /CREATE TABLE \[odd schema\]\.\[Weird\]\]Name\]/);
 		assert.match(built.script, /CONSTRAINT \[PK_Weird\]\]Name\] PRIMARY KEY/);
-		assert.match(built.script, /CREATE INDEX \[IX_Weird\]\]Name_Id\]/);
-		assert.match(built.script, /CREATE INDEX \[IX_Weird\]\]Name_Id_2\]/);
+		assert.match(built.script, /CREATE NONCLUSTERED INDEX \[IX_Weird\]\]Name_Id\]/);
+		assert.match(built.script, /CREATE NONCLUSTERED INDEX \[IX_Weird\]\]Name_Id_2\]/);
 		assert.match(built.script, /REFERENCES \[dbo\]\.\[Other\]\]Table\]/);
 		assert.match(built.script, /CONSTRAINT \[FK_Weird\]\]Name_Other\]\]Table\]/);
 		assert.match(built.script, /CONSTRAINT \[FK_Weird\]\]Name_Other\]\]Table_2\]/);
@@ -234,7 +234,7 @@ suite('tableDesigner: CREATE TABLE', () => {
 			]
 		}), /only one identity column/);
 		assert.throws(() => buildCreateTableScript({ ...base, columns: [designColumn({ name: 'A', default: '0; DROP TABLE x' })] }), /invalid default value/);
-		assert.throws(() => buildCreateTableScript({ ...base, columns: [designColumn({ name: 'A', computed: true })] }), /computed columns can only be kept/);
+		assert.throws(() => buildCreateTableScript({ ...base, columns: [designColumn({ name: 'A', computed: true })] }), /\[A\] is computed: it needs an expression/);
 	});
 });
 
@@ -271,9 +271,9 @@ suite('tableDesigner: ALTER TABLE', () => {
 			'',
 			'ALTER TABLE [dbo].[Items] DROP CONSTRAINT [FK_Items_Parent];',
 			'',
-			'ALTER TABLE [dbo].[Items] DROP CONSTRAINT [UQ_Items_Price];',
-			'',
 			'ALTER TABLE [dbo].[Items] DROP CONSTRAINT [DF_Items_Price];',
+			'',
+			'ALTER TABLE [dbo].[Items] DROP CONSTRAINT [UQ_Items_Price];',
 			'',
 			'DROP INDEX [IX_Items_Name] ON [dbo].[Items];',
 			'',
@@ -283,13 +283,13 @@ suite('tableDesigner: ALTER TABLE', () => {
 			'',
 			'ALTER TABLE [dbo].[Items] ALTER COLUMN [Title] nvarchar(100) NOT NULL;',
 			'',
-			'ALTER TABLE [dbo].[Items] ADD [CreatedAt] datetime2(7) NOT NULL DEFAULT (GETDATE());',
+			'ALTER TABLE [dbo].[Items] ADD [CreatedAt] datetime2(7) NOT NULL CONSTRAINT [DF_Items_CreatedAt] DEFAULT (GETDATE());',
 			'',
-			'ALTER TABLE [dbo].[Items] ADD DEFAULT (10.00) FOR [Price];',
+			'ALTER TABLE [dbo].[Items] ADD CONSTRAINT [DF_Items_Price] DEFAULT (10.00) FOR [Price];',
 			'',
-			'CREATE INDEX [IX_Items_Name] ON [dbo].[Items] ([Title]);',
+			'CREATE NONCLUSTERED INDEX [IX_Items_Name] ON [dbo].[Items] ([Title]);',
 			'',
-			'CREATE INDEX [IX_Items_Title_CreatedAt] ON [dbo].[Items] ([Title], [CreatedAt]);',
+			'CREATE NONCLUSTERED INDEX [IX_Items_Title_CreatedAt] ON [dbo].[Items] ([Title], [CreatedAt]);',
 			'',
 			'ALTER TABLE [dbo].[Items] ADD CONSTRAINT [FK_Items_ParentType] FOREIGN KEY ([Disc]) REFERENCES [dbo].[ParentType] ([Code]);',
 			'',
@@ -337,7 +337,7 @@ suite('tableDesigner: ALTER TABLE', () => {
 			'BEGIN TRY',
 			'    BEGIN TRANSACTION;',
 			'',
-			'ALTER TABLE [dbo].[Items] ADD CONSTRAINT [PK_Items] PRIMARY KEY ([Id]);',
+			'ALTER TABLE [dbo].[Items] ADD CONSTRAINT [PK_Items] PRIMARY KEY CLUSTERED ([Id]);',
 			'',
 			'    COMMIT TRANSACTION;',
 			'END TRY',
@@ -359,7 +359,7 @@ suite('tableDesigner: ALTER TABLE', () => {
 			columns: designPk.columns.map(c => (c.name === 'Id' ? { ...c, primaryKey: true } : c.name === 'Disc' ? { ...c, primaryKey: true, nullable: false } : c))
 		};
 		const changed = buildAlterTableScript(composite, compositeDesign, { now: NOW });
-		assert.match(changed.script, /DROP CONSTRAINT \[PK_Items\];[\s\S]*ADD CONSTRAINT \[PK_Items\] PRIMARY KEY \(\[Id\], \[Disc\]\);/);
+		assert.match(changed.script, /DROP CONSTRAINT \[PK_Items\];[\s\S]*ADD CONSTRAINT \[PK_Items\] PRIMARY KEY CLUSTERED \(\[Id\], \[Disc\]\);/);
 	});
 
 	test('drops an index with DROP INDEX or DROP CONSTRAINT depending on what it is', () => {
@@ -392,8 +392,8 @@ suite('tableDesigner: ALTER TABLE', () => {
 		};
 		const built = buildAlterTableScript(original, design, { now: NOW });
 		assert.match(built.script, /DROP CONSTRAINT \[DF_Items_Price\];/);
-		assert.match(built.script, /ALTER TABLE \[dbo\]\.\[Items\] ADD DEFAULT \(7\) FOR \[Legacy\];/);
-		assert.strictEqual(built.script.includes('ADD DEFAULT (7) FOR [Price]'), false);
+		assert.match(built.script, /ALTER TABLE \[dbo\]\.\[Items\] ADD CONSTRAINT \[DF_Items_Legacy\] DEFAULT \(7\) FOR \[Legacy\];/);
+		assert.strictEqual(built.script.includes('FOR [Price]'), false);
 	});
 
 	test('orders column renames so a name is free before it is taken', () => {
@@ -496,10 +496,11 @@ suite('tableDesigner: ALTER TABLE', () => {
 		assert.strictEqual(kept.script.includes('Total'), false);
 		assert.throws(() => buildAlterTableScript(computedOriginal, design({
 			columns: computedColumns.map(c => c.name === 'Total' ? { ...c, type: 'decimal', args: '10,2' } : c)
-		})), /computed column and cannot be altered/);
-		assert.throws(() => buildAlterTableScript(computedOriginal, design({
+		})), /computed column: its type is the one of its expression/);
+		const renamed = buildAlterTableScript(computedOriginal, design({
 			columns: computedColumns.map(c => c.name === 'Total' ? { ...c, name: 'Renamed' } : c)
-		})), /computed column and cannot be altered/);
+		}), { now: NOW });
+		assert.match(renamed.script, /sp_rename N'\[dbo\]\.\[Items\]\.\[Total\]', N'Renamed'/);
 	});
 
 	test('refuses invalid indexes and foreign keys', () => {
@@ -569,7 +570,7 @@ suite('tableDesigner: check constraints', () => {
 			]
 		}), { now: NOW });
 		assert.strictEqual(built.steps, 1);
-		assert.match(built.script, /    \[Total\] decimal\(18,2\) NOT NULL DEFAULT \(0\),\n    CONSTRAINT \[PK_Orders\] PRIMARY KEY \(\[Id\]\),\n    CONSTRAINT \[CK_Orders\] CHECK \(Total >= 0\),\n    CONSTRAINT \[CK_Orders_Total\] CHECK \(\[Total\] < 1000000\)\n\);/);
+		assert.match(built.script, /    \[Total\] decimal\(18,2\) NOT NULL CONSTRAINT \[DF_Orders_Total\] DEFAULT \(0\),\n    CONSTRAINT \[PK_Orders\] PRIMARY KEY CLUSTERED \(\[Id\]\),\n    CONSTRAINT \[CK_Orders\] CHECK \(Total >= 0\),\n    CONSTRAINT \[CK_Orders_Total\] CHECK \(\[Total\] < 1000000\)\n\);/);
 	});
 
 	test('refuses an empty or malformed check expression and duplicate constraint names', () => {
