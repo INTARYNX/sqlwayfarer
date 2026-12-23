@@ -2170,6 +2170,45 @@ body.vscode-high-contrast .qp-tt-header {
     opacity: 1;
 }
 
+/* The queries are what people come for: their tab stands out from the tools
+   beside it, like the document tabs of SSMS, and stays lit while a tool is open. */
+.query-tab-main {
+    --query-tint: var(--vscode-button-background, #0e639c);
+    border-radius: 4px 4px 0 0;
+    background: color-mix(in srgb, var(--query-tint) 22%, transparent);
+}
+
+.query-tab-main:hover { background: color-mix(in srgb, var(--query-tint) 34%, transparent); }
+.query-tab-main:has(.tab-button.active) { background: color-mix(in srgb, var(--query-tint) 48%, transparent); }
+
+.query-tab-main .tab-button {
+    gap: 6px;
+    font-weight: 600;
+    opacity: 1;
+}
+
+.query-tab-main .query-tab-icon { color: var(--vscode-textLink-foreground, var(--vscode-focusBorder)); }
+.query-tab-main:has(.tab-button.active) .query-tab-icon { color: inherit; }
+
+.query-tab-main::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--query-tint);
+    pointer-events: none;
+}
+
+/* What the bar has no room for: the colour is enough. */
+@media (max-width: 1180px) {
+    .query-tab-main .query-tab-icon { display: none; }
+}
+@media (max-width: 1600px) {
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .query-tab-icon { display: none; }
+}
+
 .qtab-count {
     margin-left: 4px;
     min-width: 14px;
@@ -5247,52 +5286,40 @@ table.fp-cols .fp-center { text-align: center; }
 .recent-reveal { align-self: flex-start; margin-bottom: 6px; }
 
 /* === MANAGEMENT TAB === */
-/* The tab of the top bar: icon and label. The bar is tuned for a few tabs, so
-   when it is tight the label goes (its title and aria-label say it) and the
-   icon stays. */
-.tab-button[data-tab="management"] .codicon,
-.tab-button[data-tab="agent"] .codicon,
-.tab-button[data-tab="dataBrowser"] .codicon { margin-right: 5px; }
+/* The tools of the top bar, all alike: icon and label. When the bar is tight
+   the labels go (title and aria-label say it), except the one of the open tool. */
+.tab-separator {
+    align-self: center;
+    width: 1px;
+    height: 18px;
+    margin: 0 8px;
+    background: var(--vscode-descriptionForeground);
+    opacity: 0.5;
+}
+
+.tool-tab {
+    gap: 5px;
+    padding-left: 10px;
+    padding-right: 10px;
+    font-size: 12px;
+    font-weight: 400;
+}
 
 @media (min-width: 769px) and (max-width: 1500px) {
-    .tab-button[data-tab="management"] .tab-button-label,
-    .tab-button[data-tab="agent"] .tab-button-label,
-    .tab-button[data-tab="dataBrowser"] .tab-button-label { display: none; }
-    .tab-button[data-tab="management"] .codicon,
-    .tab-button[data-tab="agent"] .codicon,
-    .tab-button[data-tab="dataBrowser"] .codicon { margin-right: 0; }
-    .tab-button[data-tab="management"],
-    .tab-button[data-tab="agent"],
-    .tab-button[data-tab="dataBrowser"] { padding-left: 6px; padding-right: 6px; }
+    .tool-tab:not(.active) .tab-button-label { display: none; }
+    .tab-nav .tool-tab { padding-left: 7px; padding-right: 7px; }
 }
 
-/* Compare keeps its word as long as there is room; its icon takes over when not:
-   up to 960px, and up to 1340px with the schema read from another connection. */
-.tab-button[data-tab="compare"] .codicon { display: none; }
-
-@media (min-width: 769px) and (max-width: 960px) {
-    .tab-button[data-tab="compare"] .codicon { display: inline-block; }
-    .tab-button[data-tab="compare"] .tab-button-label { display: none; }
-    .tab-nav .tab-button[data-tab="compare"] { padding-left: 6px; padding-right: 6px; }
-}
-
-@media (min-width: 769px) and (max-width: 1340px) {
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="compare"] .codicon { display: inline-block; }
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="compare"] .tab-button-label { display: none; }
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="compare"] { padding-left: 6px; padding-right: 6px; }
+@media (max-width: 1180px) {
+    .tab-separator { margin: 0 4px; }
 }
 
 /* With the schema read from another connection (two more selects) the bar is
-   fuller: the labels of these three tabs go at every width, the labels of the query
+   fuller: the labels of the tools go at every width, the labels of the query
    options up to 1600px, and the gaps tighten a little from 1100px. The margins
    leave room for fonts wider than the ones of Windows. */
 @media (min-width: 769px) {
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .tab-button-label,
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .tab-button-label,
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="dataBrowser"] .tab-button-label { display: none; }
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"] .codicon,
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"] .codicon,
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="dataBrowser"] .codicon { margin-right: 0; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tool-tab:not(.active) .tab-button-label { display: none; }
 }
 
 @media (min-width: 1181px) and (max-width: 1600px) {
@@ -5302,9 +5329,9 @@ table.fp-cols .fp-center { text-align: center; }
 
 @media (min-width: 1100px) and (max-width: 1240px) {
     .app-toolbar:has(.schema-source-inline:not([hidden])) { gap: 4px 8px; --select-min: 56px; }
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="management"],
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="agent"],
-    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-button[data-tab="dataBrowser"] { padding-left: 6px; padding-right: 6px; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tool-tab { padding-left: 4px; padding-right: 4px; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-separator { margin: 0 2px; }
+    .app-toolbar:has(.schema-source-inline:not([hidden])) .tab-nav .tab-icon-button { padding-left: 4px; padding-right: 4px; }
 }
 
 /* Left: the catalog of actions grouped by object. Right: the rows of the

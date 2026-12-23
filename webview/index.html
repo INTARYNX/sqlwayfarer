@@ -101,22 +101,24 @@
         <div class="app-toolbar">
             <div class="tab-nav">
                 <button id="queryFilesBtn" class="tab-icon-button" aria-expanded="false" aria-controls="sqlFilesPanel" title="Show the side panel: the .sql files of the workspace and the databases of the instance"><i class="codicon codicon-layout-sidebar-left-off"></i></button>
-                <span class="query-tab-wrap">
-                    <button class="tab-button active" data-tab="query" aria-label="Query" title="Query - double-click to switch between open queries"><span id="queryStateDot" class="query-state-dot" aria-hidden="true"></span><span id="queryActiveTabLabel" class="query-active-tab-label"></span></button>
+                <span class="query-tab-wrap query-tab-main">
+                    <button class="tab-button active" data-tab="query" aria-label="Query" title="Query - double-click to switch between open queries"><i class="codicon codicon-edit query-tab-icon" aria-hidden="true"></i><span id="queryStateDot" class="query-state-dot" aria-hidden="true"></span><span id="queryActiveTabLabel" class="query-active-tab-label"></span></button>
                     <button id="queryActiveClose" class="tab-icon-button" title="Close this query"><i class="codicon codicon-close"></i></button>
                     <button id="queryTabsBtn" class="tab-icon-button" title="Open queries - switch between them or start a new draft (also: double-click the Query tab; Ctrl+Alt+PageUp / PageDown to go to the previous / next one)"><i class="codicon codicon-chevron-down"></i><span id="queryTabsCount" class="qtab-count" hidden></span></button>
                     <div id="queryTabsDropdown" class="query-tabs-dropdown" role="menu"></div>
                 </span>
+                <!-- The queries on the left, the tools around them on the right: one style for all the tools. -->
+                <span class="tab-separator" aria-hidden="true"></span>
                 <span class="query-tab-wrap">
-                    <button class="tab-button" data-tab="explorer" title="Double-click to switch between the open objects">Explorer<span id="explorerActiveTabLabel" class="query-active-tab-label"></span></button>
+                    <button class="tab-button tool-tab" data-tab="explorer" aria-label="Explorer" title="Explorer - the structure, the dependencies and the code of the objects; double-click to switch between the open ones"><i class="codicon codicon-type-hierarchy"></i><span class="tab-button-label">Explorer</span><span id="explorerActiveTabLabel" class="query-active-tab-label"></span></button>
                     <button id="explorerActiveClose" class="tab-icon-button" title="Close this object" hidden><i class="codicon codicon-close"></i></button>
                     <button id="explorerTabsBtn" class="tab-icon-button" title="Open objects - switch between them or start a new tab (also: double-click the Explorer tab)"><i class="codicon codicon-chevron-down"></i><span id="explorerTabsCount" class="qtab-count" hidden></span></button>
                     <div id="explorerTabsDropdown" class="query-tabs-dropdown" role="menu"></div>
                 </span>
-                <button class="tab-button" data-tab="compare" aria-label="Compare" title="What changed in the database of this tab since a snapshot, and the script to repeat it elsewhere"><i class="codicon codicon-diff"></i><span class="tab-button-label">Compare</span></button>
-                <button class="tab-button" data-tab="management" aria-label="Management" title="Management reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
-                <button class="tab-button" data-tab="agent" aria-label="Agent" title="SQL Server Agent reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-server"></i><span class="tab-button-label">Agent</span></button>
-                <button class="tab-button" data-tab="dataBrowser" aria-label="Data Browser" title="Data Browser - view, search and edit the rows of a table or a view; changes are staged and the SQL script is generated"><i class="codicon codicon-table"></i><span class="tab-button-label">Data</span></button>
+                <button class="tab-button tool-tab" data-tab="compare" aria-label="Compare" title="Compare - what changed in the database of this tab since a snapshot, and the script to repeat it elsewhere"><i class="codicon codicon-diff"></i><span class="tab-button-label">Compare</span></button>
+                <button class="tab-button tool-tab" data-tab="management" aria-label="Management" title="Management - reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
+                <button class="tab-button tool-tab" data-tab="agent" aria-label="Agent" title="Agent - SQL Server Agent reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-calendar"></i><span class="tab-button-label">Agent</span></button>
+                <button class="tab-button tool-tab" data-tab="dataBrowser" aria-label="Data Browser" title="Data Browser - view, search and edit the rows of a table or a view; changes are staged and the SQL script is generated"><i class="codicon codicon-table"></i><span class="tab-button-label">Data</span></button>
             </div>
             <div class="header-actions">
                 <!-- Where the Explorer and the autocompletion read the schema from; queries always run on this tab's connection. -->

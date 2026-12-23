@@ -16,7 +16,7 @@ suite('e2e: the top bar stays on one line', function () {
 	// Linux: a bar that only fits with the fonts of Windows overlaps elsewhere.
 	const FONTS = { '': null, ', wide font': 'Verdana, "DejaVu Sans", sans-serif' };
 	// From this width on the bar is one line; under it, the actions may go to a second line, whole.
-	const SINGLE_LINE_FROM = { 'Query tab': 800, 'Query tab, schema from another connection': 1100, 'Explorer tab': 800 };
+	const SINGLE_LINE_FROM = { 'Query tab': 800, 'Query tab, schema from another connection': 1100, 'Explorer tab': 800, 'Management tab': 800 };
 
 	// What the bar holds, per situation: the Query tab, the Query tab with the schema read from
 	// another connection (two more selects), and the Explorer tab.
@@ -27,7 +27,8 @@ suite('e2e: the top bar stays on one line', function () {
 			await post({ command: 'schemaSourceChanged', active: true, activeName: 'DEV', schema: { name: 'DEV', server: 'localhost' }, run: { name: 'PROD', server: 'prod-sql' } });
 			await post({ command: 'queryDatabases', databases: ['AdventureWorks'] });
 		},
-		'Explorer tab': async (post, p) => { await p.click('[data-tab=explorer]'); }
+		'Explorer tab': async (post, p) => { await p.click('[data-tab=explorer]'); },
+		'Management tab': async (post, p) => { await p.click('[data-tab=management]'); }
 	};
 
 	for (const [name, setup] of Object.entries(SITUATIONS)) {
@@ -66,4 +67,29 @@ suite('e2e: the top bar stays on one line', function () {
 			check.done();
 		});
 	}
+
+	test('the Query tab stands out whatever is open; the tools are alike, and the open one has its name', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1300, height: 420 });
+		await p.evaluate(m => window.postMessage(m, '*'), { command: 'connectionStatus', success: true, message: 'ok' });
+		await p.waitForTimeout(100);
+		const tint = () => p.$eval('.query-tab-main', e => getComputedStyle(e).backgroundColor);
+		const named = () => p.$$eval('.tool-tab .tab-button-label', els => els.filter(e => e.offsetParent).map(e => e.textContent).join());
+		await p.mouse.move(600, 400);
+		const active = await tint();
+		check(await named() === '', 'icons alone on the Query tab: ' + await named());
+		for (const [tab, name] of [['explorer', 'Explorer'], ['compare', 'Compare'], ['management', 'Management'], ['agent', 'Agent'], ['dataBrowser', 'Data']]) {
+			await p.click(`[data-tab=${tab}]`);
+			await p.mouse.move(600, 400);
+			await p.waitForTimeout(50);
+			check(await named() === name, `${tab}: its name shows, alone (${await named()})`);
+			const now = await tint();
+			check(now !== 'rgba(0, 0, 0, 0)' && now !== active, `${tab}: the Query tab keeps a softer colour (${now})`);
+		}
+		await p.setViewportSize({ width: 1920, height: 420 });
+		check(await named() === 'Explorer,Compare,Management,Agent,Data', 'every name when there is room: ' + await named());
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });
