@@ -48,6 +48,10 @@ function liveSuite(title, module, { db, batches = [], cleanup = [], elsewhere = 
 			const config = JSON.parse(process.env.SQLWAYFARER_TEST_SQL);
 			manager = new ConnectionManager(liveStorage(config));
 			await manager.connectWithSaved('live');
+			// The connection goes back to master after each query, as if it were a new one: the
+			// next parameters have the collation of the server, not the one of the database.
+			const inDatabase = manager.executeQueryInDatabase.bind(manager);
+			manager.executeQueryInDatabase = (name, text, params) => inDatabase(name, `${text}\nUSE master;`, params);
 			const databaseService = new DatabaseService(manager);
 			live.tab = new LiveTab({
 				prefix: 'management', catalog: MANAGEMENT_GROUPS, live: config,
@@ -55,7 +59,8 @@ function liveSuite(title, module, { db, batches = [], cleanup = [], elsewhere = 
 			});
 			await live.tab.open();
 			await clean();
-			await live.tab.query(`CREATE DATABASE [${db}]; ALTER DATABASE [${db}] SET RECOVERY FULL`);
+			// Not the collation of the server: a query that mixes the two fails here first.
+			await live.tab.query(`CREATE DATABASE [${db}] COLLATE French_CI_AS; ALTER DATABASE [${db}] SET RECOVERY FULL`);
 			for (const batch of batches) await live.tab.execute(batch, db);
 			live.tab.posts.length = 0;
 			await live.tab.handlers.handleOptions(null, [{ key: 'k', kind: 'paths' }], 1);

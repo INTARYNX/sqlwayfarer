@@ -53,7 +53,7 @@ const readers = {
     },
     async S37(reader, _database, p) {
         const row = await first(reader, null, `SELECT l.remote_name FROM sys.linked_logins l JOIN sys.servers s ON s.server_id = l.server_id
-WHERE s.name = @name AND l.local_principal_id = COALESCE(SUSER_ID(NULLIF(@login, N'')), 0)`, { name: text(p.name), login: text(p.localLogin) });
+WHERE s.name = @name AND l.local_principal_id = CASE WHEN LEN(@login) > 0 THEN COALESCE(SUSER_ID(@login), 0) ELSE 0 END`, { name: text(p.name), login: text(p.localLogin) });
         return row ? { remoteUser: row.remote_name } : {};
     },
     async S32(reader, _database, p) {
@@ -191,7 +191,7 @@ JOIN msdb.dbo.log_shipping_primary_databases d ON d.primary_id = s.primary_id WH
         return row ? { collation: row.collation_name } : {};
     },
     async B57(reader, database, p) {
-        const row = p.mode === 'ACTIVATION' && await first(reader, database, "SELECT PARSENAME(activation_procedure, 2) + '.' + PARSENAME(activation_procedure, 1) AS [procedure], max_readers FROM sys.service_queues WHERE name = @name + N'Queue'", { name: text(p.name) });
+        const row = p.mode === 'ACTIVATION' && await first(reader, database, "SELECT PARSENAME(activation_procedure, 2) + '.' + PARSENAME(activation_procedure, 1) AS [procedure], max_readers FROM sys.service_queues WHERE name = (@name + N'Queue') COLLATE DATABASE_DEFAULT", { name: text(p.name) });
         return row && row.procedure ? { procedure: row.procedure, readers: row.max_readers } : {};
     },
 
@@ -201,7 +201,7 @@ JOIN msdb.dbo.log_shipping_primary_databases d ON d.primary_id = s.primary_id WH
     P8: renamed('objectName'),
     async T12(reader, database, p) {
         const row = await first(reader, database, `SELECT TOP (1) p.data_compression_desc AS compression FROM sys.partitions p JOIN sys.indexes i ON i.object_id = p.object_id AND i.index_id = p.index_id
-WHERE i.object_id = OBJECT_ID(@table) AND (i.name = @index OR (@index = N'' AND i.index_id <= 1)) AND p.partition_number = COALESCE(TRY_CAST(NULLIF(@partition, N'') AS int), 1)`,
+WHERE i.object_id = OBJECT_ID(@table) AND (i.name = @index OR (LEN(@index) = 0 AND i.index_id <= 1)) AND p.partition_number = COALESCE(TRY_CAST(CASE WHEN LEN(@partition) > 0 THEN @partition END AS int), 1)`,
         { ...table(p), index: text(p.indexName), partition: text(p.partition) });
         return row ? { compression: upper(row.compression) } : {};
     },
@@ -242,7 +242,7 @@ FROM sys.tables WHERE object_id = OBJECT_ID(@table)`, table(p));
     },
     async P20(reader, database, p) {
         const schema = splitObjectName(p.tableName, 'Table name').schema;
-        const row = await first(reader, database, 'SELECT e.is_first, e.is_last FROM sys.trigger_events e JOIN sys.triggers t ON t.object_id = e.object_id WHERE t.name = @name AND OBJECT_SCHEMA_NAME(t.object_id) = @schema AND e.type_desc = @event',
+        const row = await first(reader, database, 'SELECT e.is_first, e.is_last FROM sys.trigger_events e JOIN sys.triggers t ON t.object_id = e.object_id JOIN sys.objects o ON o.object_id = t.object_id JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE t.name = @name AND s.name = @schema AND e.type_desc = @event',
             { name: text(p.triggerName), schema, event: text(p.event) });
         return !row ? {} : { order: row.is_first ? 'First' : (row.is_last ? 'Last' : 'None') };
     },

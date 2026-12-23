@@ -22,7 +22,7 @@ const LOGINS_SQL = `SELECT sp.name, sp.type, CONVERT(varchar(200), sp.sid, 1) AS
        (SELECT r.name FROM sys.server_role_members m JOIN sys.server_principals r ON r.principal_id = m.role_principal_id WHERE m.member_principal_id = sp.principal_id FOR JSON PATH) AS roles,
        (SELECT p.state_desc, p.permission_name FROM sys.server_permissions p WHERE p.grantee_principal_id = sp.principal_id AND p.class = 100 AND p.permission_name <> 'CONNECT SQL' FOR JSON PATH) AS permissions
 FROM sys.server_principals sp LEFT JOIN sys.sql_logins l ON l.principal_id = sp.principal_id
-WHERE sp.type IN ('S', 'U', 'G') AND sp.sid <> 0x01 AND sp.name NOT LIKE '##%' AND sp.name NOT LIKE 'NT SERVICE\\%' AND sp.name NOT LIKE 'NT AUTHORITY\\%' AND (@login = N'' OR sp.name = @login)
+WHERE sp.type IN ('S', 'U', 'G') AND sp.sid <> 0x01 AND sp.name NOT LIKE '##%' AND sp.name NOT LIKE 'NT SERVICE\\%' AND sp.name NOT LIKE 'NT AUTHORITY\\%' AND (LEN(@login) = 0 OR sp.name = @login)
 ORDER BY sp.name`;
 
 const PERMISSIONS_SQL = `SELECT p.state_desc, p.permission_name, p.class, COL_NAME(CASE p.class WHEN 1 THEN p.major_id END, NULLIF(p.minor_id, 0)) AS column_name,
@@ -325,7 +325,7 @@ const reports = {
             { title: 'Keys of the database', columns: 'name kind algorithm key_length created', sql: `SELECT name, 'SYMMETRIC' AS kind, algorithm_desc AS algorithm, key_length, CONVERT(varchar(19), create_date, 120) AS created FROM sys.symmetric_keys
 UNION ALL SELECT name, 'ASYMMETRIC', algorithm_desc, key_length, NULL FROM sys.asymmetric_keys ORDER BY 1` },
             { title: 'Credentials', columns: 'level name identity_name modified', sql: `SELECT 'DATABASE' AS level, name, credential_identity AS identity_name, CONVERT(varchar(19), modify_date, 120) AS modified FROM sys.database_scoped_credentials
-UNION ALL SELECT 'SERVER', name, credential_identity, CONVERT(varchar(19), modify_date, 120) FROM sys.credentials ORDER BY 1, 2`, optional: true }
+UNION ALL SELECT 'SERVER', name COLLATE DATABASE_DEFAULT, credential_identity COLLATE DATABASE_DEFAULT, CONVERT(varchar(19), modify_date, 120) FROM sys.credentials ORDER BY 1, 2`, optional: true }
         ],
         note: sections => (sections[0].rows.some(row => row.used_by_tde && !row.last_backup) ? 'A certificate encrypts a database and was never backed up: without it, no backup of this database can be restored elsewhere.' : null)
     },
@@ -350,12 +350,13 @@ FROM sys.database_audit_specifications s LEFT JOIN sys.server_audits a ON a.audi
             if (!file) throw new Error('This audit writes to a log of Windows: read it with the event viewer.');
             const top = optionalInteger(p.top, 'Rows', 1, 5000) || 200;
             const hours = optionalInteger(p.hours, 'Last hours', 1, 87600) || 24;
-            const search = text(p.search);
+            // The parameter is the whole pattern: one is never mixed with a literal, their collations may differ.
+            const search = `%${text(p.search)}%`;
             const columns = 'event_time action_name succeeded login_name database_name object_name statement client_ip application_name';
-            const sql = `SELECT TOP (${top}) CONVERT(varchar(23), f.event_time, 121) AS event_time, ISNULL(a.name, f.action_id) AS action_name, f.succeeded, f.server_principal_name AS login_name, f.database_name,
+            const sql = `SELECT TOP (${top}) CONVERT(varchar(23), f.event_time, 121) AS event_time, ISNULL(a.name COLLATE DATABASE_DEFAULT, f.action_id COLLATE DATABASE_DEFAULT) AS action_name, f.succeeded, f.server_principal_name AS login_name, f.database_name,
        NULLIF(f.schema_name + '.' + f.object_name, '.') AS object_name, LEFT(f.statement, 1000) AS statement, f.client_ip, f.application_name
-FROM sys.fn_get_audit_file(@pattern, DEFAULT, DEFAULT) f LEFT JOIN (SELECT action_id, MIN(name) AS name FROM sys.dm_audit_actions GROUP BY action_id) a ON a.action_id = f.action_id
-WHERE f.event_time >= DATEADD(HOUR, -${hours}, SYSUTCDATETIME()) AND (@search = N'' OR f.statement LIKE N'%' + @search + N'%' OR f.server_principal_name LIKE N'%' + @search + N'%' OR f.object_name LIKE N'%' + @search + N'%')
+FROM sys.fn_get_audit_file(@pattern, DEFAULT, DEFAULT) f LEFT JOIN (SELECT action_id, MIN(name) AS name FROM sys.dm_audit_actions GROUP BY action_id) a ON a.action_id COLLATE DATABASE_DEFAULT = f.action_id COLLATE DATABASE_DEFAULT
+WHERE f.event_time >= DATEADD(HOUR, -${hours}, SYSUTCDATETIME()) AND (LEN(@search) <= 2 OR f.statement LIKE @search OR f.server_principal_name LIKE @search OR f.object_name LIKE @search)
 ORDER BY f.event_time DESC, f.sequence_number`;
             const pattern = `${file.folder}*${file.guid}*.sqlaudit`;
             const rows = await source.rows(null, sql, { pattern, search });

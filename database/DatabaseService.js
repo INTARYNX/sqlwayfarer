@@ -503,6 +503,9 @@ class DatabaseService {
 
         const { schema, objectName: parsedName } = this._parseObjectName(objectName, database);
 
+        // The name of the schema is compared as a column: what SCHEMA_NAME() returns has the
+        // collation of the database, the parameter that of the database the connection was in,
+        // and the server refuses to compare the two when they differ.
         const result = await this._connectionManager.executeQueryInDatabase(database, `
             SELECT
                 o.name,
@@ -516,11 +519,12 @@ class DatabaseService {
                 END as object_type,
                 o.create_date,
                 o.modify_date,
-                SCHEMA_NAME(o.schema_id) as schema_name,
+                s.name as schema_name,
                 CASE WHEN OBJECTPROPERTY(o.object_id, 'IsEncrypted') = 1 THEN 1 ELSE 0 END as is_encrypted
             FROM sys.objects o
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
             WHERE o.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@objectName))
-               OR (SCHEMA_NAME(o.schema_id) = @schema AND o.name = @objectName)
+               OR (s.name = @schema AND o.name = @objectName)
         `, { schema, objectName: parsedName });
 
         return result.recordset[0] || null;
@@ -545,7 +549,7 @@ class DatabaseService {
         });
 
         const result = await this._connectionManager.executeQueryInDatabase(database, `
-            SELECT SCHEMA_NAME(o.schema_id) + '.' + o.name AS qualified_name,
+            SELECT s.name + '.' + o.name AS qualified_name,
                 CASE
                     WHEN o.type = 'U' THEN 'Table'
                     WHEN o.type = 'V' THEN 'View'
@@ -555,7 +559,8 @@ class DatabaseService {
                     ELSE o.type_desc
                 END AS object_type
             FROM sys.objects o
-            WHERE SCHEMA_NAME(o.schema_id) + '.' + o.name IN (${placeholders.join(', ')})
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE (s.name + '.' + o.name) COLLATE DATABASE_DEFAULT IN (${placeholders.join(', ')})
         `, params);
 
         const types = {};

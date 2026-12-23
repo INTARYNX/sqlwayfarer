@@ -503,7 +503,8 @@ class ManagementHandlers {
                     SELECT CASE WHEN i.is_primary_key = 1 THEN 'primary key' ELSE 'unique constraint' END AS constraint_kind
                     FROM sys.indexes i
                     JOIN sys.tables t ON t.object_id = i.object_id
-                    WHERE SCHEMA_NAME(t.schema_id) = @schema AND t.name = @table AND i.name = @index
+                    JOIN sys.schemas s ON s.schema_id = t.schema_id
+                    WHERE s.name = @schema AND t.name = @table AND i.name = @index
                       AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1)`, { schema: table.schema, table: table.name, index: String(p.indexName || '') });
                 return { script: buildManagementScript('I6', db, p, { constraint: rows[0] && rows[0].constraint_kind }), database: db };
             }
