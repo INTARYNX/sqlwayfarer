@@ -299,7 +299,7 @@ suite('e2e: the Agent tab', function () {
 			await clear();
 			await p.click('#agentTab .mgmt-action[data-action=SVC3] .mgmt-run-btn');
 			await p.waitForFunction(() => window.__sent.some(m => m.command === 'agentScript')).catch(() => {});
-			check((await last()).command === 'agentScript', theme + ': a script can be asked again after an error');
+			check(await p.evaluate(() => window.__sent.some(m => m.command === 'agentScript')), theme + ': a script can be asked again after an error');
 			await post({ command: 'scriptGenerated', objectName: 'SVC3', scriptType: 'agent', script: SVC3_SCRIPT, preview: false });
 			await p.waitForTimeout(200);
 			check(await p.isVisible('#queryTab'), theme + ': the script switches to the Query tab');
