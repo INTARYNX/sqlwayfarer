@@ -4,6 +4,17 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.36] - 2026-12-23
+
+### Fixed
+
+- **The table designer gives an index back exactly as it was.** Changing the type of an indexed column drops its indexes and creates them again: they came back without their `INCLUDE` columns, `DESC`, filter, compression, fill factor, filegroup or partitions. **If you ran such a script with an earlier version, check the indexes of that table.** The keys, the foreign keys that were disabled or not trusted, and the descriptions come back too.
+- **Changing the type of a column no longer removes its data mask, its collation or `SPARSE`.** SQL Server drops what the statement does not repeat. **Check the masked columns whose type you changed with the designer.**
+- **A longer `varchar`, `nvarchar` or `varbinary` leaves its indexes in place**: nothing is rebuilt.
+- **"Wait statistics" is readable on SQL Server 2019 and later.** A background thread that only waits (`PVS_PREALLOCATE`) could take 99 % of the report. More waits are explained.
+- **"Index fragmentation" shows the fragmentation**: the percentage and the pages are the first columns, and the indexes that are big enough for it to matter come first.
+- **A job that never ran has no duration**, instead of 00:00:00.
+
 ## [0.99.35] - 2026-12-23
 
 ### Changed
