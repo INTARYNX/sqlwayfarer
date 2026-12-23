@@ -1,0 +1,417 @@
+{
+  "format": "sqlwayfarer.domain",
+  "formatVersion": 1,
+  "id": "sales",
+  "title": "Sales: from the order to the revenue",
+  "database": "AdventureWorks",
+  "language": "en",
+  "summary": "An order has a header and lines. Nobody writes the subtotal: the triggers of the lines compute it, and they also feed the history of movements, the running total of the customer and the one of the salespeople.",
+  "tables": [
+    {
+      "name": "Sales.SalesOrderHeader",
+      "role": "The order",
+      "columns": [
+        "SalesOrderID",
+        "Status",
+        "OrderDate",
+        "SubTotal",
+        "TotalDue",
+        "CustomerID",
+        "SalesPersonID",
+        "TerritoryID",
+        "OnlineOrderFlag"
+      ]
+    },
+    {
+      "name": "Sales.SalesOrderDetail",
+      "role": "Its lines, where the amount lives",
+      "columns": [
+        "SalesOrderID",
+        "ProductID",
+        "SpecialOfferID",
+        "OrderQty",
+        "UnitPrice",
+        "UnitPriceDiscount",
+        "LineTotal"
+      ]
+    },
+    {
+      "name": "Sales.Customer",
+      "role": "A person (PersonID) or a store (StoreID)",
+      "columns": [
+        "CustomerID",
+        "PersonID",
+        "StoreID"
+      ]
+    },
+    {
+      "name": "Sales.SalesPerson",
+      "role": "The salesperson and their running total",
+      "columns": [
+        "BusinessEntityID",
+        "SalesQuota",
+        "SalesYTD"
+      ]
+    },
+    {
+      "name": "Sales.SalesTerritory",
+      "role": "The territory and its running total",
+      "columns": [
+        "TerritoryID",
+        "SalesYTD"
+      ]
+    },
+    {
+      "name": "Sales.SpecialOfferProduct",
+      "role": "The offers allowed for each product",
+      "columns": [
+        "SpecialOfferID",
+        "ProductID"
+      ]
+    },
+    {
+      "name": "Production.TransactionHistory",
+      "role": "The journal of movements (type S)",
+      "columns": [
+        "ProductID",
+        "ReferenceOrderID",
+        "ReferenceOrderLineID",
+        "TransactionType",
+        "Quantity"
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": {
+        "table": "Sales.SalesOrderDetail",
+        "column": "SalesOrderID"
+      },
+      "to": {
+        "table": "Sales.SalesOrderHeader",
+        "column": "SalesOrderID"
+      },
+      "kind": "foreign key"
+    },
+    {
+      "from": {
+        "table": "Sales.SalesOrderHeader",
+        "column": "CustomerID"
+      },
+      "to": {
+        "table": "Sales.Customer",
+        "column": "CustomerID"
+      },
+      "kind": "foreign key"
+    },
+    {
+      "from": {
+        "table": "Sales.SalesOrderHeader",
+        "column": "SalesPersonID"
+      },
+      "to": {
+        "table": "Sales.SalesPerson",
+        "column": "BusinessEntityID"
+      },
+      "kind": "foreign key"
+    },
+    {
+      "from": {
+        "table": "Sales.SalesOrderHeader",
+        "column": "TerritoryID"
+      },
+      "to": {
+        "table": "Sales.SalesTerritory",
+        "column": "TerritoryID"
+      },
+      "kind": "foreign key"
+    },
+    {
+      "from": {
+        "table": "Sales.SalesOrderDetail",
+        "column": "ProductID"
+      },
+      "to": {
+        "table": "Sales.SpecialOfferProduct",
+        "column": "ProductID"
+      },
+      "kind": "foreign key"
+    },
+    {
+      "from": {
+        "table": "Sales.SalesOrderDetail",
+        "column": "SpecialOfferID"
+      },
+      "to": {
+        "table": "Sales.SpecialOfferProduct",
+        "column": "SpecialOfferID"
+      },
+      "kind": "foreign key"
+    },
+    {
+      "from": {
+        "table": "Production.TransactionHistory",
+        "column": "ReferenceOrderID"
+      },
+      "to": {
+        "table": "Sales.SalesOrderHeader",
+        "column": "SalesOrderID"
+      },
+      "kind": "deduced",
+      "note": "only when TransactionType = 'S'",
+      "source": {
+        "type": "code",
+        "object": "Sales.iduSalesOrderDetail",
+        "quote": ",inserted.[SalesOrderID]"
+      }
+    }
+  ],
+  "rules": [
+    {
+      "kind": "rule",
+      "title": "Sold means shipped",
+      "text": "The running totals of the salespeople and of the territories only count the orders in status 5 (Shipped).",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesOrderHeader",
+          "column": "Status"
+        }
+      ],
+      "sources": [
+        {
+          "type": "code",
+          "object": "Sales.uSalesOrderHeader",
+          "quote": "AND ([Sales].[SalesOrderHeader].[Status] = 5) -- Shipped"
+        }
+      ]
+    },
+    {
+      "kind": "rule",
+      "title": "No price without an offer",
+      "text": "A line always carries an offer, and the product has to be registered for it: the foreign key goes through SpecialOfferProduct.",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesOrderDetail",
+          "column": "SpecialOfferID"
+        }
+      ],
+      "on": [
+        "insert"
+      ],
+      "sources": [
+        {
+          "type": "foreign key",
+          "object": "Sales.SalesOrderDetail",
+          "quote": "Sales.SpecialOfferProduct"
+        }
+      ]
+    },
+    {
+      "kind": "trap",
+      "title": "The year-to-date sales are frozen",
+      "text": "The accounting period is written in the code: from 1 July 2003 to 30 June 2004. An order outside of it leaves SalesYTD as it was. Compute the revenue from the orders instead.",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesPerson",
+          "column": "SalesYTD"
+        },
+        {
+          "object": "Sales.SalesTerritory",
+          "column": "SalesYTD"
+        }
+      ],
+      "on": [
+        "read"
+      ],
+      "instead": "Shipped revenue by salesperson, over a real period",
+      "tested": "+1000 on a shipped order, SalesYTD did not move",
+      "sources": [
+        {
+          "type": "code",
+          "object": "dbo.ufnGetAccountingStartDate",
+          "quote": "RETURN CONVERT(datetime, '20030701', 112);"
+        },
+        {
+          "type": "code",
+          "object": "dbo.ufnGetAccountingEndDate",
+          "quote": "CONVERT(datetime, '20040701', 112)"
+        }
+      ]
+    },
+    {
+      "kind": "trap",
+      "title": "Shipping an order does not update the running total",
+      "text": "It is only computed again when SubTotal changes, not when Status becomes 5.",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesOrderHeader",
+          "column": "Status"
+        }
+      ],
+      "on": [
+        "update"
+      ],
+      "tested": "yes, even for an order inside the accounting period",
+      "sources": [
+        {
+          "type": "code",
+          "object": "Sales.uSalesOrderHeader",
+          "quote": "IF UPDATE([SubTotal])"
+        }
+      ]
+    },
+    {
+      "kind": "anomaly",
+      "title": "Entering a tracking number lowers the total of the customer",
+      "text": "The trigger adds the amount of the line to the total of the customer only when the product, the quantity or the price change, but takes it off at every UPDATE. Changing another column, like CarrierTrackingNumber, takes the amount off and never puts it back.",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesOrderDetail",
+          "column": "CarrierTrackingNumber"
+        }
+      ],
+      "on": [
+        "update"
+      ],
+      "tested": "the total went from 235.07 to 76.07 for a line of 159.00",
+      "sources": [
+        {
+          "type": "code",
+          "object": "Sales.iduSalesOrderDetail",
+          "quote": "IF UPDATE([ProductID]) OR UPDATE([OrderQty]) OR UPDATE([UnitPrice]) OR UPDATE([UnitPriceDiscount])"
+        },
+        {
+          "type": "code",
+          "object": "Sales.iduSalesOrderDetail",
+          "quote": "- sql:column(\"deleted.LineTotal\")"
+        }
+      ]
+    },
+    {
+      "kind": "anomaly",
+      "title": "Inserting several lines at once undercounts the customer",
+      "text": "The UPDATE of the running total only takes one line for each customer and statement.",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesOrderDetail"
+        }
+      ],
+      "on": [
+        "insert"
+      ],
+      "tested": "two lines (100 and 200) inserted together: +200 instead of +300",
+      "sources": [
+        {
+          "type": "code",
+          "object": "Sales.iduSalesOrderDetail",
+          "quote": "+ sql:column (\"inserted.LineTotal\")"
+        }
+      ]
+    },
+    {
+      "kind": "anomaly",
+      "title": "Deleting a line does not correct the subtotal",
+      "text": "The trigger runs on DELETE, but looks for the orders in \"inserted\", which is empty then. SubTotal and TotalDue keep the old amount.",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "Sales.SalesOrderDetail"
+        }
+      ],
+      "on": [
+        "delete"
+      ],
+      "instead": "Orders whose subtotal no longer matches their lines",
+      "tested": "yes",
+      "sources": [
+        {
+          "type": "code",
+          "object": "Sales.iduSalesOrderDetail",
+          "quote": "WHERE [Sales].[SalesOrderHeader].[SalesOrderID] IN (SELECT inserted.[SalesOrderID] FROM inserted);"
+        },
+        {
+          "type": "description",
+          "object": "Sales.SalesOrderHeader",
+          "column": "SubTotal",
+          "quote": "Computed as SUM(SalesOrderDetail.LineTotal)"
+        }
+      ]
+    },
+    {
+      "kind": "inconsistency",
+      "title": "Statuses without a name",
+      "text": "The constraint accepts 0 to 8, while the function that names them and the description only know 1 to 6: 0, 7 and 8 are shown as \"** Invalid **\".",
+      "status": "proposed",
+      "about": [
+        {
+          "object": "dbo.ufnGetSalesOrderStatusText"
+        },
+        {
+          "object": "Sales.SalesOrderHeader",
+          "column": "Status"
+        }
+      ],
+      "on": [
+        "insert",
+        "update"
+      ],
+      "sources": [
+        {
+          "type": "constraint",
+          "object": "Sales.SalesOrderHeader",
+          "quote": "([Status]>=(0) AND [Status]<=(8))"
+        },
+        {
+          "type": "code",
+          "object": "dbo.ufnGetSalesOrderStatusText",
+          "quote": "WHEN 6 THEN 'Cancelled'"
+        }
+      ]
+    }
+  ],
+  "snippets": [
+    {
+      "title": "Shipped revenue by salesperson, over a real period",
+      "why": "Replaces SalesYTD, which is frozen.",
+      "about": [
+        {
+          "object": "Sales.SalesPerson"
+        },
+        {
+          "object": "Sales.SalesOrderHeader"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "@from",
+          "type": "date"
+        },
+        {
+          "name": "@to",
+          "type": "date"
+        }
+      ],
+      "sql": "SELECT h.SalesPersonID, SUM(h.SubTotal) AS Revenue, COUNT(*) AS Orders\nFROM Sales.SalesOrderHeader AS h\nWHERE h.Status = 5\n  AND h.SalesPersonID IS NOT NULL\n  AND h.OrderDate >= @from AND h.OrderDate < DATEADD(day, 1, @to)\nGROUP BY h.SalesPersonID\nORDER BY Revenue DESC;"
+    },
+    {
+      "title": "Orders whose subtotal no longer matches their lines",
+      "why": "Finds what deleted lines left behind.",
+      "about": [
+        {
+          "object": "Sales.SalesOrderHeader"
+        },
+        {
+          "object": "Sales.SalesOrderDetail"
+        }
+      ],
+      "parameters": [],
+      "sql": "SELECT h.SalesOrderID, h.SubTotal, ISNULL(d.LinesTotal, 0) AS LinesTotal\nFROM Sales.SalesOrderHeader AS h\nOUTER APPLY (SELECT SUM(LineTotal) AS LinesTotal FROM Sales.SalesOrderDetail WHERE SalesOrderID = h.SalesOrderID) AS d\nWHERE ABS(h.SubTotal - ISNULL(d.LinesTotal, 0)) > 0.01\nORDER BY h.SalesOrderID;"
+    }
+  ]
+}

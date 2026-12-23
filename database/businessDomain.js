@@ -18,7 +18,9 @@ const RULE_STATUSES = ['proposed', 'accepted', 'rejected'];
 // computed columns of a table; a description; the table a foreign key points to.
 const SOURCE_TYPES = ['code', 'constraint', 'description', 'foreign key'];
 const LINK_KINDS = ['foreign key', 'deduced'];
-const LIMITS = { tables: 60, links: 200, rules: 200, snippets: 60, columns: 200, sources: 10, parameters: 20 };
+// What has to be done to an object for a rule to matter; nothing: anything.
+const RULE_ACTIONS = ['read', 'insert', 'update', 'delete'];
+const LIMITS = { about: 20, tables: 60, links: 200, rules: 200, snippets: 60, columns: 200, sources: 10, parameters: 20 };
 // Shorter than that, a quote proves nothing.
 const MIN_QUOTE = 4;
 
@@ -75,6 +77,11 @@ function normalizeDomain(raw) {
         return entry.object && entry.quote ? entry : null;
     };
 
+    const about = value => {
+        if (!isObject(value) || !name(value.object)) return null;
+        return name(value.column) ? { object: name(value.object), column: name(value.column) } : { object: name(value.object) };
+    };
+
     const domain = {
         format: FORMAT,
         formatVersion: FORMAT_VERSION,
@@ -110,8 +117,13 @@ function normalizeDomain(raw) {
             title: text(value.title, 300),
             text: text(value.text),
             status: oneOf(value.status, RULE_STATUSES, 'proposed'),
+            about: list(value, 'about', `"${text(value.title, 60)}": object`, about),
             sources: list(value, 'sources', `"${text(value.title, 60)}": source`, source)
         };
+        const on = Array.isArray(value.on) ? RULE_ACTIONS.filter(action => value.on.includes(action)) : [];
+        if (on.length) rule.on = on;
+        // The title of the snippet to use in place of what the rule warns about.
+        if (text(value.instead)) rule.instead = text(value.instead, 300);
         if (text(value.tested)) rule.tested = text(value.tested, 1000);
         return rule;
     });
@@ -120,6 +132,7 @@ function normalizeDomain(raw) {
         return {
             title: text(value.title, 300),
             why: text(value.why, 1000),
+            about: list(value, 'about', `"${text(value.title, 60)}": object`, about),
             parameters: list(value, 'parameters', `"${text(value.title, 60)}": parameter`, parameter =>
                 isObject(parameter) && /^@\w+$/.test(name(parameter.name)) && /^\w+(\s*\([\w\s,]+\))?$/.test(name(parameter.type))
                     ? { name: name(parameter.name), type: name(parameter.type) } : null),
@@ -144,7 +157,8 @@ function objectsOf(domain) {
     const add = value => { if (value && !names.has(key(value))) names.set(key(value), value); };
     for (const table of domain.tables) add(table.name);
     for (const link of domain.links) { add(link.from.table); add(link.to.table); if (link.source) add(link.source.object); }
-    for (const rule of domain.rules) for (const source of rule.sources) add(source.object);
+    for (const rule of domain.rules) for (const entry of [...rule.sources, ...rule.about]) add(entry.object);
+    for (const snippet of domain.snippets) for (const entry of snippet.about) add(entry.object);
     return [...names.values()];
 }
 
@@ -234,6 +248,11 @@ function checkDomain(domain, facts) {
             ? null : `the quote is not in the description of ${source.object}${source.column ? `.${source.column}` : ''}`;
     };
 
+    const aboutProblem = entry => {
+        if (entry.column) return columnProblem(entry.object, entry.column);
+        return facts.columns.has(key(entry.object)) ? null : `${entry.object} does not exist`;
+    };
+
     const result = {
         tables: domain.tables.map(table => {
             const columns = facts.columns.get(key(table.name));
@@ -251,10 +270,14 @@ function checkDomain(domain, facts) {
             return link.source ? sourceProblem(link.source) : null;
         }),
         rules: domain.rules.map(rule => {
-            if (!rule.sources.length) return 'no source is given';
-            return rule.sources.map(sourceProblem).filter(Boolean).join('; ') || null;
+            const problems = rule.sources.length ? rule.sources.map(sourceProblem) : ['no source is given'];
+            problems.push(...rule.about.map(aboutProblem));
+            if (rule.instead && !domain.snippets.some(snippet => snippet.title === rule.instead)) problems.push(`there is no snippet "${rule.instead}"`);
+            return problems.filter(Boolean).join('; ') || null;
         }),
-        snippets: facts.snippets.map(error => {
+        snippets: facts.snippets.map((error, index) => {
+            const unknown = domain.snippets[index].about.map(aboutProblem).filter(Boolean);
+            if (unknown.length) return unknown.join('; ');
             if (!error) return null;
             return NOT_DESCRIBED.includes(error.number) ? null : error.message;
         })
@@ -263,4 +286,4 @@ function checkDomain(domain, facts) {
     return result;
 }
 
-module.exports = { FORMAT, FORMAT_VERSION, RULE_KINDS, RULE_STATUSES, SOURCE_TYPES, readDomain, serializeDomain, objectsOf, collectFacts, checkDomain };
+module.exports = { FORMAT, FORMAT_VERSION, RULE_ACTIONS, RULE_KINDS, RULE_STATUSES, SOURCE_TYPES, readDomain, serializeDomain, objectsOf, collectFacts, checkDomain };

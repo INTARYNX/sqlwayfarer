@@ -24,8 +24,9 @@ class DomainHandlers {
         try {
             const { domains, unreadable } = await this._storage.list();
             const example = await this._example();
-            // The example leaves its place to the copy the user made by reviewing it.
-            const kept = example && domains.some(d => d.id === example.id && d.database.toLowerCase() === example.database.toLowerCase());
+            // The example leaves its place to the domains of the user on that database, the copy
+            // made by reviewing it included: the queries would say everything twice.
+            const kept = example && domains.some(d => d.database.toLowerCase() === example.database.toLowerCase());
             this._post({
                 command: 'domainsList',
                 domains: [...domains, ...(example && !kept ? [{ ...example, example: true }] : [])],
