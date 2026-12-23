@@ -104,6 +104,7 @@ const PROPS_ROW = {
 
 function defaultRespond(sql) {
 	const text = String(sql);
+	if (text.startsWith('SELECT CONVERT(varchar(19), GETDATE()')) return { recordset: [{ now: '2026-12-23T14:00:00' }] };
 	if (text.includes("SERVERPROPERTY('EngineEdition')")) return { recordset: [{ engine_edition: 3 }] };
 	if (text.includes('WHERE j.name = @jobName') && text.includes('SUSER_SNAME(j.owner_sid)')) return { recordset: [JOB_ROW] };
 	if (text.includes('WHERE o.name = @name') && text.includes('FROM msdb.dbo.sysoperators')) return { recordset: [OPERATOR_ROW] };
@@ -155,7 +156,7 @@ function setup(respond) {
 
 suite('Agent reports', () => {
 	test('every report of the catalogue answers with sections and only sends read-only SQL', async () => {
-		assert.strictEqual(REPORTS.length, 20);
+		assert.strictEqual(REPORTS.length, 21);
 		for (const action of REPORTS) {
 			const { handlers, last, connection } = setup();
 			await handlers.handleReport(action.id, null, paramsFor(action), 7);

@@ -48,21 +48,21 @@ function optionValues(def) {
 }
 
 suite('Agent catalogue', () => {
-	test('holds every P1, P2 and P3 action of the inventory: 70 actions in 10 groups', () => {
-		assert.strictEqual(actions.length, 70);
+	test('holds every P1, P2 and P3 action of the inventory: 71 actions in 10 groups', () => {
+		assert.strictEqual(actions.length, 71);
 		const byPriority = actions.reduce((counts, action) => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 11, P2: 35, P3: 24 });
+		assert.deepStrictEqual(byPriority, { P1: 12, P2: 35, P3: 24 });
 		assert.deepStrictEqual(AGENT_GROUPS.map(group => group.id),
 			['service', 'jobs', 'activity', 'operators', 'alerts', 'proxies', 'errorlog', 'categories', 'schedules', 'multiserver']);
-		assert.deepStrictEqual(AGENT_GROUPS.map(group => group.actions.length), [4, 21, 2, 6, 8, 10, 3, 2, 5, 9]);
+		assert.deepStrictEqual(AGENT_GROUPS.map(group => group.actions.length), [4, 21, 3, 6, 8, 10, 3, 2, 5, 9]);
 		const kinds = actions.reduce((counts, action) => {
 			counts[action.kind] = (counts[action.kind] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(kinds, { report: 20, script: 50 });
+		assert.deepStrictEqual(kinds, { report: 21, script: 50 });
 	});
 
 	test('the inventory ids are all present, from SVC1 to MSX9', () => {
@@ -70,7 +70,7 @@ suite('Agent catalogue', () => {
 		const expected = [];
 		for (let n = 1; n <= 4; n += 1) expected.push('SVC' + n);
 		for (let n = 1; n <= 21; n += 1) expected.push('JOB' + n);
-		for (let n = 1; n <= 2; n += 1) expected.push('JAM' + n);
+		for (let n = 1; n <= 3; n += 1) expected.push('JAM' + n);
 		for (let n = 1; n <= 6; n += 1) expected.push('OP' + n);
 		for (let n = 1; n <= 8; n += 1) expected.push('AL' + n);
 		for (let n = 1; n <= 7; n += 1) expected.push('PRX' + n);
@@ -80,7 +80,7 @@ suite('Agent catalogue', () => {
 		for (let n = 1; n <= 5; n += 1) expected.push('SCH' + n);
 		for (let n = 1; n <= 9; n += 1) expected.push('MSX' + n);
 		for (const id of expected) assert.ok(ids.has(id), id);
-		assert.strictEqual(expected.length, 70);
+		assert.strictEqual(expected.length, 71);
 	});
 
 	test('every action has a unique id, a kind, a priority, a label, a description and a known category', () => {
@@ -102,11 +102,11 @@ suite('Agent catalogue', () => {
 			counts[action.category] = (counts[action.category] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byCategory, { service: 4, jobs: 26, monitoring: 7, alerting: 14, security: 10, multiserver: 9 });
+		assert.deepStrictEqual(byCategory, { service: 4, jobs: 26, monitoring: 8, alerting: 14, security: 10, multiserver: 9 });
 	});
 
 	test('every parameter has the control that matches its nature', () => {
-		assert.strictEqual(Object.keys(AGENT_PARAM_CONTROLS).length, 223);
+		assert.strictEqual(Object.keys(AGENT_PARAM_CONTROLS).length, 224);
 		for (const action of actions) {
 			for (const param of action.params || []) {
 				const label = action.id + '.' + param.name;
@@ -218,7 +218,7 @@ suite('Agent catalogue', () => {
 		const byType = groupActions('type', AGENT_GROUPS, AGENT_CATEGORIES);
 		assert.deepStrictEqual(byType.map(group => group.id), ['report', 'script']);
 		assert.deepStrictEqual(byType.map(group => group.label), ['Reports', 'Scripts']);
-		assert.strictEqual(byType[0].actions.length, 20);
+		assert.strictEqual(byType[0].actions.length, 21);
 		assert.strictEqual(byType[1].actions.length, 50);
 		for (const mode of ['object', 'category', 'type']) {
 			const groups = groupActions(mode, AGENT_GROUPS, AGENT_CATEGORIES);

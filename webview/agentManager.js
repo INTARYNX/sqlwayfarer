@@ -25,6 +25,10 @@ const AGENT_SCHEDULE = (typeof module !== 'undefined' && module.exports)
     ? require('./agentSchedule')
     : { nextRuns, describeFrequency, scheduleFromForm, scheduleText, SCHEDULE_DAYS };
 
+const AGENT_TIMELINE = (typeof module !== 'undefined' && module.exports)
+    ? require('./agentTimeline')
+    : { timelineHtml, timelineHover, timelineLeave };
+
 // The report the tab opens on: every job, what needs a look first.
 const AGENT_OVERVIEW = 'JOB1';
 
@@ -284,7 +288,7 @@ function agentJobActions(row) {
 }
 
 // === Agent tab manager ======================================================
-// The Agent tab is the Management tab with its own catalogue (70 Agent actions),
+// The Agent tab is the Management tab with its own catalogue of Agent actions,
 // its own elements and its own messages. Everything else (parameter controls,
 // server-fed lists, reports, sorting, filtering, copy, CSV, refresh) is reused.
 class AgentManager extends AgentBaseManager {
@@ -320,6 +324,12 @@ class AgentManager extends AgentBaseManager {
             }
         });
         this.el.body.addEventListener('click', event => this.onBodyClick(event));
+        this.el.body.addEventListener('mousemove', event => AGENT_TIMELINE.timelineHover(event));
+        this.el.body.addEventListener('mouseout', event => AGENT_TIMELINE.timelineLeave(event));
+    }
+
+    layoutHtml(report) {
+        return report.layout === 'timeline' ? AGENT_TIMELINE.timelineHtml(report) : '';
     }
 
     // The job name of a job report leads to the history of the job, with the other

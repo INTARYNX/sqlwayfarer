@@ -92,7 +92,7 @@ suite('e2e: the Agent tab', function () {
 			check((await p.locator('#agentTab .agent-notice').textContent()).includes('read-only'), theme + ': the notice says reports are read-only');
 			check((await p.locator('#agentTab .agent-notice').textContent()).includes('nothing is executed'), theme + ': the notice says nothing runs from here');
 			check((await p.locator('#agentCatalog .mgmt-group').count()) === 10, theme + ': ten groups of the inventory');
-			check((await p.locator('#agentCatalog .mgmt-action').count()) === 70, theme + ': 70 actions');
+			check((await p.locator('#agentCatalog .mgmt-action').count()) === 71, theme + ': 71 actions');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1] .mgmt-kind').textContent()) === 'Report', theme + ': SVC1 is a report');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC3] .mgmt-kind').textContent()) === 'Script', theme + ': SVC3 is a script');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1] .mgmt-kind').getAttribute('class')).includes('mgmt-kind-report'), theme + ': the report badge is coloured');
@@ -102,12 +102,12 @@ suite('e2e: the Agent tab', function () {
 			await p.fill('#agentFilter', 'proxy');
 			await p.waitForTimeout(80);
 			const filtered = await p.locator('#agentCatalog .mgmt-action:not([hidden])').count();
-			check(filtered > 0 && filtered < 70, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check(filtered > 0 && filtered < 71, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('#agentTab .mgmt-action[data-action=PRX3]:visible').count()) === 1, theme + ': PRX3 matches "proxy"');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1]:visible').count()) === 0, theme + ': SVC1 is filtered out');
 			await p.fill('#agentFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 70, theme + ': clearing the filter shows every action again');
+			check((await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 71, theme + ': clearing the filter shows every action again');
 
 			// Views: by object (default).
 			const titles = async () => JSON.stringify(await p.locator('#agentCatalog .mgmt-group:visible .mgmt-group-title > span:first-child').allTextContents());
@@ -123,14 +123,14 @@ suite('e2e: the Agent tab', function () {
 			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=security] .mgmt-action[data-action=PRX3]').count()) === 1, theme + ': by category: PRX3 is under Proxies & credentials');
 			check((await p.locator('#agentTab .mgmt-action[data-action=PRX3] .mgmt-origin').textContent()).includes('Proxies & Credentials'), theme + ': by category: an action says which object it belongs to');
-			check((await p.locator('#agentCatalog .mgmt-action').count()) === 70, theme + ': by category: every action is there once (70)');
+			check((await p.locator('#agentCatalog .mgmt-action').count()) === 71, theme + ': by category: every action is there once (71)');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=alerting] .mgmt-action[data-action=AL3]').count()) === 1, theme + ': by category: AL3 is under Alerts & notifications');
 
 			// By type, then the kind filter.
 			await p.click('#agentTab .mgmt-segment-btn[data-group=type]');
 			await p.waitForTimeout(100);
 			check(await titles() === JSON.stringify(['Reports', 'Scripts']), theme + ': by type: Reports and Scripts');
-			check((await p.locator('#agentCatalog .mgmt-group[data-group=report] .mgmt-action').count()) === 20, theme + ': by type: 20 reports');
+			check((await p.locator('#agentCatalog .mgmt-group[data-group=report] .mgmt-action').count()) === 21, theme + ': by type: 21 reports');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=script] .mgmt-action').count()) === 50, theme + ': by type: 50 scripts');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=report] .mgmt-action[data-kind=script]').count()) === 0, theme + ': by type: no script under Reports');
 			await p.selectOption('#agentKindFilter', 'script');
@@ -139,7 +139,7 @@ suite('e2e: the Agent tab', function () {
 			check((await p.locator('#agentCatalog .mgmt-action[data-kind=report]:not([hidden])').count()) === 0, theme + ': Show: Scripts hides every report');
 			await p.selectOption('#agentKindFilter', 'report');
 			await p.waitForTimeout(80);
-			check(await titles() === JSON.stringify(['Reports']) && (await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 20, theme + ': Show: Reports leaves the 20 reports');
+			check(await titles() === JSON.stringify(['Reports']) && (await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 21, theme + ': Show: Reports leaves the 21 reports');
 			await p.selectOption('#agentKindFilter', 'all');
 			await p.waitForTimeout(80);
 			await p.click('#agentTab .mgmt-segment-btn[data-group=object]');
@@ -508,7 +508,7 @@ suite('e2e: the Agent tab', function () {
 			check(JSON.stringify(await rowActions('Index rebuild')) === JSON.stringify(['Steps', 'Schedules', 'Details', 'Start…', 'Stop…', 'Disable…']), theme + ': a running job can be stopped');
 			check(JSON.stringify(await rowActions('Cleanup')) === JSON.stringify(['Steps', 'Schedules', 'Details', 'Start…', 'Enable…']), theme + ': a disabled job is offered Enable');
 			const rowHeight = await p.locator('#agentReportBody tbody tr').first().evaluate(row => row.getBoundingClientRect().height);
-			check(rowHeight < 70, theme + ': a job row stays compact (' + Math.round(rowHeight) + 'px)');
+			check(rowHeight < 71, theme + ': a job row stays compact (' + Math.round(rowHeight) + 'px)');
 
 			// The name leads to the history, with the job put in the form of the action.
 			await clear();

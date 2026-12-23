@@ -5791,6 +5791,60 @@ table.fp-cols .fp-center { text-align: center; }
 
 /* === Overview of the Management tab ======================================= */
 
+/* === The timeline of the Agent tab: one lane per job === */
+.timeline { position: relative; padding: 4px 0 16px; }
+
+.timeline-legend { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 8px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.timeline-legend span { display: inline-flex; align-items: center; gap: 5px; }
+
+.timeline-grid { --timeline-names: 190px; position: relative; display: grid; grid-template-columns: var(--timeline-names) minmax(0, 1fr); }
+
+.timeline-axis { position: relative; height: 18px; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+.timeline-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.timeline-axis .midnight { font-weight: 600; }
+.timeline-axis .now { font-weight: 600; color: var(--vscode-textLink-foreground); }
+
+/* The hours and the line of now, behind every lane. */
+.timeline-back { position: absolute; inset: 18px 0 0 var(--timeline-names); pointer-events: none; }
+.timeline-tick, .timeline-now { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--vscode-panel-border, rgba(128, 128, 128, 0.35)); opacity: 0.6; }
+.timeline-tick.midnight { opacity: 1; }
+.timeline-now { width: 2px; margin-left: -1px; opacity: 1; background: var(--vscode-textLink-foreground); }
+
+.timeline-name { min-width: 0; padding-right: 10px; height: 22px; line-height: 22px; overflow: hidden; }
+.timeline-name .mgmt-link { display: block; max-width: 100%; margin: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; line-height: 22px; }
+.timeline-lane { position: relative; height: 22px; border-bottom: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.2)); }
+
+.timeline-run, .timeline-planned { position: absolute; box-sizing: border-box; top: 5px; height: 12px; min-width: 4px; margin: 0; padding: 0; border: 0; border-radius: 2px; }
+.timeline-run { cursor: pointer; background: currentColor; }
+button.timeline-run:hover:not(:disabled) { background: currentColor; filter: brightness(1.25); }
+.timeline-key { background: currentColor; }
+.timeline-good { color: var(--vscode-testing-iconPassed, #2e9e44); }
+.timeline-bad { color: var(--vscode-errorForeground, #f14c4c); }
+.timeline-warn { color: var(--vscode-editorWarning-foreground, #cca700); }
+.timeline-active { color: var(--vscode-textLink-foreground, #3794ff); }
+/* A failure is taller too: its colour is not the only sign. */
+.timeline-run.timeline-bad { top: 2px; height: 18px; z-index: 1; }
+.timeline-planned { min-width: 6px; background: transparent; border: 1px solid var(--vscode-descriptionForeground); }
+.timeline-key { position: static; display: inline-block; width: 12px; height: 10px; border-radius: 2px; }
+
+.timeline-tip {
+    position: absolute;
+    z-index: 5;
+    max-width: 420px;
+    padding: 6px 8px;
+    font-size: 11px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+    background: var(--vscode-editorHoverWidget-background, var(--vscode-editor-background));
+    border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-panel-border));
+    border-radius: 3px;
+}
+
+.timeline-tip[hidden] { display: none; }
+
 .overview {
     display: flex;
     flex-direction: column;

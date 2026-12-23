@@ -2,6 +2,7 @@
 
 const { literal } = require('./managementScripts');
 const { SCHEDULE_DAYS, describeFrequency } = require('../webview/agentSchedule');
+const { timelineReport } = require('./agentTimeline');
 const { cleanValue, rowsFromResult, rowsetsFromResult, section, columnsOf, intParam, choiceParam } = require('./reportHelpers');
 
 // SERVERPROPERTY('EngineEdition') of Azure SQL Database and of Azure SQL Managed Instance.
@@ -652,6 +653,8 @@ class AgentReports {
                         + '. Read-only snapshot; Refresh and Auto refresh read it again.'
                 };
             }
+            case 'JAM3':
+                return timelineReport((sql, given) => this.rows(null, sql, given), intParam(p.hours, 'Period', 1, 168, 24));
             case 'JAM2': {
                 const sessionsSql = [
                     'SELECT s.session_id, CONVERT(varchar(19), s.agent_start_date, 120) AS agent_start_date,',

@@ -140,6 +140,8 @@ suite('live SQL Server: the Agent tab', function () {
 		}
 		assert.strictEqual(state, 'Running', 'the overview shows the job running');
 		assert.strictEqual(await stateOf('JAM1', 'Jobs'), 'Running', 'the activity monitor too');
+		const lane = async () => (await tab.report('JAM3')).timeline.lanes.find(item => item.job === JOB);
+		assert.strictEqual((await lane()).runs.at(-1).status, 'In progress', 'and the timeline');
 		await tab.run('JOB11', { jobName: JOB });
 		for (let i = 0; i < 40 && state === 'Running'; i++) {
 			await new Promise(resolve => setTimeout(resolve, 250));
@@ -148,6 +150,7 @@ suite('live SQL Server: the Agent tab', function () {
 		assert.strictEqual(state, 'Idle', 'and stopped after the stop');
 		const history = (await tab.report('JOB4', { jobName: JOB })).sections[0].rows;
 		assert.ok(history.length > 0, 'the run is in the history');
+		assert.strictEqual((await lane()).runs.at(-1).status, 'Canceled', 'the timeline shows how it ended');
 	});
 
 	test('alerts and their notifications', async () => {
@@ -213,6 +216,7 @@ suite('live SQL Server: the Agent tab', function () {
 	test('the reports of the service, the activity and the logs', async function () {
 		await tab.report('SVC1');
 		await tab.report('JAM2');
+		for (const hours of ['6', '168']) assert.strictEqual((await tab.report('JAM3', { hours })).layout, 'timeline');
 		await tab.report('JOB17', { jobName: JOB });
 		if (!agentRunning) { tab.used.add('LOG1'); tab.used.add('LOG2'); return this.skip(); }
 		assert.ok((await tab.report('LOG1')).sections[0].rows.length > 0);

@@ -187,7 +187,10 @@ const AGENT_GROUPS = [
         label: 'Job Activity Monitor',
         actions: [
             { id: 'JAM1', label: 'Job Activity Monitor', kind: 'report', priority: 'P1', description: 'Current execution state, current step, retry, last run and next run of every job; Refresh and Auto refresh read it again.' },
-            { id: 'JAM2', label: 'Agent session activity', kind: 'report', priority: 'P2', description: 'Agent sessions and the jobs active or orphaned in each session.' }
+            { id: 'JAM2', label: 'Agent session activity', kind: 'report', priority: 'P2', description: 'Agent sessions and the jobs active or orphaned in each session.' },
+            { id: 'JAM3', label: 'Timeline of the jobs', kind: 'report', priority: 'P1', description: 'What ran, what runs and what runs next on one time axis: one line per job, a bar per run with its outcome.', params: [
+                { name: 'hours', label: 'Period' }
+            ] }
         ]
     },
     {
@@ -665,6 +668,11 @@ const AGENT_PARAM_CONTROLS = {
     'JOB21.serverName': { when: { param: 'operation', equals: ['ADD', 'DELETE'] } },
     'JOB21.targetGroup': { type: 'select', source: 'targetGroups', emptyLabel: '(any group)', when: { param: 'operation', equals: ['APPLY', 'REMOVE'] } },
     'JOB21.targetServers': { when: { param: 'operation', equals: ['APPLY', 'REMOVE'] } },
+
+    'JAM3.hours': { type: 'select', value: '24', options: [
+        { value: '6', label: 'Last 6 hours' }, { value: '12', label: 'Last 12 hours' }, { value: '24', label: 'Last 24 hours' },
+        { value: '72', label: 'Last 3 days' }, { value: '168', label: 'Last 7 days' }
+    ] },
 
     'OP2.operatorName': SELECT_OPERATORS,
     'OP3.enabled': { type: 'select', value: '1', options: AGENT_YES_NO },

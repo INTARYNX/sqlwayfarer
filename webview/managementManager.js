@@ -1818,7 +1818,7 @@ class ManagementManager {
             const wraps = () => Array.from(this.el.body.querySelectorAll('.mgmt-table-wrap'));
             const top = this.el.body.scrollTop;
             const lefts = wraps().map(wrap => wrap.scrollLeft);
-            this.el.body.innerHTML = sections.map((part, index) => this.sectionHtml(part, index)).join('');
+            this.el.body.innerHTML = this.layoutHtml(report) + sections.map((part, index) => this.sectionHtml(part, index)).join('');
             sections.forEach((part, index) => this.updateSection(index));
             wraps().forEach((wrap, index) => { if (lefts[index]) wrap.scrollLeft = lefts[index]; });
             if (top) this.el.body.scrollTop = top;
@@ -1842,6 +1842,11 @@ class ManagementManager {
                 this.el.useLogical.hidden = false;
             }
         }
+    }
+
+    // What a tab draws above the grids of a report that has a layout of its own.
+    layoutHtml() {
+        return '';
     }
 
     // === The grid of a report section =======================================
