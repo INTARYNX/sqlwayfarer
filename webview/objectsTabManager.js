@@ -411,30 +411,28 @@ class ObjectsTabManager {
         const db = this.escapeHtml(this.currentDatabase);
         const icon = '<i class="codicon codicon-info index-notice-icon"></i>';
         let body;
-        let after = ''; // below the buttons: the list of changed objects can be long
+        let after = ''; // folded away: the list of changed objects can be long
         if (kind === 'stale') {
             const built = message.builtAt ? this.escapeHtml(new Date(message.builtAt).toLocaleString()) : 'earlier';
-            body = `
-                <strong>The index of ${db} is out of date</strong>
-                <p>It was built on ${built}, and the schema has changed since. Dependencies and column usage may be wrong or missing for the objects that changed.</p>
-                <p>Updating only re-analyzes the objects that changed, so it is much quicker than the first build. Nothing is updated until you choose to.</p>`;
+            body = `<strong>The index of ${db} is out of date.</strong>
+                It was built on ${built}: dependencies and column usage may be wrong or missing for the objects that changed since. Only those are analyzed again.`;
             after = this.changesHtml(message.changes);
         } else {
-            body = `
-                <strong>The dependency index of ${db} is not built</strong>
-                <p>The index records which views, procedures, functions and triggers use which tables and columns. It is what the dependency <em>Tree</em> and <em>Graph</em>, the column usage, the write footprint and the query graph rely on (the data dictionary also lists dependencies from it).</p>
-                <p>Building it reads the definition of every object of the database: from a few seconds to several minutes on a large one, with some load on the server. It only runs when you ask. The result is saved on this computer, so the next time only the changed objects are analyzed.</p>
-                <p>Without the index, everything else works as usual: the object list, structure, code, comments, search and the Query tab.</p>`;
+            body = `<strong>The dependency index of ${db} is not built.</strong>
+                The tree, the graph, the column usage and the write footprint need it. It only runs when you ask.`;
+            after = `<details class="index-changes"><summary>What it does, and what it costs</summary>
+                <p>It records which views, procedures, functions and triggers use which tables and columns, by reading the definition of every object: from a few seconds to several minutes on a large database, with some load on the server. The result is saved on this computer, so the next time only the changed objects are analyzed.</p>
+                <p>Without it, everything else works as usual: the list, the structure, the code, the comments, the search and the Query tab.</p></details>`;
         }
         this.noticeEl.innerHTML = `
             ${icon}
             <div class="index-notice-body">
-                ${body}
-                <div class="index-notice-actions">
-                    <button class="primary" data-index-action="build">${kind === 'stale' ? 'Update index' : 'Build index'}</button>
-                    <button data-index-action="dismiss">Not now</button>
-                </div>
+                <div>${body}</div>
                 ${after}
+            </div>
+            <div class="index-notice-actions">
+                <button class="primary" data-index-action="build">${kind === 'stale' ? 'Update index' : 'Build index'}</button>
+                <button data-index-action="dismiss">Not now</button>
             </div>`;
         this.noticeEl.hidden = false;
     }

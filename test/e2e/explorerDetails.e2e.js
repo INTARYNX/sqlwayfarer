@@ -45,4 +45,64 @@ suite('e2e: the Explorer on AdventureWorks data', function () {
 			check.done();
 		});
 	}
+
+	test('the object on screen: its header on every tab, its columns kept, its links', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1300, height: 800 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		const last = c => p.evaluate(x => window.__sent.filter(m => m.command === x).pop(), c);
+		const obj = (s, n, t) => ({ name: s === 'dbo' ? n : `${s}.${n}`, object_name: n, schema_name: s, qualified_name: `${s}.${n}`, object_type: t });
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['AppDb'], currentDatabase: 'AppDb' });
+		await p.click('.tab-button[data-tab=explorer]');
+		await post({ command: 'objectsLoaded', database: 'AppDb', objects: [obj('dbo', 'Orders', 'Table'), obj('Sales', 'Customers', 'Table'), obj('dbo', 'usp_Load', 'Procedure')] });
+		const label = () => p.$$eval('.type-chip', els => els.map(e => e.textContent.trim().replace(/\s+/g, ' ')).join());
+		check(await label() === 'Tables2,Views0,Procedures1,Functions0', 'each type says how many: ' + await label());
+		check(!(await p.isVisible('#objectHeader')), 'no header before an object');
+
+		await p.click('.object-item[data-name="Orders"]');
+		const header = () => p.$eval('#objectHeader', e => e.textContent.replace(/\s+/g, ' ').trim());
+		check((await header()).startsWith('dbo.Orders Table'), 'named as soon as it is picked: ' + await header());
+		const col = (name, type, extra) => ({ COLUMN_NAME: name, DATA_TYPE: type, IS_NULLABLE: 'NO', COLUMN_DEFAULT: null, CHARACTER_MAXIMUM_LENGTH: null, NUMERIC_PRECISION: null, NUMERIC_SCALE: null, DATETIME_PRECISION: null, IS_IDENTITY: 0, IS_COMPUTED: 0, ...extra });
+		await post({
+			command: 'tableDetailsLoaded', database: 'AppDb', tableName: 'dbo.Orders',
+			columns: [col('Id', 'int', { NUMERIC_PRECISION: 10, NUMERIC_SCALE: 0 }), col('CustomerId', 'int', { NUMERIC_PRECISION: 10, NUMERIC_SCALE: 0 }), col('Note', 'nvarchar', { CHARACTER_MAXIMUM_LENGTH: -1, IS_NULLABLE: 'YES' }), col('Total', 'decimal', { NUMERIC_PRECISION: 18, NUMERIC_SCALE: 2 }), col('At', 'datetime2', { DATETIME_PRECISION: 3 }), col('Data', 'xml', { CHARACTER_MAXIMUM_LENGTH: -1 })],
+			indexes: [{ index_name: 'PK_Orders', is_primary_key: true, is_unique: true, type_desc: 'CLUSTERED', columns: 'Id' }],
+			foreignKeys: [{ fk_name: 'FK_C', column_name: 'CustomerId', referenced_table: 'Sales.Customers', referenced_column: 'Id' }],
+			dependencies: { dependsOn: [], referencedBy: [{ referencing_object: 'dbo.usp_Load', referencing_object_type: 'Procedure', operations: ['SELECT'] }] },
+			stats: { rowCount: 1234, dataKb: 80, indexKb: 16, reservedKb: 128 }
+		});
+		check((await header()).includes('1,234 rows'), 'with its size: ' + await header());
+		const types = await p.$$eval('#detailsContent table:first-of-type td code', els => els.map(e => e.textContent).join());
+		check(types.startsWith('int,int,nvarchar(max),decimal(18,2),datetime2(3),xml'), 'the types as they are written: ' + types);
+		const heads = await p.$$eval('#detailsContent table:first-of-type th', els => els.map(e => e.textContent).join());
+		check(heads === 'Name,Type,Null,Used by', 'no column for what the table does not have: ' + heads);
+		check(await p.locator('.col-pk').count() === 1 && await p.locator('.col-fk').count() === 1, 'the keys are marked');
+		check(await p.$$eval('.index-badge', els => els.map(e => e.textContent.trim()).join()) === 'Primary Key,Clustered', 'a primary key is not said to be unique as well');
+
+		// Graph asks for the dependencies alone: the columns stay.
+		await p.click('[data-details-tab=graph]');
+		await post({ command: 'objectDetailsLoaded', database: 'AppDb', objectName: 'dbo.Orders', objectType: 'Table', dependencies: { dependsOn: [], referencedBy: [] }, definition: null });
+		check((await header()).includes('1,234 rows'), 'the header is there on Graph too');
+		await p.click('[data-details-tab=structure]');
+		check((await p.textContent('#detailsContent')).includes('CustomerId'), 'the columns are still there after the graph');
+
+		await p.click('#objectMoreBtn');
+		check((await p.$$eval('.script-menu-item', els => els.map(e => e.textContent))).includes('Copy name'), 'the menu of the object');
+		await p.keyboard.press('Escape');
+		await p.click('#showRowsBtn');
+		check(await p.evaluate(() => appState.activeTab) === 'dataBrowser', 'Rows opens the Data tab');
+		await p.click('.tab-button[data-tab=explorer]');
+
+		await p.click('#detailsContent .dep-link[data-name="Customers"]');
+		check((await last('getTableDetails')).table === 'Sales.Customers' && await p.$eval('.object-item.selected', e => e.dataset.name) === 'Sales.Customers', 'a foreign key leads to its table, picked in the list');
+
+		await p.click('.type-chip:has(#filterTable)');
+		check(await p.$$eval('.object-item:not(.hidden)', els => els.map(e => e.dataset.name).join()) === 'usp_Load', 'a type is hidden with a click');
+		await p.click('#selectAllTypesBtn');
+		check(await p.textContent('#objectCount') === '3 objects', 'All brings them back');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });

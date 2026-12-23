@@ -276,7 +276,7 @@ suite('FilterManager: a schema named like a member of Object.prototype', () => {
 
 		manager.updateObjectDisplay();
 
-		assert.strictEqual(count.textContent, '(2 of 15)', 'the badge counts the objects of the schema');
+		assert.strictEqual(count.textContent, '2 of 15', 'the badge counts the objects of the schema');
 		assert.strictEqual(classes.has('hidden'), false, 'the schema is not hidden');
 	});
 
@@ -288,7 +288,7 @@ suite('FilterManager: a schema named like a member of Object.prototype', () => {
 
 		manager.updateObjectDisplay();
 
-		assert.strictEqual(count.textContent, '(0 of 15)', 'the badge counts nothing');
+		assert.strictEqual(count.textContent, '0 of 15', 'the badge counts nothing');
 		assert.strictEqual(classes.has('hidden'), true, 'the schema is hidden');
 	});
 });

@@ -23,6 +23,7 @@ class FilterManager {
 
         document.getElementById('searchInCodeChk').addEventListener('change', (e) => {
             appState.filters.inCode = e.target.checked;
+            searchInput.placeholder = e.target.checked ? 'Search in the code…' : 'Filter the objects…';
             appState.definitionMatches = null;
             this.handleSearchInput();
         });
@@ -70,7 +71,7 @@ class FilterManager {
 
         if (appState.filters.inCode && appState.filters.search.length >= 2) {
             appState.definitionMatches = null;
-            document.getElementById('objectCount').textContent = '(searching code…)';
+            document.getElementById('objectCount').textContent = 'Searching the code…';
             this._definitionSearchTimer = setTimeout(() => {
                 vscode.postMessage({
                     command: 'searchDefinitions',
@@ -111,6 +112,8 @@ class FilterManager {
         const searchTerm = appState.filters.search;
         const typeFilters = appState.filters.types;
 
+        // How many of each type the search finds, whether the type is shown or not.
+        const counts = {};
         appState.filteredObjects = appState.allObjects.filter(obj => {
             let matchesSearch;
             if (appState.filters.inCode && searchTerm.length >= 2) {
@@ -123,10 +126,12 @@ class FilterManager {
             } else {
                 matchesSearch = !searchTerm || obj.name.toLowerCase().includes(searchTerm);
             }
+            if (matchesSearch) counts[obj.object_type] = (counts[obj.object_type] || 0) + 1;
             const matchesType = typeFilters[obj.object_type] === true;
             return matchesSearch && matchesType;
         });
 
+        document.querySelectorAll('[data-type-count]').forEach(el => { el.textContent = String(counts[el.dataset.typeCount] || 0); });
         this.updateObjectDisplay();
     }
 
@@ -164,7 +169,7 @@ class FilterManager {
             const visible = visibleBySchema.get(header.dataset.schema) || 0;
             header.classList.toggle('hidden', visible === 0);
             header.querySelector('.schema-count').textContent =
-                visible === total ? `(${total})` : `(${visible} of ${total})`;
+                visible === total ? String(total) : `${visible} of ${total}`;
         });
 
         const noMatches = document.getElementById('noMatchesMessage');
@@ -181,9 +186,9 @@ class FilterManager {
         const totalCount = appState.allObjects.length;
 
         if (filteredCount === totalCount) {
-            countElement.textContent = `(${totalCount})`;
+            countElement.textContent = `${totalCount} object${totalCount === 1 ? '' : 's'}`;
         } else {
-            countElement.textContent = `(${filteredCount} of ${totalCount})`;
+            countElement.textContent = `${filteredCount} of ${totalCount} objects`;
         }
     }
 
@@ -215,6 +220,7 @@ class FilterManager {
         document.getElementById('objectSearch').value = '';
         appState.filters.search = '';
         document.getElementById('searchInCodeChk').checked = false;
+        document.getElementById('objectSearch').placeholder = 'Filter the objects…';
         appState.filters.inCode = false;
         appState.definitionMatches = null;
         this.setAllFilters(true);

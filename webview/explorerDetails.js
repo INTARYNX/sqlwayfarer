@@ -26,6 +26,62 @@ class ExplorerDetailsMethods {
         return !selected || !name || name === this._getQualifiedName(selected);
     }
 
+    // === The object on screen ===============================================
+    // Its name, its type and what can be done with it stay above the tabs: the tree,
+    // the graph or the code no longer have to say of what they are. Shown as soon as
+    // the object is picked; the size of a table comes with its details.
+    showObjectHeader(qualifiedName, type, stats = null) {
+        const header = document.getElementById('objectHeader');
+        if (!header) return;
+        header.hidden = !qualifiedName;
+        if (!qualifiedName) { header.innerHTML = ''; return; }
+        const database = this._currentDetailsDatabase || appState.currentDatabase;
+        const dot = qualifiedName.indexOf('.');
+        const schema = dot > 0 ? qualifiedName.slice(0, dot) : 'dbo';
+        const name = dot > 0 ? qualifiedName.slice(dot + 1) : qualifiedName;
+        const listed = database === appState.currentDatabase ? (appState.allObjects || []).find(o => this._getQualifiedName(o) === qualifiedName) : null;
+        const row = listed && this._objectItemsByName && this._objectItemsByName.get(listed.name);
+        const button = (id, icon, label, title) => `<button id="${id}" class="object-action" title="${title}"><i class="codicon codicon-${icon}"></i><span>${label}</span></button>`;
+        const isData = type === 'Table' || type === 'View';
+        header.innerHTML = `
+            <span class="instance-icon" data-icon="${this.escapeHtml(type || '')}">${swObjectIcon(type, null)}</span>
+            <span class="object-header-name" title="${this.escapeHtml(`${type || 'Object'} ${database}.${qualifiedName}`)}"><span class="object-header-schema">${this.escapeHtml(schema)}.</span>${this.escapeHtml(name)}</span>
+            ${type ? `<span class="object-header-type">${this.escapeHtml(type)}</span>` : ''}
+            ${this.buildStatsSection(stats)}
+            <span class="object-header-actions">
+                ${isData ? button('showRowsBtn', 'table', 'Rows', 'Its rows, in the Data tab') : ''}
+                ${type === 'Table' ? button('designTableBtn', 'edit', 'Design', 'Change its columns, keys, indexes and constraints: a script is written') : ''}
+                ${['Procedure', 'Function', 'View'].includes(type) ? button('writeFootprintBtn', 'type-hierarchy', 'Table footprint', 'Graph the tables this object reads and writes, including tables reached through trigger cascades') : ''}
+                ${row ? '<button id="objectMoreBtn" class="object-action" aria-haspopup="menu" title="Scripts, and the actions of the Management tab" aria-label="More actions"><i class="codicon codicon-ellipsis"></i></button>' : ''}
+            </span>`;
+        const on = (id, run) => { const el = document.getElementById(id); if (el) el.onclick = run; };
+        on('showRowsBtn', () => window.instanceTree.openInDataBrowser(database, { schema_name: schema, object_name: name, object_type: type }));
+        on('designTableBtn', () => window.tableDesigner.openTable(database, schema, name));
+        on('writeFootprintBtn', () => { if (window.footprintManager) window.footprintManager.open(qualifiedName); });
+        on('objectMoreBtn', event => {
+            const box = event.currentTarget.getBoundingClientRect();
+            event.stopPropagation();
+            this.openObjectContextMenu(row, { x: box.right, y: box.bottom + 2 });
+        });
+    }
+
+    // A name that opens its object: in the list when it is in this database.
+    _objectLink(database, qualifiedName, label = qualifiedName) {
+        const clean = String(qualifiedName || '').replace(/[[\]]/g, '');
+        const dot = clean.indexOf('.');
+        const schema = dot > 0 ? clean.slice(0, dot) : 'dbo';
+        const name = dot > 0 ? clean.slice(dot + 1) : clean;
+        return `<button class="dep-link" data-db="${this.escapeHtml(database)}" data-schema="${this.escapeHtml(schema)}" data-name="${this.escapeHtml(name)}" title="Open ${this.escapeHtml(`${database}.${schema}.${name}`)}">${this.escapeHtml(label)}</button>`;
+    }
+
+    _detailsDatabase() {
+        return this._currentDetailsDatabase || appState.currentDatabase || '';
+    }
+
+    static heading(icon, label, count) {
+        return `<h3>${icon} ${label}${typeof count === 'number' ? ` <span class="details-count">${count}</span>` : ''}</h3>`;
+    }
+
     onTableDetailsLoaded(tableName, columns, indexes, foreignKeys, dependencies, stats, database) {
         if (!this._isAwaitedDetails(database, tableName)) return;
         appState.currentDependencies = dependencies;
@@ -43,20 +99,14 @@ class ExplorerDetailsMethods {
         });
 
         const html = [
-            `<div class="section-header">Table: ${this.escapeHtml(tableName)}</div>`,
-            `<div class="details-actions"><button id="designTableBtn" class="viz-btn" title="Change its columns, keys, indexes and constraints: a script is written"><i class="codicon codicon-edit"></i> Design</button></div>`,
-            this.buildStatsSection(stats),
-            this.buildColumnsTable(columns),
+            this.buildColumnsTable(columns, indexes, foreignKeys),
             this.buildIndexesTable(indexes),
             this.buildForeignKeysTable(foreignKeys),
             this.buildDependenciesSection(dependencies)
         ].join('');
 
         this.elements.detailsContent.innerHTML = html;
-        document.getElementById('designTableBtn').addEventListener('click', () => {
-            const dot = tableName.indexOf('.');
-            window.tableDesigner.openTable(this._currentDetailsDatabase || appState.currentDatabase, dot > 0 ? tableName.slice(0, dot) : 'dbo', tableName.slice(dot + 1));
-        });
+        this.showObjectHeader(tableName, 'Table', stats);
 
         // Update graph tab if it's active
         if (appState.activeDetailsTab === 'graph') {
@@ -75,36 +125,29 @@ class ExplorerDetailsMethods {
             appState.selectedObject.definition = definition;
         }
 
-        // Update structure tab
-        let html = `<div class="section-header">${objectType}: ${this.escapeHtml(objectName)}</div>`;
-        // Write footprint applies to programmable objects (they read/write tables).
-        const ftType = appState.selectedObject && appState.selectedObject.object_type;
-        const canFootprint = ['Procedure', 'Function', 'View'].includes(ftType);
-        if (canFootprint) {
-            html += `<div class="details-actions">
-                <button id="writeFootprintBtn" class="viz-btn" title="Graph the tables this object reads and writes, including tables reached through trigger cascades">
-                    <i class="codicon codicon-type-hierarchy"></i> Table footprint
-                </button>
-            </div>`;
+        // The dependencies of a table asked for its graph: its structure is on screen
+        // already, with all its columns, and stays.
+        if (appState.selectedObject && appState.selectedObject.object_type === 'Table') {
+            if (appState.activeDetailsTab === 'graph') this.displayDependencyGraph(objectName, dependencies);
+            this.checkPendingVisualization(objectName, dependencies);
+            return;
         }
+
+        // Update structure tab
+        const ftType = appState.selectedObject && appState.selectedObject.object_type;
+        this.showObjectHeader(objectName, ftType || objectType);
+        let html = '';
         // Procedures/functions get an auto-generated call snippet (EXEC/SELECT
         // template) so you don't have to dig into the object list's script menu.
         const canCallSnippet = ['Procedure', 'Function'].includes(ftType);
         if (canCallSnippet) {
             html += `<div class="call-snippet-section" id="callSnippetSection">
-                <div class="section-header">Call snippet</div>
+                <h3><i class="codicon codicon-terminal"></i> Call</h3>
                 <p class="placeholder-text">Generating…</p>
             </div>`;
         }
         html += this.buildDependenciesSection(dependencies);
         this.elements.detailsContent.innerHTML = html;
-
-        if (canFootprint) {
-            const btn = document.getElementById('writeFootprintBtn');
-            if (btn) btn.addEventListener('click', () => {
-                if (window.footprintManager) window.footprintManager.open(objectName);
-            });
-        }
 
         if (canCallSnippet) {
             this._pendingCallSnippetFor = objectName;
@@ -139,8 +182,7 @@ class ExplorerDetailsMethods {
         if (!dependencies || (!dependencies.dependsOn?.length && !dependencies.referencedBy?.length)) {
             container.innerHTML = `
                 <div class="graph-placeholder">
-                    <h3><i class="codicon codicon-graph"></i> Dependency Graph</h3>
-                    <p class="placeholder-text">No dependencies found for ${this.escapeHtml(objectName)}</p>
+                    <p class="placeholder-text">${this.escapeHtml(objectName)} uses no other object, and none uses it.</p>
                     ${this.indexMissingHtml()}
                 </div>
             `;
@@ -151,7 +193,6 @@ class ExplorerDetailsMethods {
         container.innerHTML = `
             <div class="graph-viz-container">
                 <div class="graph-header">
-                    <h3><i class="codicon codicon-graph"></i> Dependency Graph: ${this.escapeHtml(objectName)}</h3>
                     <div class="viz-controls">
                         <button id="showDependenciesBtn" class="viz-btn">Dependencies</button>
                         <button id="showReferencesBtn" class="viz-btn">References</button>
@@ -207,37 +248,26 @@ class ExplorerDetailsMethods {
             return;
         }
 
-        // A node living in another database is a link, like in the
-        // Dependencies table.
-        const renderName = (node) => {
-            if (node.external && node.external.database) {
-                const ext = node.external;
-                const schema = ext.schema || 'dbo';
-                const label = `${ext.database}.${schema}.${ext.object}`;
-                return `<button class="dep-link" data-db="${this.escapeHtml(ext.database)}" data-schema="${this.escapeHtml(schema)}" data-name="${this.escapeHtml(ext.object)}" title="Open ${this.escapeHtml(label)} in ${this.escapeHtml(ext.database)}">${this.escapeHtml(node.name)}</button>`;
-            }
-            return this.escapeHtml(node.name);
-        };
-
-        // Simple recursive text tree
-        function buildTree(node, prefix = '') {
-            let result = renderName(node) + '\n';
-
-            if (node.dependencies && node.dependencies.length > 0) {
-                node.dependencies.forEach((child, index) => {
-                    const isLast = index === node.dependencies.length - 1;
-                    const connector = isLast ? '└── ' : '├── ';
-                    const nextPrefix = prefix + (isLast ? '    ' : '│   ');
-
-                    result += prefix + connector + buildTree(child, nextPrefix);
-                });
-            }
-
-            return result;
+        if (!treeData.dependencies || treeData.dependencies.length === 0) {
+            container.innerHTML = `<p class="placeholder-text">${this.escapeHtml(treeData.name)} uses no other object. What uses it is under Referenced by, in Structure, and in Graph.</p>${this.indexMissingHtml()}`;
+            return;
         }
 
-        // The names are escaped by renderName, the rest is the branches of the drawing.
-        container.innerHTML = `<pre>${buildTree(treeData)}</pre>`;
+        const types = new Map((appState.allObjects || []).map(o => [this._getQualifiedName(o).toLowerCase(), o.object_type]));
+        const database = this._detailsDatabase();
+        const nameOf = (node, root) => {
+            const ext = node.external;
+            const type = ext ? null : types.get(node.name.toLowerCase());
+            const icon = `<span class="instance-icon" data-icon="${this.escapeHtml(type || '')}">${type ? swObjectIcon(type, null) : `<i class="codicon codicon-${ext ? 'link-external' : 'symbol-misc'}"></i>`}</span>`;
+            if (root) return `${icon}<strong>${this.escapeHtml(node.name)}</strong>`;
+            return icon + (ext && ext.database
+                ? this._objectLink(ext.database, `${ext.schema || 'dbo'}.${ext.object}`, node.name)
+                : this._objectLink(database, node.name));
+        };
+        const build = (node, root = false) => (node.dependencies && node.dependencies.length
+            ? `<details class="dep-node" open><summary>${nameOf(node, root)}<span class="details-count">${node.dependencies.length}</span></summary><div class="dep-children">${node.dependencies.map(child => build(child)).join('')}</div></details>`
+            : `<div class="dep-node dep-leaf">${nameOf(node, root)}</div>`);
+        container.innerHTML = `<p class="details-hint">What it uses, and what that uses in turn, up to three levels.</p>${build(treeData, true)}`;
     }
 
     // Row count and disk usage summary line shown under the table header.
@@ -246,56 +276,58 @@ class ExplorerDetailsMethods {
         if (!stats) return '';
 
         const parts = [
-            `Rows: <strong>${Number(stats.rowCount).toLocaleString('en-US')}</strong>`,
-            `Data: <strong>${this._formatKb(stats.dataKb)}</strong>`,
-            `Indexes: <strong>${this._formatKb(stats.indexKb)}</strong>`,
-            `Reserved: <strong>${this._formatKb(stats.reservedKb)}</strong>`
+            `<strong>${Number(stats.rowCount).toLocaleString('en-US')}</strong> rows`,
+            `<strong>${this._formatKb(stats.dataKb)}</strong> data`,
+            `<strong>${this._formatKb(stats.indexKb)}</strong> indexes`
         ];
-        return `<div class="table-stats">${parts.join('<span class="stat-separator">·</span>')}</div>`;
+        return `<span class="table-stats" title="${this._formatKb(stats.reservedKb)} reserved on disk">${parts.join('<span class="stat-separator">·</span>')}</span>`;
     }
 
-    buildColumnsTable(columns) {
-        if (!columns || columns.length === 0) {
-            return `<h3>${swIcon('table')} Columns</h3><p>No columns found.</p>`;
-        }
+    // The type as it is written in a CREATE TABLE.
+    static typeOf(col) {
+        const type = String(col.DATA_TYPE || '');
+        const length = col.CHARACTER_MAXIMUM_LENGTH;
+        if (/^n?(var)?char$|^(var)?binary$/i.test(type) && length) return `${type}(${length === -1 ? 'max' : length})`;
+        if (/^(decimal|numeric)$/i.test(type)) return `${type}(${col.NUMERIC_PRECISION},${col.NUMERIC_SCALE || 0})`;
+        if (/^(datetime2|datetimeoffset|time)$/i.test(type) && typeof col.DATETIME_PRECISION === 'number') return `${type}(${col.DATETIME_PRECISION})`;
+        return type;
+    }
 
-        let html = `<h3>${swIcon('table')} Columns</h3>`;
-        html += `<table>
-           <tr>
-               <th>Name</th>
-               <th>Type</th>
-               <th>Nullable</th>
-               <th>Default</th>
-               <th>Length</th>
-               <th>Extra</th>
-               <th>Used by</th>
-           </tr>`;
+    buildColumnsTable(columns, indexes, foreignKeys) {
+        const icon = swIcon('table');
+        if (!columns || columns.length === 0) return `${ExplorerDetailsMethods.heading(icon, 'Columns')}<p>No columns found.</p>`;
 
-        columns.forEach(col => {
-            const extraInfo = [];
-            if (col.IS_IDENTITY) extraInfo.push('IDENTITY');
-            if (col.IS_COMPUTED) extraInfo.push('COMPUTED');
+        const lower = text => String(text).trim().toLowerCase();
+        const primary = (indexes || []).find(index => index.is_primary_key);
+        const inKey = new Set(primary ? String(primary.columns || '').split(',').map(name => lower(name.replace(/\s+(ASC|DESC)\s*$/i, ''))) : []);
+        const targets = new Map((foreignKeys || []).map(fk => [lower(fk.column_name), `${fk.referenced_table}.${fk.referenced_column}`]));
+        const extraOf = col => {
+            if (col.IS_COMPUTED) return col.COMPUTED_DEFINITION ? `computed: ${col.COMPUTED_DEFINITION}` : 'computed';
+            if (!col.IS_IDENTITY) return '';
+            const seed = [col.IDENTITY_SEED, col.IDENTITY_INCREMENT];
+            return seed.every(n => n !== null && n !== undefined) ? `identity(${seed.join(',')})` : 'identity';
+        };
+        // A column of the table where nothing is written is only space lost.
+        const hasDefault = columns.some(col => col.COLUMN_DEFAULT);
+        const hasExtra = columns.some(col => extraOf(col));
 
-            let typeDisplay = col.DATA_TYPE;
-            if (col.CHARACTER_MAXIMUM_LENGTH) {
-                typeDisplay += `(${col.CHARACTER_MAXIMUM_LENGTH})`;
-            } else if (col.NUMERIC_PRECISION && col.NUMERIC_SCALE !== undefined) {
-                typeDisplay += `(${col.NUMERIC_PRECISION},${col.NUMERIC_SCALE})`;
-            }
-
-            html += `<tr>
-               <td><strong>${this.escapeHtml(col.COLUMN_NAME)}</strong></td>
-               <td><code>${this.escapeHtml(typeDisplay)}</code></td>
-               <td>${col.IS_NULLABLE}</td>
-               <td>${this.escapeHtml(col.COLUMN_DEFAULT || '')}</td>
-               <td>${col.CHARACTER_MAXIMUM_LENGTH || ''}</td>
-               <td>${extraInfo.join(', ')}</td>
-               <td class="col-usage" data-column="${this.escapeHtml(col.COLUMN_NAME.toLowerCase()).replace(/"/g, '&quot;')}" data-column-label="${this.escapeHtml(col.COLUMN_NAME).replace(/"/g, '&quot;')}">…</td>
+        const rows = columns.map(col => {
+            const name = lower(col.COLUMN_NAME);
+            const target = targets.get(name);
+            const marks = (inKey.has(name) ? `<span class="col-mark col-pk" title="In the primary key">${swIcon('key')}</span>` : '')
+                + (target ? `<span class="col-mark col-fk" title="Refers to ${this.escapeHtml(target)}">${swIcon('fk')}</span>` : '');
+            return `<tr>
+               <td class="col-name"><strong>${this.escapeHtml(col.COLUMN_NAME)}</strong>${marks}</td>
+               <td><code>${this.escapeHtml(ExplorerDetailsMethods.typeOf(col))}</code></td>
+               <td class="col-null">${col.IS_NULLABLE === 'YES' ? 'null' : 'not null'}</td>
+               ${hasDefault ? `<td><code>${this.escapeHtml(col.COLUMN_DEFAULT || '')}</code></td>` : ''}
+               ${hasExtra ? `<td><small>${this.escapeHtml(extraOf(col))}</small></td>` : ''}
+               <td class="col-usage" data-column="${this.escapeHtml(col.COLUMN_NAME.toLowerCase())}" data-column-label="${this.escapeHtml(col.COLUMN_NAME)}">…</td>
            </tr>`;
         });
-
-        html += '</table>';
-        return html;
+        return `${ExplorerDetailsMethods.heading(icon, 'Columns', columns.length)}<table>
+           <tr><th>Name</th><th>Type</th><th>Null</th>${hasDefault ? '<th>Default</th>' : ''}${hasExtra ? '<th>Extra</th>' : ''}<th>Used by</th></tr>
+           ${rows.join('')}</table>`;
     }
 
     // Fill the "Used by" cells once the index-based column lineage arrives.
@@ -431,10 +463,11 @@ class ExplorerDetailsMethods {
     }
 
     buildIndexesTable(indexes) {
-        let html = `<h3>${swIcon('index')} Indexes</h3>`;
+        let html = ExplorerDetailsMethods.heading(swIcon('index'), 'Indexes', (indexes || []).length);
 
         if (indexes && indexes.length > 0) {
-            html += '<table><tr><th>Name</th><th>Type & Properties</th><th>Columns</th><th>Details</th></tr>';
+            const hasDetails = indexes.some(idx => idx.has_filter || idx.fill_factor);
+            html += `<table><tr><th>Name</th><th>Columns</th><th>Type</th>${hasDetails ? '<th>Details</th>' : ''}</tr>`;
 
             indexes.forEach(idx => {
                 let badges = '';
@@ -443,7 +476,8 @@ class ExplorerDetailsMethods {
                     badges += `<span class="index-badge index-primary">${swIcon('key')} Primary Key</span>`;
                 }
 
-                if (idx.is_unique === true || idx.is_unique === 1) {
+                // A primary key and a unique constraint are unique: said once.
+                if ((idx.is_unique === true || idx.is_unique === 1) && !idx.is_primary_key && !idx.is_unique_constraint) {
                     badges += '<span class="index-badge index-unique">Unique</span>';
                 }
 
@@ -474,25 +508,26 @@ class ExplorerDetailsMethods {
 
                 html += `<tr>
                   <td><strong>${this.escapeHtml(idx.index_name)}</strong></td>
+                  <td><code>${this.escapeHtml(idx.columns)}</code></td>
                   <td>${badges}</td>
-                  <td><code style="background: var(--vscode-textCodeBlock-background); padding: 2px 4px; border-radius: 2px;">${this.escapeHtml(idx.columns)}</code></td>
-                  <td><small>${details.join('<br>')}</small></td>
+                  ${hasDetails ? `<td><small>${details.join('<br>')}</small></td>` : ''}
               </tr>`;
             });
 
             html += '</table>';
         } else {
-            html += '<p>No indexes found.</p>';
+            html += '<p class="details-none">None.</p>';
         }
 
         return html;
     }
 
     buildForeignKeysTable(foreignKeys) {
-        let html = `<h3>${swIcon('fk')} Foreign Keys</h3>`;
+        let html = ExplorerDetailsMethods.heading(swIcon('fk'), 'Foreign keys', new Set((foreignKeys || []).map(fk => fk.fk_name)).size);
 
         if (foreignKeys && foreignKeys.length > 0) {
-            html += '<table><tr><th>Name</th><th>Column</th><th>Referenced Table</th><th>Referenced Column</th><th>Actions</th></tr>';
+            const hasActions = foreignKeys.some(fk => [fk.delete_referential_action_desc, fk.update_referential_action_desc].some(action => action && action !== 'NO_ACTION'));
+            html += `<table><tr><th>Column</th><th>Refers to</th><th>Name</th>${hasActions ? '<th>Actions</th>' : ''}</tr>`;
 
             foreignKeys.forEach(fk => {
                 const actions = [];
@@ -504,17 +539,16 @@ class ExplorerDetailsMethods {
                 }
 
                 html += `<tr>
-                  <td>${this.escapeHtml(fk.fk_name)}</td>
                   <td><strong>${this.escapeHtml(fk.column_name)}</strong></td>
-                  <td>${this.escapeHtml(fk.referenced_table)}</td>
-                  <td><strong>${this.escapeHtml(fk.referenced_column)}</strong></td>
-                  <td><small>${actions.join('<br>')}</small></td>
+                  <td>${this._objectLink(this._detailsDatabase(), fk.referenced_table)} <span class="col-null">${this.escapeHtml(fk.referenced_column)}</span></td>
+                  <td>${this.escapeHtml(fk.fk_name)}</td>
+                  ${hasActions ? `<td><small>${actions.join('<br>')}</small></td>` : ''}
               </tr>`;
             });
 
             html += '</table>';
         } else {
-            html += '<p>No foreign keys found.</p>';
+            html += '<p class="details-none">None.</p>';
         }
 
         return html;
@@ -525,11 +559,9 @@ class ExplorerDetailsMethods {
             return '<h3><i class="codicon codicon-type-hierarchy"></i> Dependencies</h3><p>No dependency information available.</p>';
         }
 
-        let html = '<h3><i class="codicon codicon-type-hierarchy"></i> Dependencies</h3>';
-
-        html += '<h4>Dependencies (objects this depends on):</h4>';
+        let html = ExplorerDetailsMethods.heading('<i class="codicon codicon-type-hierarchy-sub"></i>', 'Depends on', (dependencies.dependsOn || []).length);
         if (dependencies.dependsOn && dependencies.dependsOn.length > 0) {
-            html += '<table><tr><th>Object Name</th><th>Type</th><th>Operations</th></tr>';
+            html += '<table><tr><th>Object</th><th>Type</th><th>Operations</th></tr>';
             dependencies.dependsOn.forEach(dep => {
                 const operations = dep.operations ? dep.operations.join(', ') : (dep.dependency_type || 'Unknown');
                 html += `<tr>
@@ -540,23 +572,23 @@ class ExplorerDetailsMethods {
             });
             html += '</table>';
         } else {
-            html += `<p>No dependencies found.</p>${this.indexMissingHtml()}`;
+            html += `<p class="details-none">None.</p>${this.indexMissingHtml()}`;
         }
 
-        html += '<h4>Referenced by (objects that depend on this):</h4>';
+        html += ExplorerDetailsMethods.heading('<i class="codicon codicon-type-hierarchy-super"></i>', 'Referenced by', (dependencies.referencedBy || []).length);
         if (dependencies.referencedBy && dependencies.referencedBy.length > 0) {
-            html += '<table><tr><th>Object Name</th><th>Type</th><th>Operations</th></tr>';
+            html += '<table><tr><th>Object</th><th>Type</th><th>Operations</th></tr>';
             dependencies.referencedBy.forEach(ref => {
                 const operations = ref.operations ? ref.operations.join(', ') : (ref.dependency_type || 'Unknown');
                 html += `<tr>
-              <td>${this.escapeHtml(ref.referencing_object)}</td>
+              <td>${this._objectLink(this._detailsDatabase(), ref.referencing_object)}</td>
               <td>${this.escapeHtml(ref.referencing_object_type)}</td>
               <td><small>${this.escapeHtml(operations)}</small></td>
           </tr>`;
             });
             html += '</table>';
         } else {
-            html += '<p>No objects reference this object.</p>';
+            html += '<p class="details-none">None.</p>';
         }
 
         // The references of THIS object the server could not bind. It is
@@ -601,6 +633,6 @@ class ExplorerDetailsMethods {
             const label = `${dep.external_database}.${schema}.${dep.object_name}`;
             return `<button class="dep-link" data-db="${this.escapeHtml(dep.external_database)}" data-schema="${this.escapeHtml(schema)}" data-name="${this.escapeHtml(dep.object_name)}" title="Open ${this.escapeHtml(label)} in ${this.escapeHtml(dep.external_database)}">${this.escapeHtml(dep.referenced_object)}</button>`;
         }
-        return this.escapeHtml(dep ? dep.referenced_object : '');
+        return dep && dep.referenced_object ? this._objectLink(this._detailsDatabase(), dep.referenced_object) : '';
     }
 }

@@ -103,8 +103,6 @@ class CodeViewManager {
         if (!formatted) this.currentDefinition = definition;
         this._shownText = definition;
 
-        const objectTypeClass = this.getObjectTypeClass(this.currentObjectType);
-        const objectIcon = this.getObjectTypeIcon(this.currentObjectType);
 
         if (this._view) this._view.destroy();
         this._view = null;
@@ -112,11 +110,16 @@ class CodeViewManager {
         let html = `
             <div class="code-viewer">
                 <div class="code-header">
-                    <div class="code-title">
-                        <span class="object-type-indicator ${objectTypeClass}">
-                            ${objectIcon} ${this.currentObjectType}
-                        </span>
-                        <span>${this.escapeHtml(this.currentObject)}</span>
+                    <div class="code-stats">
+                        <div class="code-stat">
+                            <i class="codicon codicon-list-ordered"></i> <span class="code-stat-value">${this.countLines(definition)}</span> lines
+                        </div>
+                        <div class="code-stat">
+                            <i class="codicon codicon-note"></i> <span class="code-stat-value">${definition.length}</span> characters
+                        </div>
+                        <div class="code-stat">
+                            <i class="codicon codicon-graph"></i> <span class="code-stat-value">${this.estimateComplexity(definition)}</span> complexity
+                        </div>
                     </div>
                     <div class="code-actions">
                         <button class="code-action-btn copy-btn" data-action="copyCode" title="Copy code">
@@ -133,20 +136,6 @@ class CodeViewManager {
                 
                 <div class="code-content">
                     <div class="code-cm"></div>
-                </div>
-                
-                <div class="code-metrics">
-                    <div class="code-stats">
-                        <div class="code-stat">
-                            <i class="codicon codicon-list-ordered"></i> <span class="code-stat-value">${this.countLines(definition)}</span> lines
-                        </div>
-                        <div class="code-stat">
-                            <i class="codicon codicon-note"></i> <span class="code-stat-value">${definition.length}</span> characters
-                        </div>
-                        <div class="code-stat">
-                            <i class="codicon codicon-graph"></i> <span class="code-stat-value">${this.estimateComplexity(definition)}</span> complexity
-                        </div>
-                    </div>
                 </div>
             </div>
         `;

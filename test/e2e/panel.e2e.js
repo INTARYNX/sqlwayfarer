@@ -38,7 +38,7 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 		check(await p.evaluate(() => appState.allObjects.length) === 5, 'the objects of another database do not replace the list');
 		await p.evaluate(() => { appState.selectedObject = appState.allObjects.find(o => o.qualified_name === 'Sales.Customers'); });
 		const details = name => ({ command: 'tableDetailsLoaded', database: 'Sales', tableName: name, columns: [], indexes: [], foreignKeys: [], dependencies: [], stats: null });
-		const shown = () => p.locator('#detailsContent').textContent();
+		const shown = () => p.locator('#objectHeader').textContent();
 		await post(details('Sales.Orders'));
 		check(!(await shown()).includes('Sales.Orders'), 'the details of an object no longer selected are dropped');
 		await post(details('Sales.Customers'));
@@ -52,7 +52,7 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 			{ name: 'dbo.R&D <x>', external: null, dependencies: [] }
 		] } });
 		const tree = await p.evaluate(() => ({ text: document.getElementById('treeContainer').textContent, links: [...document.querySelectorAll('#treeContainer .dep-link')].map(b => [b.dataset.db, b.dataset.name, b.textContent]) }));
-		check(JSON.stringify(tree.links) === JSON.stringify([['OtherDb', 'Orders', 'OtherDb.dbo.Orders']]), 'a node of another database is a link: ' + JSON.stringify(tree.links));
+		check(JSON.stringify(tree.links) === JSON.stringify([['OtherDb', 'Orders', 'OtherDb.dbo.Orders'], ['Sales', 'R&D <x>', 'dbo.R&D <x>']]), 'every node is a link, to its own database: ' + JSON.stringify(tree.links));
 		check(tree.text.includes('dbo.R&D <x>') && !tree.text.includes('&amp;'), 'a name is escaped once: ' + JSON.stringify(tree.text));
 
 		// A click on such a link brings the tab that is showing (here the tree) to that object, in its database.
@@ -178,7 +178,7 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 		await p.evaluate(() => document.querySelector('.explorer-section').classList.remove('locked'));
 		const active = () => p.evaluate(() => { const e = document.activeElement; return e ? (e.dataset.schema && e.classList.contains('schema-header') ? 'H:' + e.dataset.schema : (e.dataset.name || e.id || e.tagName)) : null; });
 		// Tab from the control before the list, as a keyboard user would.
-		const enterList = async () => { await p.evaluate(() => { const b = [...document.querySelectorAll('.filter-section button, .filter-section input')].pop(); b.focus(); }); await p.keyboard.press('Tab'); await p.waitForTimeout(60); };
+		const enterList = async () => { await p.evaluate(() => { const b = [...document.querySelectorAll('.object-list-head button')].pop(); b.focus(); }); await p.keyboard.press('Tab'); await p.waitForTimeout(60); };
 		await enterList();
 		check((await active()) === 'H:HR', 'focusing the list lands on its first row: ' + await active());
 		await p.keyboard.press('ArrowDown'); check((await active()) === 'HR.Employees', 'ArrowDown moves to the next row: ' + await active());

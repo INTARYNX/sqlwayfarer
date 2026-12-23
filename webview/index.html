@@ -234,45 +234,36 @@
                         <p>Select a database to activate the explorer.</p>
                     </div>
                     <div class="selector-panel">
-                        <div class="section-header">Filter & Search</div>
-                        <div class="filter-section">
-                            <div class="search-container">
-                                <input type="text" id="objectSearch" placeholder="Search objects..." disabled>
-                                <button id="clearSearchBtn" class="clear-search-btn" disabled>×</button>
-                            </div>
-                            <label class="filter-checkbox search-scope" title="Search inside view / procedure / function definitions instead of object names">
-                                <input type="checkbox" id="searchInCodeChk" disabled>
-                                Search in code
+                        <div class="search-container sql-files-search">
+                            <input type="text" id="objectSearch" class="sql-files-filter" placeholder="Filter the objects…" aria-label="Filter the objects" spellcheck="false" disabled>
+                            <button id="clearSearchBtn" class="icon-btn clear-search-btn" disabled title="Clear"><i class="codicon codicon-close"></i></button>
+                            <label class="search-scope" title="Search in the code of the views, procedures and functions, instead of the names">
+                                <input type="checkbox" id="searchInCodeChk" aria-label="Search in the code" disabled>
+                                <i class="codicon codicon-search"></i>
                             </label>
-                            
-                            <div class="filter-types">
-                                <label class="filter-checkbox">
-                                    <input type="checkbox" id="filterTable" checked disabled>
-                                    Tables
-                                </label>
-                                <label class="filter-checkbox">
-                                    <input type="checkbox" id="filterView" checked disabled>
-                                    Views
-                                </label>
-                                <label class="filter-checkbox">
-                                    <input type="checkbox" id="filterProcedure" checked disabled>
-                                    Procedures
-                                </label>
-                                <label class="filter-checkbox">
-                                    <input type="checkbox" id="filterFunction" checked disabled>
-                                    Functions
-                                </label>
-                            </div>
-                            
-                            <div class="filter-actions">
-                                <button id="selectAllTypesBtn" class="filter-btn" disabled>All</button>
-                                <button id="clearAllTypesBtn" class="filter-btn" disabled>None</button>
-                            </div>
                         </div>
-                        
-                        <div class="section-header">
-                            Objects
+                        <div class="filter-types" role="group" aria-label="Types of objects">
+                            <label class="type-chip" title="Show or hide the tables">
+                                <input type="checkbox" id="filterTable" checked disabled>
+                                <span>Tables</span><span class="type-count" data-type-count="Table"></span>
+                            </label>
+                            <label class="type-chip" title="Show or hide the views">
+                                <input type="checkbox" id="filterView" checked disabled>
+                                <span>Views</span><span class="type-count" data-type-count="View"></span>
+                            </label>
+                            <label class="type-chip" title="Show or hide the procedures">
+                                <input type="checkbox" id="filterProcedure" checked disabled>
+                                <span>Procedures</span><span class="type-count" data-type-count="Procedure"></span>
+                            </label>
+                            <label class="type-chip" title="Show or hide the functions">
+                                <input type="checkbox" id="filterFunction" checked disabled>
+                                <span>Functions</span><span class="type-count" data-type-count="Function"></span>
+                            </label>
+                        </div>
+                        <div class="object-list-head">
                             <span id="objectCount" class="object-count"></span>
+                            <button id="selectAllTypesBtn" class="filter-btn" disabled title="Show every type of object">All</button>
+                            <button id="clearAllTypesBtn" class="filter-btn" disabled title="Hide every type, to then pick the ones to see">None</button>
                         </div>
                         <div id="objectList">
                             <p class="placeholder-text">Connect to a database first to view objects.</p>
@@ -280,6 +271,8 @@
                     </div>
 
                     <div class="details-panel">
+                        <!-- The object on screen, whatever the tab below - filled by ExplorerManager -->
+                        <div id="objectHeader" class="object-header" hidden></div>
                         <!-- Details Panel Navigation -->
                         <div class="details-nav">
                             <button class="details-tab-button active" data-details-tab="structure">Structure</button>
@@ -292,7 +285,7 @@
                         <!-- Structure Tab (existing details) -->
                         <div id="structureDetailsTab" class="details-tab-content active">
                             <div id="detailsContent">
-                                <p>Select a table to view its structure, indexes, and constraints.</p>
+                                <p class="placeholder-text">Pick an object in the list to see its structure.</p>
                             </div>
                         </div>
 

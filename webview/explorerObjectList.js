@@ -423,8 +423,8 @@ class ExplorerObjectListMethods {
             schemaHeader.dataset.schema = schema;
             schemaHeader.dataset.total = schemaObjects.length;
             schemaHeader.innerHTML = `
-            <span class="schema-name"><i class="codicon codicon-chevron-down schema-chevron"></i><i class="codicon codicon-folder"></i> ${this.escapeHtml(schema)}</span>
-            <span class="schema-count">(${schemaObjects.length})</span>
+            <span class="schema-name"><i class="codicon codicon-chevron-down schema-chevron"></i>${this.escapeHtml(schema)}</span>
+            <span class="schema-count">${schemaObjects.length}</span>
         `;
             schemaHeader.tabIndex = -1;
             schemaHeader.setAttribute('role', 'treeitem');
@@ -575,7 +575,7 @@ class ExplorerObjectListMethods {
         if (!section) return;
 
         section.innerHTML = `
-            <div class="section-header">Call snippet</div>
+            <h3><i class="codicon codicon-terminal"></i> Call</h3>
             <div class="call-snippet-actions">
                 <button type="button" id="copyCallSnippetBtn" title="Copy to clipboard"><i class="codicon codicon-copy"></i> Copy</button>
                 <button type="button" id="insertCallSnippetBtn" title="Insert into the query editor"><i class="codicon codicon-insert"></i> Insert in editor</button>

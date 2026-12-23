@@ -60,6 +60,8 @@ class ExplorerManager {
             const db = link.dataset.db;
             const name = link.dataset.name;
             if (!db || !name) return;
+            // In the list of this database: picked there, which keeps the list and the details together.
+            if (db === appState.currentDatabase && this.revealByName(`${link.dataset.schema || 'dbo'}.${name}`)) return;
             this.revealExternalObject(db, link.dataset.schema || 'dbo', name, { newTab: true });
         });
 
@@ -150,7 +152,8 @@ class ExplorerManager {
         appState.selectedObject = null;
         const prevSelected = this.elements.objectList.querySelector('.selected');
         if (prevSelected) prevSelected.classList.remove('selected');
-        this.elements.detailsContent.innerHTML = '<p>Select an object to view its details.</p>';
+        this.showObjectHeader(null);
+        this.elements.detailsContent.innerHTML = '<p class="placeholder-text">Pick an object in the list to see its structure.</p>';
     }
 
     renderObjectTabs() {
@@ -292,6 +295,7 @@ class ExplorerManager {
 
         const qualifiedName = `${schema}.${name}`;
         this._currentDetailsDatabase = database;
+        this.showObjectHeader(qualifiedName, null);
         appState.selectedObject = { name: qualifiedName, qualified_name: qualifiedName, object_name: name, schema_name: schema, database };
         this.elements.detailsContent.innerHTML =
             `<p class="placeholder-text">Loading ${this.escapeHtml(database)}.${this.escapeHtml(qualifiedName)}…</p>`;
@@ -334,6 +338,7 @@ class ExplorerManager {
         // late answer would show the object of the previous database.
         appState.selectedObject = null;
         this._currentDetailsDatabase = null;
+        this.showObjectHeader(null);
         this.elements.exportDictionaryBtn.disabled = !database;
         if (window.schemaSourceManager) window.schemaSourceManager.adoptSchemaDatabase(database);
 
@@ -352,7 +357,7 @@ class ExplorerManager {
 
         if (database) {
             this.elements.objectList.innerHTML = '<p class="placeholder-text">Loading objects...</p>';
-            this.elements.detailsContent.innerHTML = '<p>Select an object to view its details.</p>';
+            this.elements.detailsContent.innerHTML = '<p class="placeholder-text">Pick an object in the list to see its structure.</p>';
 
             this.filterManager.resetFilters();
             this.filterManager.disableFilters();
@@ -411,6 +416,7 @@ class ExplorerManager {
         this._currentDetailsDatabase = appState.currentDatabase;
 
         const objectNameForBackend = this._getQualifiedName(obj);
+        this.showObjectHeader(objectNameForBackend, obj.object_type);
         const dot = objectNameForBackend.indexOf('.');
         this._trackObjectTab({
             database: appState.currentDatabase,
