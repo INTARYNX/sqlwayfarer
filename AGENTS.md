@@ -135,6 +135,18 @@ own, so they run at the same time). In these suites `tab.run` really runs the
 script, and `tab.check` only has it parsed: use `check` for what would change
 the server itself (memory, startup, TDE...).
 
+What a form starts from is `action.current`: the fields that name the object
+(`MANAGEMENT_CURRENT` in `webview/managementActions.js`, `AGENT_CURRENT` in
+`webview/agentCatalog.js`; `'x?'` is optional). The page then asks for the
+option kind `current:<actionId>`, read by `database/management/current.js` or
+`database/agentCurrent.js`. An action that changes an existing object needs
+both, and a drive in the live suite: `tab.writeBack` reads the settings and runs
+the script with them, `tab.current` only reads.
+
+The paths of these forms are those of the **server**: Browse goes through
+`panels/handlers/serverFilePicker.js`, not the dialog of VS Code, which only
+sees the computer VS Code runs on.
+
 ### A database of the size of a real legacy one
 
 `test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch
