@@ -46,6 +46,8 @@ const DB = 'WayfarerLinks';
 			for (const [title, links] of Object.entries(sections)) {
 				// A database without a Query Store answers its state only.
 				if (id === 'B22' && !titles.includes(title)) continue;
+				// The hints of the Query Store came with SQL Server 2022.
+				if (title === 'Hints in place' && engine.version < 16) continue;
 				const part = report.sections.find(item => item.title === title);
 				assert.ok(part, `${id} has a section ${title}: ${titles.join(', ')}`);
 				if (typeof links === 'function') continue;
