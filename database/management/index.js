@@ -18,7 +18,9 @@ const { describeEngine, ENGINE_SQL } = require('../serverVersion');
 
 const MODULES = [
     require('./availability'),
-    require('./logShipping')
+    require('./logShipping'),
+    require('./server'),
+    require('./events')
 ];
 
 function merge(name) {
