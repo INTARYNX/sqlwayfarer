@@ -30,6 +30,18 @@ liveSuite('availability groups', availability, { db: 'WayfarerHa' }, live => {
 		await tab.checkFree('HA17', { mode: 'JOIN', groupName: 'D', firstGroup: 'A', firstUrl: url, secondGroup: 'B', secondUrl: url });
 	});
 
+	test('Always On is set for the service, and the whole setup is valid T-SQL', async () => {
+		const { tab, db } = live;
+		for (const mode of ['ENABLE', 'DISABLE']) for (const method of ['POWERSHELL', 'LINUX']) await tab.check('HA27', { mode, method });
+		const values = { groupName: group, replicas: 'SQL1\nSQL2', databases: db, account: 'DOMAIN\\sql', port: '5023' };
+		await tab.check('HA29', values);
+		await tab.check('HA29', { ...values, clusterType: 'NONE', listener: 'l', ip: '10.0.0.50', mask: '255.255.255.0' });
+		const report = await tab.report('HA28');
+		assert.strictEqual(report.sections[0].rows[0].always_on_enabled, await live.one("SELECT CAST(SERVERPROPERTY('IsHadrEnabled') AS int)") === 1 ? 'YES' : 'NO');
+		const server = await live.one("SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(256))");
+		assert.ok((await tab.script('HA27', {})).text.includes(`'${server}' | ForEach-Object { Enable-SqlAlwaysOn`), 'the command names the server');
+	});
+
 	test('every property, option, failover and listener is valid T-SQL', async () => {
 		const { tab, db } = live;
 		const cases = (id, by) => Object.entries(tab.actions.get(id).params.find(p => p.name === 'value').variants.cases)

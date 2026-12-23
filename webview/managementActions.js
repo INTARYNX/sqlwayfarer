@@ -48,13 +48,33 @@ const MANAGEMENT_ACTIONS = (function () {
         return [
             report('HA3', 'Failover readiness, seeding, cluster and endpoints', 'P1', 'monitoring', 'Which databases can fail over without losing data, the seeding under way, the members of the cluster and their quorum, the endpoints, the read-only routing and the pages repaired from a replica.', Object.assign({ after: 'HA1' }, instance)),
             report('HA4', 'Availability events (AlwaysOn_health)', 'P2', 'monitoring', 'The changes of state, failovers and errors kept by the AlwaysOn_health session.', Object.assign({ after: 'HA3', heavy: true, params: [number('top', 'Last events', 1, 2000, { value: '200' })] }, instance)),
+            report('HA28', 'Always On: is this server ready?', 'P1', 'config', 'Always On enabled or not, the cluster, the endpoint, the service account, and what each database needs before it joins a group.', { ...instance, serverLevel: true, after: 'HA4' }),
+            list('Enable or disable Always On (HADR)', 'P1', 'config', 'The first step, on every replica: the setting of the service, then its restart. In PowerShell for Windows, in a shell for Linux.', [
+                pick('mode', 'Always On', [{ value: 'ENABLE', label: 'Enable' }, { value: 'DISABLE', label: 'Disable' }]),
+                pick('method', 'With', [{ value: 'POWERSHELL', label: 'PowerShell (Windows)' }, { value: 'LINUX', label: 'mssql-conf (Linux)' }])
+            ], 'HA27', { after: 'HA28' }),
+            list('Always On: the whole setup', 'P1', 'config', 'One script with every step in its order: enable Always On, endpoint, availability group, secondaries, listener. Each step says on which server it runs.', [
+                ident('groupName', 'Group name', { placeholder: 'AG1' }),
+                pick('clusterType', 'Cluster', clusters),
+                area('replicas', 'Replicas (one per line, this server first)', { required: true, placeholder: 'SQL1\nSQL2, TCP://sql2.example.com:5022', rows: 3 }),
+                area('databases', 'Databases (one per line)', { required: true, rows: 2 }),
+                text('account', 'Service account of the replicas', { required: true, placeholder: 'DOMAIN\\sqlservice' }),
+                number('port', 'Endpoint port', 1, 65535, { value: '5022', required: true }),
+                pick('availabilityMode', 'Availability mode', ['SYNCHRONOUS_COMMIT', 'ASYNCHRONOUS_COMMIT']),
+                pick('failoverMode', 'Failover', ['AUTOMATIC', 'MANUAL']),
+                pick('readable', 'Secondaries readable', ['NO', 'READ_ONLY', 'ALL']),
+                ident('listener', 'Listener', { required: false, placeholder: '(none)' }),
+                text('ip', 'Listener IP address', { placeholder: '10.0.0.50' }),
+                text('mask', 'Listener subnet mask', { placeholder: '255.255.255.0' }),
+                number('listenerPort', 'Listener port', 1, 65535, { value: '1433' })
+            ], 'HA29', { after: 'HA27' }),
             list('Create the availability endpoint', 'P1', 'config', 'CREATE ENDPOINT … FOR DATABASE_MIRRORING, and GRANT CONNECT to the service account (or the certificate login) of the other replicas. Run it on every replica.', [
                 pick('auth', 'Authentication', ['WINDOWS', 'CERTIFICATE']),
                 number('port', 'Port', 1, 65535, { value: '5022', required: true }),
                 ident('endpointName', 'Endpoint', { value: 'Hadr_endpoint' }),
                 ident('certificate', 'Certificate of this server', { value: 'AG_certificate', when: when('auth', 'CERTIFICATE') }),
                 text('account', 'Login of the other replicas', { placeholder: 'DOMAIN\\sqlservice (optional)' })
-            ], 'HA5', { after: 'HA4' }),
+            ], 'HA5', { after: 'HA29' }),
             list('Create an availability group', 'P1', 'config', 'CREATE AVAILABILITY GROUP with its databases and replicas, and the script the secondaries run to join it.', [
                 ident('groupName', 'Group name', { placeholder: 'AG1' }),
                 pick('clusterType', 'Cluster', clusters),

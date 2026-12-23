@@ -12,6 +12,16 @@ const INDEXES = [
 ];
 
 suite('Management scripts by subject', () => {
+	test('Always On is enabled outside of T-SQL, and the whole setup follows the order of its steps', () => {
+		assert.ok(build('HA27', {}, { server: "PC'1*/" }).includes("'PC''1' | ForEach-Object { Enable-SqlAlwaysOn"), 'a name cannot leave its string nor the comment');
+		assert.ok(build('HA27', { mode: 'DISABLE' }).includes('Disable-SqlAlwaysOn'));
+		assert.ok(build('HA27', { method: 'LINUX' }).includes('hadr.hadrenabled 1'));
+		const sql = build('HA29', { groupName: 'AG1', replicas: 'SQL1\nSQL2', databases: 'Shop', account: 'D\\sql', port: '5023', listener: 'shop', ip: '10.0.0.5', mask: '255.255.255.0' }, { version: 16 });
+		const steps = ["'SQL1', 'SQL2' | ForEach-Object { Enable-SqlAlwaysOn", 'CREATE ENDPOINT', 'BACKUP DATABASE [Shop]', 'CREATE AVAILABILITY GROUP [AG1]', 'ALTER AVAILABILITY GROUP [AG1] JOIN', 'ADD LISTENER'].map(text => sql.lastIndexOf(text));
+		assert.ok(steps.every((at, index) => at > 0 && (!index || at > steps[index - 1])), steps.join());
+		assert.ok(sql.includes('TCP://SQL2:5023') && sql.includes('-- 7.'));
+	});
+
 	test('a compression keeps the columnstore and the rows apart, and follows a heap', () => {
 		const rows = build('T12', { tableName: 'dbo.Orders', compression: 'ROW' }, { indexes: INDEXES });
 		assert.ok(rows.includes('[PK_Orders]') && rows.includes('[IX_Day]') && !rows.includes('[NCCI]'));

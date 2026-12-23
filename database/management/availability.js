@@ -10,6 +10,12 @@ const FAILOVERS = ['AUTOMATIC', 'MANUAL', 'EXTERNAL'];
 const SEEDINGS = ['AUTOMATIC', 'MANUAL'];
 const READABLE = ['NO', 'READ_ONLY', 'ALL'];
 
+// The replicas typed without an endpoint listen on the port of the form.
+function withPort(replicas, port) {
+    return String(replicas || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+        .map(line => (line.includes(',') ? line : `${line}, ${defaultUrl(line).replace(/\d+$/, integer(port, 'Endpoint port', 1, 65535))}`)).join('\n');
+}
+
 const group = p => id(required(p.groupName, 'Availability group'));
 
 function endpointUrl(value, label) {
@@ -41,7 +47,93 @@ function checkFailover(failoverMode, availabilityMode, clusterType) {
     return failoverMode;
 }
 
+// There is no T-SQL for this: the setup of SQL Server gives its service account the right to read
+// the setting in the registry, not to write it (xp_instance_regwrite: 'Access is denied').
+const alwaysOnCommand = (enable, servers) => {
+    const list = servers.map(name => `'${name.replace(/\*\//g, '').replace(/'/g, "''")}'`).join(', ');
+    return `Import-Module SqlServer   # or SQLPS, installed with SQL Server\n${list} | ForEach-Object { ${enable ? 'Enable' : 'Disable'}-SqlAlwaysOn -ServerInstance $_ -Force }`;
+};
+const HADR_STATE = `SELECT SERVERPROPERTY('IsHadrEnabled') AS always_on_enabled,
+       CASE CAST(SERVERPROPERTY('HadrManagerStatus') AS int) WHEN 0 THEN 'waiting' WHEN 1 THEN 'running' WHEN 2 THEN 'failed' END AS always_on_manager;`;
+
 const scripts = {
+    HA27: {
+        scope: 'server',
+        context: async reader => ({ server: ((await reader.rows(null, "SELECT CAST(SERVERPROPERTY('ServerName') AS nvarchar(256)) AS name"))[0] || {}).name }),
+        build(p, _database, c) {
+            const enable = choice(p.mode, 'Always On', ['ENABLE', 'DISABLE'], 'ENABLE') === 'ENABLE';
+            const method = choice(p.method, 'With', ['POWERSHELL', 'LINUX'], 'POWERSHELL');
+            const body = {
+                POWERSHELL: () => lines(
+                    '-- No T-SQL can do it: the service may not change this setting itself. Run this in a PowerShell opened as',
+                    '-- administrator. -Force restarts the service without asking; -NoServiceRestart leaves the restart to you.',
+                    '/*',
+                    enable && '# Once per Windows cluster, on one node (not for a group without a cluster):',
+                    enable && 'Install-WindowsFeature Failover-Clustering -IncludeManagementTools',
+                    enable && "New-Cluster -Name '<cluster>' -Node '<server1>','<server2>' -StaticAddress '<cluster ip>' -NoStorage",
+                    alwaysOnCommand(enable, [(c && c.server) || '<server>']),
+                    '*/'),
+                LINUX: () => lines(
+                    '-- In a shell of the server.',
+                    '/*',
+                    `sudo /opt/mssql/bin/mssql-conf set hadr.hadrenabled ${enable ? 1 : 0}`,
+                    'sudo systemctl restart mssql-server',
+                    '*/')
+            }[method]();
+            return lines(
+                enable
+                    ? '-- Run it on every replica. A group with a Windows cluster needs the server to be a node of the cluster first.'
+                    : '-- Drop the availability groups of this server first: their databases stay in recovery without Always On.',
+                body,
+                '-- It takes effect when the SQL Server service restarts: every connection is cut.',
+                '-- After the restart:',
+                HADR_STATE);
+        }
+    },
+    // The steps are the ones of the other actions, in their order.
+    HA29: {
+        scope: 'server',
+        context: async reader => ({ version: (await reader.engine()).version }),
+        build(p, database, c) {
+            const databases = requiredNames(p.databases, 'Databases');
+            const account = required(p.account, 'Service account');
+            const wsfc = choice(p.clusterType, 'Cluster', CLUSTERS, 'WSFC') === 'WSFC';
+            const title = (number, where, what) => `\n-- ============================================================\n-- ${number}. ${what}\n--    Run on: ${where}\n-- ============================================================`;
+            const backups = databases.map(name => `-- ALTER DATABASE ${id(name)} SET RECOVERY FULL;\n-- BACKUP DATABASE ${id(name)} TO DISK = N'<folder>${name.replace(/[<>:"/\\|?*']/g, '_')}.bak' WITH CHECKSUM;`).join('\n');
+            const listener = text(p.listener);
+            return lines(
+                '-- The whole setup of an availability group. Each step says where it runs: select it and run it there, one after the other.',
+                wsfc ? '-- Before it: the servers are nodes of the same Windows cluster (Failover Clustering).' : null,
+                title(1, 'a PowerShell opened as administrator, for every replica; it restarts the service', 'Enable Always On (no T-SQL can do it)'),
+                '/*',
+                alwaysOnCommand(true, requiredNamesByLine(p.replicas, 'Replicas').map(line => line.split(',')[0].trim())),
+                '*/',
+                '-- On Linux, in a shell of each server: sudo /opt/mssql/bin/mssql-conf set hadr.hadrenabled 1; sudo systemctl restart mssql-server',
+                '-- Then, on every replica, this answers 1:',
+                "SELECT SERVERPROPERTY('IsHadrEnabled') AS always_on_enabled;",
+                'GO',
+                title(2, 'every replica', 'The endpoint the replicas talk through'),
+                scripts.HA5.build({ auth: 'WINDOWS', port: p.port, endpointName: 'Hadr_endpoint', account }),
+                'GO',
+                title(3, 'the primary', 'The databases: FULL recovery model and a full backup'),
+                backups,
+                title(4, 'the primary', 'The availability group'),
+                scripts.HA6.build({ ...p, replicas: withPort(p.replicas, p.port), databases: databases.join('\n'), seedingMode: 'AUTOMATIC', backupPreference: 'SECONDARY', kind: 'STANDARD', dbFailover: 'YES', dtc: 'NO' }, database, c),
+                'GO',
+                title(5, 'every secondary', 'Join the group; the databases are copied by the primary'),
+                '/*',
+                scripts.HA7.build({ groupName: p.groupName, clusterType: p.clusterType, seeding: 'YES' }, database, c),
+                '*/',
+                listener && title(6, 'the primary', 'The listener, the name the applications connect to'),
+                listener && scripts.HA13.build({ mode: 'ADD', groupName: p.groupName, listener, address: text(p.ip) ? 'STATIC' : 'DHCP', ip: p.ip, mask: p.mask, port: p.listenerPort }),
+                listener && 'GO',
+                title(listener ? 7 : 6, 'the primary', 'Check'),
+                `SELECT ag.name AS availability_group, ar.replica_server_name, s.role_desc, s.connected_state_desc, s.synchronization_health_desc
+FROM sys.availability_groups ag JOIN sys.availability_replicas ar ON ar.group_id = ag.group_id
+LEFT JOIN sys.dm_hadr_availability_replica_states s ON s.replica_id = ar.replica_id ORDER BY 1, 2;`
+            );
+        }
+    },
     HA5: {
         scope: 'server',
         build(p) {
@@ -376,6 +468,30 @@ WHERE s.name = N'AlwaysOn_health'` },
             { title: 'Events', optional: true, columns: 'time_utc event group_name replica previous_state current_state error_number detail', sql: EVENTS_SQL }
         ],
         note: sections => (sections[0].rows.some(row => row.running === 'YES') ? null : 'The AlwaysOn_health session is not running: start it with the "Extended Events" script of the Server group.')
+    },
+    HA28: {
+        scope: 'server',
+        instance: true,
+        sections: [
+            { title: 'This server', columns: 'server_name edition product_version always_on_enabled always_on_manager cluster_name service_account', sql: `SELECT CAST(SERVERPROPERTY('ServerName') AS sysname) AS server_name, CAST(SERVERPROPERTY('Edition') AS nvarchar(128)) AS edition, CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)) AS product_version,
+       CASE CAST(SERVERPROPERTY('IsHadrEnabled') AS int) WHEN 1 THEN 'YES' ELSE 'NO' END AS always_on_enabled,
+       CASE CAST(SERVERPROPERTY('HadrManagerStatus') AS int) WHEN 0 THEN 'waiting' WHEN 1 THEN 'running' WHEN 2 THEN 'failed' ELSE '' END AS always_on_manager,
+       (SELECT TOP (1) NULLIF(cluster_name, N'') FROM sys.dm_hadr_cluster) AS cluster_name,
+       (SELECT TOP (1) service_account FROM sys.dm_server_services WHERE servicename LIKE N'SQL Server (%') AS service_account` },
+            { title: 'Endpoint', columns: 'name state_desc port connection_auth_desc encryption_algorithm_desc', sql: `SELECT e.name, e.state_desc, t.port, e.connection_auth_desc, e.encryption_algorithm_desc
+FROM sys.database_mirroring_endpoints e LEFT JOIN sys.tcp_endpoints t ON t.endpoint_id = e.endpoint_id` },
+            { title: 'Databases', columns: 'database_name recovery_model last_full_backup in_a_group to_do', sql: `SELECT d.name AS database_name, d.recovery_model_desc AS recovery_model, CONVERT(varchar(16), b.last_full, 120) AS last_full_backup, CASE WHEN d.replica_id IS NULL THEN 'NO' ELSE 'YES' END AS in_a_group,
+       CASE WHEN d.replica_id IS NOT NULL THEN '' WHEN d.state <> 0 THEN 'bring it online' WHEN d.is_read_only = 1 THEN 'make it READ_WRITE' WHEN d.is_auto_close_on = 1 THEN 'turn AUTO_CLOSE off'
+            WHEN d.recovery_model <> 1 THEN 'FULL recovery model, then a full backup' WHEN b.last_full IS NULL THEN 'a full backup' ELSE 'ready' END AS to_do
+FROM sys.databases d
+OUTER APPLY (SELECT MAX(bs.backup_finish_date) AS last_full FROM msdb.dbo.backupset bs WHERE bs.database_name = d.name AND bs.type = 'D' AND bs.is_copy_only = 0) b
+WHERE d.database_id > 4 AND d.source_database_id IS NULL ORDER BY d.name` }
+        ],
+        note: sections => {
+            const server = sections[0].rows[0] || {};
+            const missing = [server.always_on_enabled === 'YES' ? null : 'enable Always On ("Enable or disable Always On (HADR)") and restart the service', sections[1].rows.length ? null : 'create the endpoint ("Create the availability endpoint")'].filter(Boolean);
+            return missing.length ? `Still to do on this server: ${missing.join('; ')}.` : 'Always On is enabled and the endpoint exists.';
+        }
     },
     HA25: {
         scope: 'server',
