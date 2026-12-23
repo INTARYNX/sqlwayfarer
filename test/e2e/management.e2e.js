@@ -462,7 +462,7 @@ suite('e2e: the Management tab', function () {
 			await p.click('.mgmt-action[data-action=B9] .mgmt-browse-btn');
 			await p.waitForTimeout(100);
 			const openPick = await last();
-			check(openPick.command === 'managementPickFile' && openPick.mode === 'open' && openPick.defaultPath === 'C:\\Backups', theme + ': an existing backup is picked in the backup folder (' + openPick.defaultPath + ')');
+			check(openPick.command === 'managementPickFile' && openPick.mode === 'open' && openPick.defaultPath === 'C:\\Backups\\', theme + ': an existing backup is picked in the backup folder (' + openPick.defaultPath + ')');
 
 			// Required server list validation, then a valid selection posts the report.
 			await clear();
@@ -786,6 +786,91 @@ suite('e2e: the Management tab', function () {
 		await p.evaluate(() => window.explorerManager.selectDatabase('Sales'));
 		await p.waitForTimeout(100);
 		check(await p.path('B4', 'path') === 'C:\\Backups\\Sales_full.bak', 'B4: the path follows the selected database');
+		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
+		await p.close();
+		check.done();
+	});
+
+	test('a form starts from the current settings, and keeps what the user types', async () => {
+		const check = checker();
+		const p = await connected();
+		const SETTINGS = {
+			Demo: { FILEGROWTH: '64', SIZE: '100', MAXSIZE: 'UNLIMITED' },
+			Demo_log: { FILEGROWTH: '10%', SIZE: '50', MAXSIZE: '2048' }
+		};
+		const field = name => `.mgmt-action[data-action=B27] [data-param=${name}]`;
+		const value = () => p.inputValue(field('value'));
+		const marked = () => p.locator('.mgmt-action[data-action=B27] [data-param-wrapper=value][data-current]').count();
+		// Answers the lists, and the current settings of the file and the property of the form.
+		const answer = async () => {
+			const asked = await p.evaluate(() => window.__sent.splice(0).filter(m => m.command === 'managementOptions'));
+			for (const request of asked) {
+				const results = {};
+				for (const item of request.requests) {
+					if (item.kind === 'current:B27') {
+						const given = JSON.parse(item.tableName);
+						results[item.key] = { values: { value: SETTINGS[given.logicalName][given.property] } };
+					} else if (LISTS[item.kind]) results[item.key] = LISTS[item.kind];
+					else results[item.key] = { options: ['Demo', 'Demo_log'].map(name => ({ value: name, label: name })) };
+				}
+				await p.say({ command: 'managementOptionsResult', requestId: request.requestId, database: request.database, results });
+			}
+		};
+		await p.evaluate(() => window.managementManager.reveal('B27'));
+		await p.waitForTimeout(100);
+		await answer();
+		check(await value() === '' && await marked() === 0, 'nothing is filled in before the file is named');
+		await p.selectOption(field('logicalName'), 'Demo');
+		await p.waitForTimeout(100);
+		await answer();
+		check(await value() === '64' && await marked() === 1, `the growth of the file is filled in and marked (${await value()})`);
+		await p.selectOption(field('property'), 'SIZE');
+		await p.waitForTimeout(100);
+		await answer();
+		check(await value() === '100', `another property: its value (${await value()})`);
+		await p.fill(field('value'), '300');
+		await p.locator(field('value')).blur();
+		await p.waitForTimeout(100);
+		await answer();
+		check(await value() === '300' && await marked() === 0, `what is typed is kept, and is not "current" any more (${await value()})`);
+		await p.selectOption(field('logicalName'), 'Demo_log');
+		await p.waitForTimeout(100);
+		await answer();
+		check(await value() === '50', `another file: what was typed for the first one goes (${await value()})`);
+		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
+		await p.close();
+		check.done();
+	});
+
+	test('a picked backup file stays readable, and Browse starts from what is typed', async () => {
+		const check = checker();
+		const p = await connected();
+		await unfold(p, 'B7');
+		const path = '.mgmt-action[data-action=B7] [data-param=path]';
+		const picked = async () => {
+			await p.forget();
+			await p.click('.mgmt-action[data-action=B7] .mgmt-browse-btn');
+			return p.evaluate(() => window.__sent.find(m => m.command === 'managementPickFile'));
+		};
+		const first = await picked();
+		check(first.mode === 'open' && first.defaultPath === 'C:\\Backups\\', `the first Browse starts in the backup folder (${first.mode} ${first.defaultPath})`);
+		const long = 'C:\\Program Files\\Microsoft SQL Server\\MSSQL16.MSSQLSERVER\\MSSQL\\Backup\\a rather long folder\\Demo_full.bak';
+		await p.say({ command: 'managementPickedFile', requestId: first.requestId, action: 'B7', param: 'path', path: long });
+		const view = () => p.evaluate(selector => {
+			const field = document.querySelector(selector);
+			return { value: field.value, title: field.title, atEnd: field.scrollLeft + field.clientWidth >= field.scrollWidth - 2, longer: field.scrollWidth > field.clientWidth };
+		}, path);
+		let shown = await view();
+		check(shown.value === long && shown.title === long && shown.longer && shown.atEnd, `the end of the path is in view (${JSON.stringify(shown)})`);
+		await p.click(path);
+		await p.press(path, 'Home');
+		await p.locator(path).blur();
+		await p.waitForTimeout(100);
+		shown = await view();
+		check(shown.atEnd, 'and again once the field is left');
+		await p.fill(path, 'D:\\Mine\\x.bak');
+		const second = await picked();
+		check(second.defaultPath === 'D:\\Mine\\x.bak', `Browse starts from the path of the field (${second.defaultPath})`);
 		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
 		await p.close();
 		check.done();
