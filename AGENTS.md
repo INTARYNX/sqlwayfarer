@@ -144,8 +144,9 @@ both, and a drive in the live suite: `tab.writeBack` reads the settings and runs
 the script with them, `tab.current` only reads.
 
 The paths of these forms are those of the **server**: Browse goes through
-`panels/handlers/serverFilePicker.js`, not the dialog of VS Code, which only
-sees the computer VS Code runs on.
+`webview/serverFileDialog.js` (one `managementListFiles` message per folder, read
+by `database/serverFiles.js`), not the dialog of VS Code, which only sees the
+computer VS Code runs on.
 
 ### A database of the size of a real legacy one
 

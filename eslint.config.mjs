@@ -67,6 +67,7 @@ export default [{
             CompareManager: "readonly",
             ManagementManager: "readonly",
             ActivityMonitor: "readonly",
+            ServerFileDialog: "readonly",
             MANAGEMENT_ACTIONS: "readonly",
             MANAGEMENT_CURRENT: "readonly",
             MANAGEMENT_SERVER_LISTS: "readonly",

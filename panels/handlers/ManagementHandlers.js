@@ -350,7 +350,7 @@ class ManagementHandlers {
         }
     }
 
-    // For the file picker of the panel, which reads the folders of the server.
+    // For the file dialog of the page, which reads the folders of the server.
     rows(database, sql, params) {
         return this._rows(database, sql, params);
     }

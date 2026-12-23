@@ -427,6 +427,7 @@ class ManagementManager {
         this.optionsDatabase = undefined;
         this.paths = null;
         this.fileRequestId = 0;
+        this.fileDialog = new ServerFileDialog();
         // The server: { engineEdition, version, edition }, null until it has answered.
         this.engine = null;
         // The accordion: the group that is open and the action that is unfolded.
@@ -821,7 +822,7 @@ class ManagementManager {
             browse.dataset.browseParam = param.name;
             browse.textContent = 'Browse...';
             browse.title = (def.file.mode === 'save' ? 'Choose where to save' : (def.file.mode === 'folder' ? 'Choose a folder' : 'Choose a file'))
-                + (def.file.mode === 'save' ? ' - on this computer: when the server is another one, type the path it sees' : ' on the server');
+                + ' on the server';
             group.appendChild(field);
             group.appendChild(browse);
             host.appendChild(group);
@@ -1345,16 +1346,19 @@ class ManagementManager {
         const typed = String(values[paramName] == null ? '' : values[paramName]).trim();
         const defaultPath = typed || buildDefaultPath(def.file, values, paths, database);
         const mode = def.file.mode === 'save' || def.file.mode === 'folder' ? def.file.mode : 'open';
-        this.fileRequestId += 1;
-        vscode.postMessage({
-            command: 'managementPickFile',
-            requestId: this.fileRequestId,
-            action: actionId,
-            param: paramName,
-            mode: mode,
-            title: (mode === 'save' ? 'Save ' : 'Choose ') + def.label.toLowerCase(),
-            defaultPath: defaultPath || null,
-            filters: def.file.filters || null
+        const title = (mode === 'save' ? 'Save ' : 'Choose ') + def.label.toLowerCase();
+        const filters = def.file.filters || null;
+        this.fileDialog.open({
+            mode,
+            title: title + ' on the server',
+            path: defaultPath || '',
+            filters,
+            places: paths ? [{ label: 'Backup', path: paths.backup }, { label: 'Data', path: paths.data }, { label: 'Log', path: paths.log }] : [],
+            onPick: path => this.onPickedFile({ action: actionId, param: paramName, path }),
+            onLocal: () => {
+                this.fileRequestId += 1;
+                vscode.postMessage({ command: 'managementPickFile', requestId: this.fileRequestId, action: actionId, param: paramName, mode, title, defaultPath: defaultPath || null, filters });
+            }
         });
     }
 

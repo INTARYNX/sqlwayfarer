@@ -1,4 +1,4 @@
-const { loadPlaywright, openPage, checker, unfolding } = require('./harness');
+const { loadPlaywright, openPage, checker, unfolding, tmpPath } = require('./harness');
 const { MANAGEMENT_GROUPS } = require('../../webview/managementCatalog');
 
 const playwright = loadPlaywright();
@@ -442,16 +442,17 @@ suite('e2e: the Management tab', function () {
 			await p.waitForTimeout(100);
 			check((await p.locator('.mgmt-action[data-action=S4] .mgmt-action-error').textContent()).includes('between 1 and 100'), theme + ': an out-of-range number is rejected');
 
-			// Native file picker request, then the chosen path lands in the editable field.
+			// The explorer of the server, then the chosen path lands in the editable field.
 			await clear();
 			await p.click('.mgmt-action[data-action=B4] .mgmt-browse-btn');
 			await p.waitForTimeout(100);
 			const pick = await last();
-			check(pick.command === 'managementPickFile' && pick.action === 'B4' && pick.param === 'path', theme + ': the browse button asks the extension for a file');
-			check(pick.mode === 'save' && pick.defaultPath === 'C:\\Backups\\Demo_full.bak', theme + ': the save dialog starts in the backup folder with a name (' + pick.defaultPath + ')');
-			check(pick.filters && Array.isArray(pick.filters['Backup files']), theme + ': the picker carries its backup filter');
-			await post({ command: 'managementPickedFile', requestId: pick.requestId, action: 'B4', param: 'path', path: 'D:\\Out\\Demo_full.bak' });
-			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Out\\Demo_full.bak', theme + ': the chosen path fills the field');
+			check(pick.command === 'managementListFiles' && pick.path === 'C:\\Backups\\Demo_full.bak' && pick.places === true, theme + ': Browse reads the folder of the proposed path (' + JSON.stringify(pick) + ')');
+			await post({ command: 'managementFiles', requestId: pick.requestId, folder: 'C:\\Backups', name: 'Demo_full.bak', parent: 'C:\\', entries: [{ name: 'Old', folder: true }], problem: '', drives: ['C:\\'], recent: [] });
+			check((await p.inputValue('#serverFilesName')) === 'Demo_full.bak', theme + ': the proposed name is kept');
+			await p.fill('#serverFilesName', 'Mine');
+			await p.press('#serverFilesName', 'Enter');
+			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'C:\\Backups\\Mine.bak' && await p.isHidden('#serverFilesOverlay'), theme + ': the new name takes its extension and fills the field');
 			await p.fill('.mgmt-action[data-action=B4] [data-param=path]', 'E:\\Edited\\Demo_full.bak');
 			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'E:\\Edited\\Demo_full.bak', theme + ': the chosen path stays editable');
 			await clear();
@@ -462,7 +463,9 @@ suite('e2e: the Management tab', function () {
 			await p.click('.mgmt-action[data-action=B9] .mgmt-browse-btn');
 			await p.waitForTimeout(100);
 			const openPick = await last();
-			check(openPick.command === 'managementPickFile' && openPick.mode === 'open' && openPick.defaultPath === 'C:\\Backups\\', theme + ': an existing backup is picked in the backup folder (' + openPick.defaultPath + ')');
+			check(openPick.command === 'managementListFiles' && openPick.backups === true && openPick.path === 'C:\\Backups\\', theme + ': an existing backup is looked for in the backup folder (' + openPick.path + ')');
+			await p.keyboard.press('Escape');
+			check(await p.isHidden('#serverFilesOverlay'), theme + ': Escape closes the explorer');
 
 			// Required server list validation, then a valid selection posts the report.
 			await clear();
@@ -847,15 +850,48 @@ suite('e2e: the Management tab', function () {
 		const p = await connected();
 		await unfold(p, 'B7');
 		const path = '.mgmt-action[data-action=B7] [data-param=path]';
-		const picked = async () => {
-			await p.forget();
-			await p.click('.mgmt-action[data-action=B7] .mgmt-browse-btn');
-			return p.evaluate(() => window.__sent.find(m => m.command === 'managementPickFile'));
+		const answer = async files => {
+			const asked = await p.evaluate(() => window.__sent.filter(m => m.command === 'managementListFiles').pop());
+			await p.say({ command: 'managementFiles', requestId: asked.requestId, problem: '', name: '', ...files });
+			return asked;
 		};
-		const first = await picked();
-		check(first.mode === 'open' && first.defaultPath === 'C:\\Backups\\', `the first Browse starts in the backup folder (${first.mode} ${first.defaultPath})`);
-		const long = 'C:\\Program Files\\Microsoft SQL Server\\MSSQL16.MSSQLSERVER\\MSSQL\\Backup\\a rather long folder\\Demo_full.bak';
-		await p.say({ command: 'managementPickedFile', requestId: first.requestId, action: 'B7', param: 'path', path: long });
+		const names = () => p.locator('.sf-row .sf-cell-name').allTextContents();
+		const FOLDER = 'C:\\Program Files\\Microsoft SQL Server\\MSSQL16.MSSQLSERVER\\MSSQL\\Backup';
+		const file = (name, date, size) => ({ name, folder: false, date, size });
+		await p.click('.mgmt-action[data-action=B7] .mgmt-browse-btn');
+		const first = await answer({
+			folder: FOLDER, parent: FOLDER.replace(/\\Backup$/, ''), drives: ['C:\\', 'D:\\'],
+			recent: [{ path: 'D:\\Far\\Shop.bak', database: 'Shop', kind: 'full', date: '2026-12-22 10:00' }],
+			entries: [{ name: 'a rather long folder', folder: true, date: '2026-12-01 10:00' }, file('old.bak', '2026-01-01 10:00', 10), file('new.bak', '2026-12-01 10:00', 2048), file('notes.txt', '2026-12-02 10:00', 1)]
+		});
+		check(first.path === 'C:\\Backups\\', `the first Browse starts in the backup folder (${first.path})`);
+		check((await names()).join() === 'a rather long folder,new.bak,old.bak', `the folders, then the newest backups first (${await names()})`);
+		check((await p.locator('.sf-place').count()) === 6, 'the folders of the server, its drives and its last backups are beside');
+		await p.click('.sf-head [data-sort=size]');
+		await p.click('.sf-head [data-sort=size]');
+		check((await names()).join() === 'a rather long folder,old.bak,new.bak', 'a column sorts');
+		await p.fill('.sf-search', 'new');
+		check((await names()).join() === 'new.bak', 'the search narrows the list');
+		await p.fill('.sf-search', '');
+		await p.selectOption('.sf-type', 'all');
+		check((await names()).includes('notes.txt'), 'every file can be shown');
+		await p.selectOption('.sf-type', 'typed');
+		await p.screenshot({ path: tmpPath('server-files.png') });
+		// Into a folder with the double click, back up with the keyboard, a folder that cannot be read.
+		await p.dblclick('.sf-row >> nth=0');
+		check((await answer({ folder: FOLDER + '\\a rather long folder', parent: FOLDER, entries: [file('Demo_full.bak', '2026-12-01 10:00', 5)] })).path === FOLDER + '\\a rather long folder', 'a double click opens the folder');
+		await p.fill('.sf-address', 'X:\\nowhere');
+		await p.press('.sf-address', 'Enter');
+		await answer({ folder: 'X:\\nowhere', parent: 'X:\\', entries: [], problem: 'X:\\nowhere does not exist' });
+		check((await names()).join() === 'Demo_full.bak' && (await p.textContent('.sf-status')).includes('does not exist') && (await p.inputValue('.sf-address')).endsWith('long folder'), 'a folder that is not there says so, and the list stays');
+		await p.fill('#serverFilesName', 'missing.bak');
+		await p.click('.sf-actions .primary');
+		check(await p.isVisible('#serverFilesOverlay') && (await p.textContent('.sf-status')).includes('no missing.bak'), 'a file that is not there is not chosen');
+		await p.focus('.sf-list');
+		await p.keyboard.press('ArrowDown');
+		await p.keyboard.press('Enter');
+		const long = FOLDER + '\\a rather long folder\\Demo_full.bak';
+		check(await p.isHidden('#serverFilesOverlay'), 'Enter chooses the file and closes');
 		const view = () => p.evaluate(selector => {
 			const field = document.querySelector(selector);
 			return { value: field.value, title: field.title, atEnd: field.scrollLeft + field.clientWidth >= field.scrollWidth - 2, longer: field.scrollWidth > field.clientWidth };
@@ -869,8 +905,15 @@ suite('e2e: the Management tab', function () {
 		shown = await view();
 		check(shown.atEnd, 'and again once the field is left');
 		await p.fill(path, 'D:\\Mine\\x.bak');
-		const second = await picked();
-		check(second.defaultPath === 'D:\\Mine\\x.bak', `Browse starts from the path of the field (${second.defaultPath})`);
+		await p.click('.mgmt-action[data-action=B7] .mgmt-browse-btn');
+		const second = await answer({ folder: 'D:\\Mine', name: 'x.bak', parent: 'D:\\', drives: ['D:\\'], recent: [{ path: 'D:\\Far\\Shop.bak', database: 'Shop', kind: 'full', date: '2026-12-22 10:00' }], entries: [file('x.bak', '2026-12-01 10:00', 5)] });
+		check(second.path === 'D:\\Mine\\x.bak' && (await p.locator('.sf-row.selected').textContent()).includes('x.bak'), `Browse starts from the path of the field, its file chosen (${second.path})`);
+		await p.click('.sf-place[data-file]');
+		check((await p.inputValue(path)) === 'D:\\Far\\Shop.bak', 'a last backup is one click away');
+		// The dialog of this computer is still there.
+		await p.click('.mgmt-action[data-action=B7] .mgmt-browse-btn');
+		await p.click('.sf-local');
+		check((await p.evaluate(() => window.__sent[window.__sent.length - 1].command)) === 'managementPickFile', 'this computer stays one click away');
 		check(p.errors.length === 0, 'no page error (' + p.errors.join(' | ') + ')');
 		await p.close();
 		check.done();

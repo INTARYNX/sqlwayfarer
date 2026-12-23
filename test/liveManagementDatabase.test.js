@@ -34,6 +34,24 @@ liveSuite('backups and restores', backup, { db: 'WayfarerBk', batches: ['CREATE 
 		for (const file of [full, log, tail]) await live.deleteFile(file);
 	});
 
+	test('the file dialog lists the folders of the server, and finds a backup in them', async () => {
+		const { tab, db } = live;
+		const { browse, splitPath } = require('../database/serverFiles');
+		const rows = (database, sql, params) => tab.handlers.rows(database, sql, params);
+		const file = live.path('backup', 'WayfarerBrowse.bak');
+		await tab.query(`BACKUP DATABASE [${db}] TO DISK = N'${file}' WITH INIT, COPY_ONLY`);
+		const found = await browse(rows, { path: file, file: true, places: true, backups: true });
+		assert.strictEqual(found.name, 'WayfarerBrowse.bak');
+		assert.strictEqual(found.problem, '');
+		const entry = found.entries.find(item => item.name === found.name);
+		assert.ok(entry && !entry.folder && entry.size > 0 && /^\d{4}-/.test(entry.date), JSON.stringify(entry));
+		assert.ok(found.drives.length > 0 && found.recent.some(item => splitPath(item.path).name === found.name));
+		const above = await browse(rows, { path: found.parent });
+		assert.ok(above.entries.some(item => item.folder && item.name === splitPath(found.folder).name), 'the folder above holds it');
+		assert.match((await browse(rows, { path: `${found.folder}${found.folder.startsWith('/') ? '/' : '\\'}nowhere` })).problem, /does not exist/);
+		await live.deleteFile(file);
+	});
+
 	test('the backups to a URL are valid T-SQL', async () => {
 		const { tab, db } = live;
 		for (const mode of ['FULL', 'DIFFERENTIAL', 'LOG', 'COPY_ONLY', 'RESTORE']) await tab.check('B30', { mode, url: 'https://account.blob.core.windows.net/backups/a.bak', credential: 'YES' }, db);
