@@ -4,6 +4,30 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.39] - 2026-12-23
+
+### Added
+
+- **The keyboard shortcuts of SSMS.** F5 or Ctrl+E runs, Ctrl+L and Ctrl+M give the plans, Ctrl+N opens a new query, Ctrl+R hides the results, Ctrl+K Ctrl+C comments, F8 goes to the Instance panel. They only apply while a SQL Wayfarer tab has the focus.
+  - Any key can be changed in the Keyboard Shortcuts of VS Code. `sqlwayfarer.keyboard.profile` goes back to the keys of VS Code.
+  - Alt+F1 runs `sp_help` on the selected object, and Ctrl+3 to Ctrl+0 run the queries you choose (`sqlwayfarer.keyboard.queryShortcuts`).
+  - The keyboard icon under the results lists the keys in use.
+- **A filter on each folder of the Instance panel** (name, schema, dates), like the Filter Settings of SSMS. A filtered folder says how many objects it hides.
+
+### Changed
+
+- **The filter box of the Instance panel keeps the tree and your place in it.** It shows what matches where it is, and emptying it gives the tree back as it was.
+- **The Query tab stands out in the toolbar.** Compare, Management, Agent and Data are icons of the same kind beside it.
+- **The Explorer tab is redesigned.**
+  - The list shows twice as many objects, and the types are buttons with their counts.
+  - The name of the object, its size and its actions stay in view on every tab.
+  - The columns show the primary and foreign keys, and the objects named in the foreign keys, the dependencies and the tree are links.
+  - The dependency tree folds.
+
+### Fixed
+
+- **Opening the Graph of a table no longer erases its columns in Structure.**
+
 ## [0.99.38] - 2026-12-23
 
 ### Added
