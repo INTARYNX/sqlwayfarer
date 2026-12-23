@@ -108,9 +108,14 @@ liveSuite('the database', database, {
 	test('Query Store hints and clean-up, Service Broker, ledger, external data', async () => {
 		const { tab, db } = live;
 		await tab.run('B23', { captureMode: 'ALL' }, db);
-		await tab.query(`USE [${db}]; SELECT COUNT(*) AS wayfarer FROM dbo.Orders a JOIN dbo.Orders b ON b.Id = a.Id; USE [master]`);
-		await tab.run('B44', {}, db);
-		const queryId = await live.one("SELECT TOP (1) q.query_id FROM sys.query_store_query q JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id WHERE t.query_sql_text LIKE '%AS wayfarer FROM%' AND t.query_sql_text NOT LIKE '%query_store%'", db);
+		// The Query Store starts, and takes the queries, in the background.
+		let queryId;
+		for (let attempt = 0; attempt < 40 && !queryId; attempt++) {
+			if (attempt) await new Promise(resolve => setTimeout(resolve, 500));
+			await tab.query(`USE [${db}]; SELECT COUNT(*) AS wayfarer FROM dbo.Orders a JOIN dbo.Orders b ON b.Id = a.Id; USE [master]`);
+			await tab.run('B44', {}, db);
+			queryId = await live.one("SELECT TOP (1) q.query_id FROM sys.query_store_query q JOIN sys.query_store_query_text t ON t.query_text_id = q.query_text_id WHERE t.query_sql_text LIKE '%AS wayfarer FROM%' AND t.query_sql_text NOT LIKE '%query_store%'", db);
+		}
 		assert.ok(queryId, 'Query Store has seen the query');
 		const planId = await live.one(`SELECT plan_id FROM sys.query_store_plan WHERE query_id = ${queryId}`, db);
 		if (tab.engine.version >= 16) {
