@@ -26,7 +26,8 @@ const MODULES = [
     require('./table'),
     require('./module'),
     require('./indexes'),
-    require('./security')
+    require('./security'),
+    require('./maintenance')
 ];
 
 function merge(name) {
