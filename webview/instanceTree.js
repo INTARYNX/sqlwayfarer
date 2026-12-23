@@ -363,6 +363,13 @@ class InstanceTree {
         this.render();
     }
 
+    // The keyboard goes to the row that is selected, else to the first one; to the
+    // filter while the tree has nothing to show yet.
+    focusTree() {
+        const row = (this.selected && this._rowEl(this.selected)) || this.tree.querySelector('.instance-row');
+        (row || this.filterInput).focus();
+    }
+
     select(key) {
         this.selected = key;
         this.tree.querySelectorAll('.instance-row.selected').forEach(r => r.classList.remove('selected'));

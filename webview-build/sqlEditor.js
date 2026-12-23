@@ -22,11 +22,11 @@
 // sqlAutocomplete.js's caret-pixel positioning needed a real rewrite (CM's
 // coordsAtPos vs the old mirror-div trick), see its own comments.
 import { EditorView, keymap, lineNumbers, drawSelection, dropCursor, rectangularSelection, crosshairCursor, placeholder, Decoration, ViewPlugin } from '@codemirror/view';
-import { EditorState, RangeSetBuilder, Compartment } from '@codemirror/state';
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { EditorState, EditorSelection, RangeSetBuilder, Compartment } from '@codemirror/state';
+import { defaultKeymap, history, historyKeymap, indentWithTab, lineComment, lineUncomment } from '@codemirror/commands';
 import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language';
 import { sql, MSSQL } from '@codemirror/lang-sql';
-import { search, searchKeymap, openSearchPanel, SearchQuery, setSearchQuery, findNext } from '@codemirror/search';
+import { search, searchKeymap, openSearchPanel, gotoLine, SearchQuery, setSearchQuery, findNext } from '@codemirror/search';
 import { setDiagnostics } from '@codemirror/lint';
 import { snippet } from '@codemirror/autocomplete';
 import { tags } from '@lezer/highlight';
@@ -209,7 +209,7 @@ function baseExtensions(options, historyBox) {
         crosshairCursor(),
         EditorState.allowMultipleSelections.of(true),
         // Mod-Enter (Ctrl+Enter) is the extension's "run query" shortcut
-        // (queryManager.js). CodeMirror's default binding for it inserts a
+        // (keyboardShortcuts.js). CodeMirror's default binding for it inserts a
         // blank line, which would happen *and* run the query - so that one
         // entry is dropped and the shortcut is left to the extension.
         // Ctrl+F and Ctrl+H open the find / replace panel of this editor, so
@@ -265,7 +265,6 @@ function attach(container, options = {}) {
         doc: options.initialDoc || '',
         extensions: [
             ...baseExtensions(options, historyBox),
-            keymap.of([{ key: 'Shift-Alt-f', run: () => { container.dispatchEvent(new Event('sw-format')); return true; }, preventDefault: true }]),
             EditorView.updateListener.of((update) => {
                 if (update.docChanged) onContentChanged(changeSource);
             })
@@ -405,6 +404,32 @@ function attach(container, options = {}) {
     };
 
     container.focus = () => view.focus();
+
+    // The case of the selected texts, or of the word at the caret.
+    const changeCase = change => {
+        view.dispatch(view.state.changeByRange(range => {
+            const target = range.empty ? view.state.wordAt(range.head) || range : range;
+            const text = change(view.state.sliceDoc(target.from, target.to));
+            // The length can change (the German sharp s): the end follows, whatever the direction.
+            const end = target.from + text.length;
+            const kept = range.empty ? EditorSelection.cursor(Math.min(range.head, end))
+                : range.anchor <= range.head ? EditorSelection.range(target.from, end) : EditorSelection.range(end, target.from);
+            return { changes: { from: target.from, to: target.to, insert: text }, range: kept };
+        }), { userEvent: 'input.case', scrollIntoView: true });
+    };
+    const EDITS = {
+        comment: () => lineComment(view),
+        uncomment: () => lineUncomment(view),
+        uppercase: () => changeCase(text => text.toUpperCase()),
+        lowercase: () => changeCase(text => text.toLowerCase()),
+        goToLine: () => gotoLine(view)
+    };
+    // The edits behind the keyboard shortcuts of the page (see KeyboardShortcuts).
+    container.editText = name => {
+        if (!EDITS[name]) return;
+        if (name !== 'goToLine') view.focus();
+        EDITS[name]();
+    };
 
     // Underlines what the server reported: [{ line, message, near }], lines from
     // 1. The word the server pointed at ("near 'FROM'") when it is on the line,

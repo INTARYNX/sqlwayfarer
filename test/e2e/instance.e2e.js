@@ -275,7 +275,7 @@ suite('e2e: the instance tree', function () {
 		await p.evaluate(() => { window.__sent.length = 0; });
 		await p.fill('#instanceFilterInput', '');
 		await p.waitForTimeout(400);
-		check((await sent()).length === 0, 'an empty box makes no network call at all');
+		check((await sent()).every(m => m.command === 'keyboardContext'), 'an empty box makes no network call at all');
 		check(JSON.stringify((await rows()).filter(r => r.startsWith('db:'))) === '["db:AppDb:AppDb","db:Archive:Archive"]', 'back to the closed browse tree (' + JSON.stringify(await rows()) + ')');
 
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));

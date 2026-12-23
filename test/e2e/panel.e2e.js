@@ -251,12 +251,12 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 		await p.click('.cm-content');
 		const activeId = () => p.evaluate(() => window.queryFileManager.activeTabId);
 		const before = await activeId();
-		await p.keyboard.press('Control+Alt+PageDown');
+		await post({ command: 'runShortcut', id: 'query.next' });
 		const next = await activeId();
 		check(next !== before, 'Ctrl+Alt+PageDown goes to the next open query');
-		await p.keyboard.press('Control+Alt+PageUp');
+		await post({ command: 'runShortcut', id: 'query.previous' });
 		check((await activeId()) === before, 'Ctrl+Alt+PageUp comes back');
-		for (let i = 0; i < tabsInfo.n; i++) await p.keyboard.press('Control+Alt+PageDown');
+		for (let i = 0; i < tabsInfo.n; i++) await post({ command: 'runShortcut', id: 'query.next' });
 		check((await activeId()) === before, 'the cycle wraps around');
 		check(await p.evaluate(() => !!document.activeElement.closest('.cm-editor')), 'and the focus stays in the editor');
 
@@ -268,7 +268,7 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 		await p.click('.cm-content'); await p.keyboard.type('SELECT 2 AS b');
 		await p.keyboard.press('Control+z');
 		check((await text()) === '', 'undo works inside the query being typed (' + JSON.stringify(await text()) + ')');
-		await p.keyboard.press('Control+Alt+PageUp');
+		await post({ command: 'runShortcut', id: 'query.previous' });
 		check((await text()) === 'SELECT 1 AS a', 'back on the first of the two');
 		await p.keyboard.press('Control+z');
 		check((await text()) === 'SELECT 1 AS a', 'Ctrl+Z right after a switch does not bring back the text of the other query (' + JSON.stringify(await text()) + ')');

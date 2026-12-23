@@ -45,6 +45,7 @@ function makePanel() {
 			onDidReceiveMessage: () => ({ dispose: () => {} })
 		},
 		onDidDispose: () => ({ dispose: () => {} }),
+		onDidChangeViewState: () => ({ dispose: () => {} }),
 		reveal: () => {}
 	};
 }

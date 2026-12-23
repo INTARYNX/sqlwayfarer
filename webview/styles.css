@@ -1842,11 +1842,6 @@ body.vscode-high-contrast .qp-tt-header {
     white-space: nowrap;
 }
 
-/* Nothing to say (no query run yet) and no transaction open: no empty bar. */
-.query-result-footer:has(.query-status:empty):has(.query-transaction[hidden]) {
-    display: none;
-}
-
 .query-result-footer .query-status {
     flex: 1 1 auto;
     min-width: 0;
@@ -7558,3 +7553,78 @@ tr.db-row-new td.db-cell.db-dirty {
 .sf-actions button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
 .sf-actions button.primary:hover { background: var(--vscode-button-hoverBackground); }
 @media (max-width: 620px) { .sf-places { flex-basis: 130px; } .sf-head, .sf-row { grid-template-columns: minmax(0, 1fr) 70px; } .sf-row > span:nth-child(2), .sf-col-date { display: none; } }
+
+/* === KEYBOARD SHORTCUTS === */
+/* The results put away (Ctrl+R): only their status line stays. */
+.query-section.results-hidden .query-input-wrap {
+    flex: 1 1 auto;
+    height: auto !important;
+    max-height: none;
+}
+
+.query-section.results-hidden .query-results-wrap { flex: none; }
+.query-section.results-hidden .query-splitter { visibility: hidden; }
+.query-section.results-hidden #queryResultsContainer { display: none; }
+#queryResultsContainer .result-scroll:focus { outline: none; }
+#queryResultsContainer:has(> .result-scroll:focus) { border-color: var(--vscode-focusBorder, #007fd4); }
+
+.shortcuts-btn {
+    flex: none;
+    width: auto;
+    margin: 0 0 0 auto;
+    padding: 2px 4px;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--vscode-foreground);
+    opacity: 0.7;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.shortcuts-btn:hover,
+.shortcuts-btn:focus-visible { opacity: 1; background: var(--vscode-list-hoverBackground); }
+
+.modal-overlay.shortcuts-overlay[hidden] { display: none; }
+.modal-dialog.shortcuts-dialog { max-width: 860px; }
+
+.shortcuts-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--vscode-input-border);
+}
+
+.shortcuts-bar label { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: normal; }
+.shortcuts-bar select { width: auto; margin: 0; }
+.shortcuts-bar button { padding: 4px 10px; font-size: 12px; }
+.shortcuts-spacer { flex: 1; }
+
+.modal-body.shortcuts-body { columns: 2 320px; column-gap: 28px; padding: 14px 16px; }
+.shortcuts-body section { break-inside: avoid; margin-bottom: 14px; }
+.shortcuts-body h4 { margin: 0 0 4px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+
+.shortcuts-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 3px 0;
+    font-size: 12px;
+}
+
+.shortcuts-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shortcuts-keys { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 65%; }
+
+.shortcuts-keys kbd {
+    padding: 1px 5px;
+    border: 1px solid var(--vscode-keybindingLabel-border, var(--vscode-input-border));
+    border-radius: 3px;
+    background: var(--vscode-keybindingLabel-background, transparent);
+    color: var(--vscode-keybindingLabel-foreground, var(--vscode-foreground));
+    font-family: inherit;
+    font-size: 11px;
+    white-space: nowrap;
+}

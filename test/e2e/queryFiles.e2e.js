@@ -78,7 +78,7 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		check(await saveEnabled(), 'a draft with text can be saved');
 
 		// Ctrl+S on a draft asks for a name.
-		await p.keyboard.press('Control+s');
+		await p.evaluate(m => window.postMessage(m, '*'), { command: 'runShortcut', id: 'query.save' });
 		await p.waitForTimeout(150);
 		const messages = await sent(p);
 		check(messages.some(m => m.command === 'saveSqlFileAs'), 'Ctrl+S asks where to save the draft');
@@ -95,7 +95,7 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		const saveEnabled = () => p.evaluate(() => !document.getElementById('saveQueryFileBtn').disabled);
 
 		await type(p, 'SELECT 1');
-		await p.keyboard.press('Control+s');
+		await post({ command: 'runShortcut', id: 'query.save' });
 		await p.waitForTimeout(100);
 		await post({ command: 'sqlFileSavedAs', success: true, path: '/w/draft-1.sql', name: 'draft-1.sql' });
 		check((await sent(p)).some(m => m.command === 'listSqlFiles'), 'the Files list is read again, the new file shows in it');

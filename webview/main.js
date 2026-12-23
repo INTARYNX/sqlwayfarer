@@ -125,6 +125,22 @@ class MessageHandler {
                 if (this.queryManager) this.queryManager.setFormatSettings(message.settings);
                 break;
 
+            case 'keyboardSettings':
+                window.keyboardShortcuts.onSettings(message);
+                break;
+
+            case 'askKeyboardContext':
+                window.keyboardShortcuts.report(true);
+                break;
+
+            case 'runShortcut':
+                window.keyboardShortcuts.run(message.id);
+                break;
+
+            case 'quickPicked':
+                window.keyboardShortcuts.onPicked(message);
+                break;
+
             case 'syntaxResult':
                 if (this.queryManager) this.queryManager.onSyntaxResult(message);
                 break;
@@ -775,6 +791,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;
+    window.keyboardShortcuts = new KeyboardShortcuts();
     queryFileManager.restorePanel();
 
     window.addEventListener('message', (event) => messageHandler.handleMessage(event));

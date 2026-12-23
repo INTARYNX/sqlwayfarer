@@ -92,12 +92,6 @@ class QueryFileManager {
             this.render();
             this.persistDraftsNow();
         });
-        this.input.addEventListener('keydown', (e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                e.preventDefault();
-                this.saveActiveTab();
-            }
-        });
         // The draft snapshot follows what the user typed. A change the page
         // made on its own (the text of a script loaded, the text of another
         // tab, the drafts being recovered) must not write the editor's
@@ -105,14 +99,6 @@ class QueryFileManager {
         this.input.addEventListener('input', () => this.onEditorInput());
         // The Save button follows every change of the text, whoever made it.
         this.input.addEventListener('content-changed', () => this.updateSaveButtonState());
-        // Ctrl+Alt+PageDown / PageUp: the next / previous open query. Capture
-        // phase, so the editor does not get to it first.
-        document.addEventListener('keydown', (e) => {
-            if (!e.ctrlKey || !e.altKey || (e.key !== 'PageDown' && e.key !== 'PageUp')) return;
-            if (appState.activeTab !== 'query' || this.tabs.length < 2) return;
-            e.preventDefault();
-            this.cycleTab(e.key === 'PageDown' ? 1 : -1);
-        }, true);
 
         // A single click only switches to the Query tab (TabManager's own
         // click listener on this same button) - the sub-tabs dropdown opens
@@ -318,6 +304,7 @@ class QueryFileManager {
     }
 
     cycleTab(step) {
+        if (this.tabs.length < 2) return;
         const index = this.tabs.findIndex(t => t.id === this.activeTabId);
         const next = this.tabs[(index + step + this.tabs.length) % this.tabs.length];
         this.switchTab(next.id);
@@ -398,7 +385,7 @@ class QueryFileManager {
     newQueryOn(database, text = '') {
         if (window.tabManager && appState.activeTab !== 'query') window.tabManager.switchTab('query');
         this.addDraftTab();
-        if (database) this._pickDatabase(database);
+        if (database) this.pickDatabase(database);
         const elsewhere = database && this.queryManager.targetDatabase() !== database;
         const content = `${elsewhere ? `USE [${database.replace(/]/g, ']]')}]\nGO\n\n` : ''}${text}`;
         if (content) {
@@ -408,7 +395,13 @@ class QueryFileManager {
         this.input.focus();
     }
 
-    _pickDatabase(database) {
+    // The databases a query can be put on: those pickDatabase() accepts.
+    databaseNames() {
+        const source = window.schemaSourceManager;
+        return source && source.active ? [...source.queryDatabases] : [...this.databaseSelect.options].map(option => option.value).filter(Boolean);
+    }
+
+    pickDatabase(database) {
         const source = window.schemaSourceManager;
         // The queries run on another connection than the Explorer: its own list is the one to use.
         if (source && source.active) {
@@ -522,6 +515,15 @@ class QueryFileManager {
         const visible = this.filesPanel.classList.contains('visible');
         const view = window.instanceTree && window.instanceTree.active ? 'instance' : 'files';
         try { window.localStorage.setItem(SIDE_PANEL_KEY, visible ? view : `closed-${view}`); } catch { /* not kept */ }
+    }
+
+    // The Instance view of the side panel, with the keyboard on its tree.
+    showInstancePanel() {
+        if (!SIDE_PANEL_TABS.includes(appState.activeTab)) window.tabManager.switchTab('query');
+        this._setFilesPanel(true);
+        window.instanceTree.setActive(true);
+        window.instanceTree.focusTree();
+        this.rememberPanel();
     }
 
     // The Data Browser shares this same side panel: show it on the Instance

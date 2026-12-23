@@ -19,24 +19,26 @@ class SyntaxHandlers {
         this._retryAt = 0;
     }
 
-    async handleCheckSyntax(requestId, text) {
-        this._waiting = { requestId, text };
+    // asked: the user asked for this check, whatever the setting says.
+    async handleCheckSyntax(requestId, text, asked = false) {
+        this._waiting = { requestId, text, asked };
         if (this._running) return;
         this._running = true;
         try {
             while (this._waiting) {
                 const job = this._waiting;
                 this._waiting = null;
-                this._post(Object.assign({ command: 'syntaxResult', requestId: job.requestId }, await this._run(job.text)));
+                this._post(Object.assign({ command: 'syntaxResult', requestId: job.requestId }, await this._run(job.text, job.asked)));
             }
         } finally {
             this._running = false;
         }
     }
 
-    async _run(text) {
-        if (!this._isEnabled() || typeof text !== 'string' || text.length > MAX_CHARS) return { diagnostics: [] };
-        if (this._now() < this._retryAt) return { diagnostics: [], unavailable: true };
+    async _run(text, asked) {
+        if (!(asked || this._isEnabled()) || typeof text !== 'string') return { diagnostics: [] };
+        if (text.length > MAX_CHARS) return asked ? { diagnostics: [], unavailable: true, message: 'the text is too long' } : { diagnostics: [] };
+        if (!asked && this._now() < this._retryAt) return { diagnostics: [], unavailable: true };
         try {
             return { diagnostics: await this._checker.check(text) };
         } catch (error) {

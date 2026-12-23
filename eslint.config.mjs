@@ -56,6 +56,7 @@ export default [{
             BUILTIN_SNIPPETS: "readonly",
             FileTree: "readonly",
             OpenTabsMenu: "readonly",
+            KeyboardShortcuts: "readonly",
             ObjectDrag: "readonly",
             SqlAutocomplete: "readonly",
             SqlContext: "readonly",

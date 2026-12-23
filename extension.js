@@ -8,6 +8,7 @@ const SqlWayfarerPanel = require('./panels/SqlWayfarerPanel');
 const PanelRegistry = require('./panels/PanelRegistry');
 const SnippetSidebarProvider = require('./panels/SnippetSidebarProvider');
 const ConnectionLauncher = require('./panels/connectionLauncher');
+const KeyboardController = require('./panels/KeyboardController');
 const ConnectionStorage = require('./storage/ConnectionStorage');
 
 function activate(context) {
@@ -26,12 +27,21 @@ function activate(context) {
     // subscription is released with the extension.
     context.subscriptions.push({ dispose: () => connectionStorage.dispose() });
 
+    // The keyboard shortcuts of the tabs: one controller, VS Code runs a command
+    // wherever the focus is. keybindings.json sits beside the globalStorage folder.
+    const keyboard = new KeyboardController({
+        vscode,
+        manifest: context.extension.packageJSON,
+        keybindingsFile: path.join(context.globalStorageUri.fsPath, '..', '..', 'keybindings.json')
+    });
+    context.subscriptions.push(...keyboard.register());
+
     const launcher = new ConnectionLauncher({
         storage: connectionStorage,
         registry: panelRegistry,
         ready: storageReady,
         openLastConnection: () => vscode.workspace.getConfiguration('sqlwayfarer').get('openLastConnection', true),
-        createPanel: name => SqlWayfarerPanel.createOrShow(context.extensionUri, context, panelRegistry, connectionStorage, name),
+        createPanel: name => SqlWayfarerPanel.createOrShow(context.extensionUri, context, panelRegistry, connectionStorage, name, keyboard),
         ui: {
             pick: (items, placeHolder) => vscode.window.showQuickPick(items, { placeHolder }),
             info: message => vscode.window.showInformationMessage(message),

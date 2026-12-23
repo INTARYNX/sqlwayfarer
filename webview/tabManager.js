@@ -45,6 +45,8 @@ class TabManager {
         // rebuilt comes back on the same one (see SqlWayfarerPanel).
         vscode.postMessage({ command: 'setActiveTab', tab: tabName });
 
+        if (window.keyboardShortcuts) window.keyboardShortcuts.report();
+
         // Update tab buttons
         this.tabButtons.forEach(button => {
             button.classList.toggle('active', button.dataset.tab === tabName);

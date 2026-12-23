@@ -60,8 +60,9 @@ const SnippetHandlers = require('./handlers/SnippetHandlers');
 class SqlWayfarerPanel {
     // connectionStorage: the extension-wide one (the connections are managed
     // from the sidebar). connectionName: the saved connection this tab is
-    // opened for - a tab never changes connection.
-    constructor(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName) {
+    // opened for - a tab never changes connection. keyboard: the shortcuts, shared
+    // by every tab (see KeyboardController).
+    constructor(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard = null) {
         this._panel = panel;
         this._extensionUri = extensionUri;
         this._context = context;
@@ -107,6 +108,7 @@ class SqlWayfarerPanel {
         // Set when an error says the connection is gone, until the server
         // answers again (or the tab reconnects): the webview is told once.
         this._connectionLost = false;
+        this._keyboard = keyboard;
         this._panelRegistry = panelRegistry;
         this._panelRegistry.register(this);
 
@@ -268,7 +270,7 @@ class SqlWayfarerPanel {
     // no "reveal the existing one" shortcut here; PanelRegistry is what lets
     // these multiple instances still coordinate (shared snippets, no two
     // tabs on the same connection) without being a singleton themselves.
-    static createOrShow(extensionUri, context, panelRegistry, connectionStorage, connectionName) {
+    static createOrShow(extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard) {
         const column = vscode.window.activeTextEditor ? vscode.window.activeTextEditor.viewColumn : undefined;
 
         const panel = vscode.window.createWebviewPanel(
@@ -290,7 +292,15 @@ class SqlWayfarerPanel {
         // icon.png is part of the package (.vscodeignore keeps it).
         panel.iconPath = vscode.Uri.joinPath(extensionUri, 'icon.png');
 
-        return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName);
+        return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard);
+    }
+
+    isActive() { return !this._disposed && this._panel.active; }
+
+    // A list of VS Code for the page: { id, placeHolder, items: [{ label, description, value }] }.
+    async _quickPick({ id, placeHolder, items }) {
+        const picked = await vscode.window.showQuickPick(items || [], { placeHolder, matchOnDescription: true });
+        this.post({ command: 'quickPicked', id, value: picked ? picked.value : null });
     }
 
     // One folder of the server, for the file dialog of the page (webview/serverFileDialog.js).
@@ -547,6 +557,12 @@ class SqlWayfarerPanel {
 
     _setupEventHandlers() {
         this._panel.onDidDispose(() => this.dispose(), null, this._disposables);
+        this._panel.onDidChangeViewState(() => {
+            if (!this._keyboard) return;
+            // Back on screen, the page says itself where the focus is.
+            if (this._panel.active) this.post({ command: 'askKeyboardContext' });
+            else this._keyboard.onPanelInactive(this);
+        }, null, this._disposables);
         this._disposables.push(vscode.workspace.onDidChangeConfiguration(event => {
             if (event.affectsConfiguration('sqlwayfarer.autocomplete')) this._postAutocompleteSettings();
             if (event.affectsConfiguration('sqlwayfarer.diagnostics')) this._postDiagnosticsSettings();
@@ -625,6 +641,13 @@ class SqlWayfarerPanel {
             case 'getObjectColumns':            await d.handleGetObjectColumns(message.database, message.objectName); break;
             case 'getObjectParameters':          await d.handleGetObjectParameters(message.database, message.objectName); break;
             case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); this._postFormatSettings(); break;
+            // Keyboard shortcuts (see KeyboardController)
+            case 'getKeyboardSettings':         if (this._keyboard) await this._keyboard.onPageReady(this); break;
+            case 'keyboardContext':             if (this._keyboard) await this._keyboard.onPageContext(this, message); break;
+            case 'openKeybindings':             if (this._keyboard) await this._keyboard.openKeybindings(); break;
+            case 'openQueryShortcuts':          if (this._keyboard) await this._keyboard.openQueryShortcuts(); break;
+            case 'setKeyboardProfile':          if (this._keyboard) await this._keyboard.setProfile(message.profile); break;
+            case 'quickPick':                   await this._quickPick(message); break;
             case 'getFormatSettings':            this._postFormatSettings(); break;
             case 'endTransaction':               await this._query.handleEndTransaction(message.action, message.tabId); break;
             case 'confirmCloseQueryTab':         await this._query.handleConfirmCloseTab(message.tabId); break;
@@ -655,7 +678,7 @@ class SqlWayfarerPanel {
             case 'renameInstanceObject':         await this._instance.handleRename(message.database, message.schema, message.name, message.objectType); break;
             case 'dropInstanceObject':           await this._instance.handleDrop(message.database, message.schema, message.name, message.objectType); break;
             case 'generateInstanceScript':       await this._instanceScript.handleGenerateScript(message.database, message.objectName, message.objectType, message.scriptType, false, true); break;
-            case 'checkSyntax':                  await this._syntax.handleCheckSyntax(message.requestId, message.text); break;
+            case 'checkSyntax':                  await this._syntax.handleCheckSyntax(message.requestId, message.text, message.asked === true); break;
             case 'getAutocompleteObjects':       await d.handleGetAutocompleteObjects(message.database); break;
             case 'getForeignKeys':               await d.handleGetForeignKeys(message.database); break;
             case 'searchDefinitions':           await d.handleSearchDefinitions(message.database, message.searchText); break;
@@ -810,6 +833,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{QUERY_FORMATTING_URI}}', u('webview', 'queryFormatting.js'));
         html = html.replace('{{QUERY_SNIPPETS_HISTORY_URI}}', u('webview', 'querySnippetsHistory.js'));
         html = html.replace('{{QUERY_MANAGER_URI}}',        u('webview', 'queryManager.js'));
+        html = html.replace('{{KEYBOARD_SHORTCUTS_URI}}',   u('webview', 'keyboardShortcuts.js'));
         html = html.replace('{{OPEN_TABS_MENU_URI}}',       u('webview', 'openTabsMenu.js'));
         html = html.replace('{{FILE_TREE_URI}}',            u('webview', 'fileTree.js'));
         html = html.replace('{{OBJECT_DRAG_URI}}',          u('webview', 'objectDrag.js'));
@@ -882,6 +906,7 @@ class SqlWayfarerPanel {
 
     async dispose() {
         this._disposed = true;
+        if (this._keyboard) this._keyboard.onPanelClosed(this);
         this._panelRegistry.unregister(this);
         this._panelRegistry.notifyOpenConnectionsChanged();
         this._panel.dispose();

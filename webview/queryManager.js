@@ -86,7 +86,6 @@ class QueryManager {
             this.queryGraphBtn.addEventListener('click', () => this.showQueryGraph());
         }
         if (this.formatBtn) this.formatBtn.addEventListener('click', () => this.formatQuery());
-        this.input.addEventListener('sw-format', () => this.formatQuery());
         // Syntax check (the setting is the extension's, see setSyntaxEnabled): after a pause in typing.
         // The syntax check follows every change of the text, whoever made it:
         // a script loaded by the page has to be checked as well.
@@ -94,26 +93,8 @@ class QueryManager {
         this.cancelBtn.addEventListener('click', () => this.cancelQuery());
         this.historySelect.addEventListener('change', () => this.applyHistorySelection());
         this.snippetsSelect.addEventListener('change', () => this.applySnippetSelection());
-        this.input.addEventListener('keydown', (e) => {
-            if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                e.preventDefault();
-                this.runQuery();
-            }
-        });
-        // F5 is SSMS's own "Execute" shortcut - matched here regardless of which
-        // widget inside the Query tab has focus (editor, grid, max rows...), the
-        // same reach F5 has in SSMS. Scoped to the Query tab being active so it
-        // doesn't fire while the user is on Explorer.
-        // Capture phase on window, and stopPropagation(): VS Code forwards the
-        // webview's key events to the workbench, where F5 is bound to "Select
-        // debugger" - so without stopping the event here, running a query also
-        // pops that picker up in the middle of the screen.
-        window.addEventListener('keydown', (e) => {
-            if (e.key !== 'F5' || appState.activeTab !== 'query') return;
-            e.preventDefault();
-            e.stopPropagation();
-            this.runQuery();
-        }, true);
+        // No key is handled here: F5, Ctrl+Enter and the others are commands of VS
+        // Code, see KeyboardShortcuts.
         // Ctrl+Click on an object name still jumps straight to its definition in
         // the Explorer; double-click opens a small menu instead (find it across
         // the whole instance, or jump to the Explorer the same way Ctrl+Click does).
@@ -554,13 +535,17 @@ class QueryManager {
         return { query: selected.trim(), offset: linesAbove + QueryManager.leadingBlankLines(selected), isSelection: true };
     }
 
-    // The single entry point for the Run button, Ctrl+Enter and F5. Whether
+    // The single entry point for the Run button and its shortcuts. Whether
     // this also captures the actual execution plan (SET STATISTICS XML, an
     // extra plan recordset per statement) depends only on the toggle - same
     // model as SSMS's Ctrl+M, instead of a separate "run with plan" action.
-    runQuery() {
+    // own: a query that is not the text of the editor (a query shortcut). It runs as
+    // it is, and its line numbers lead nowhere in the editor (offset null).
+    runQuery(own = null) {
         const database = this.targetDatabase();
-        const { query, offset, isSelection } = this.runSource();
+        const { query, offset, isSelection } = own === null ? this.runSource() : { query: own, offset: null, isSelection: false };
+        const withPlan = this.includeActualPlan && own === null;
+        const sqlcmdMode = this.sqlcmdMode && own === null;
 
         if (this.isRunning) return;
         if (!database) {
@@ -575,15 +560,17 @@ class QueryManager {
         const tabId = this._activeTabKey();
         Object.assign(this._runState(tabId), { lineOffset: offset, used: true });
         this.setRunning(true);
-        this.setStatus((this.includeActualPlan ? 'Running with actual execution plan' : 'Running') + (this.sqlcmdMode ? ' in SQLCMD mode' : '') + (isSelection ? ' (selection)...' : '...'), '');
+        this.toggleResults(true);
+        this.setStatus(own !== null ? `Running ${own.length > 80 ? `${own.slice(0, 80)}…` : own}`
+            : (withPlan ? 'Running with actual execution plan' : 'Running') + (sqlcmdMode ? ' in SQLCMD mode' : '') + (isSelection ? ' (selection)...' : '...'), '');
         this.setResultsHtml('<p class="placeholder-text">Running query...</p>');
 
         vscode.postMessage({
-            command: this.includeActualPlan ? 'getActualPlan' : 'executeQuery',
+            command: withPlan ? 'getActualPlan' : 'executeQuery',
             database,
             query,
             maxRows: Number(this.maxRowsSelect.value),
-            sqlcmdMode: this.sqlcmdMode,
+            sqlcmdMode,
             filePath: this._activeFilePath(),
             tabId
         });
@@ -591,10 +578,73 @@ class QueryManager {
 
     toggleIncludeActualPlan() {
         this.includeActualPlan = !this.includeActualPlan;
+        this.showPlanToggle();
+        // The key can be pressed with the button out of sight.
+        if (!this.isRunning) this.setStatus(`Actual execution plan: ${this.includeActualPlan ? 'included in the next runs' : 'off'}.`, '');
+    }
+
+    showPlanToggle() {
         this.includeActualPlanToggle.classList.toggle('active', this.includeActualPlan);
-        this.includeActualPlanToggle.title = this.includeActualPlan
-            ? 'Include Actual Execution Plan: ON - Run Query (F5 / Ctrl+Enter) also captures the real plan'
-            : 'Include Actual Execution Plan - when on, Run Query (F5 / Ctrl+Enter) also captures the real plan';
+        this.includeActualPlanToggle.title = KeyboardShortcuts.withKeys(this.includeActualPlan
+            ? 'Include Actual Execution Plan: ON{query.actualPlan} - Run Query also captures the real plan'
+            : 'Include Actual Execution Plan{query.actualPlan} - when on, Run Query also captures the real plan');
+    }
+
+    // === Shortcuts of the editor and of the results ===
+
+    // A query shortcut (Alt+F1...): on the selection, or on the object under the caret
+    // for the sp_help family. The text of the editor stays as it is.
+    runQueryShortcut(sql) {
+        let on = this.getSelectedText();
+        if (on === null && KeyboardShortcuts.wantsObject(sql)) {
+            const object = this._resolveObjectUnderCaret();
+            if (object) on = [object.database, object.schema || (object.database ? 'dbo' : null), object.name].filter(Boolean).map(part => (/^[A-Za-z_][\w$#@]*$/.test(part) ? part : `[${part}]`)).join('.');
+        }
+        this.runQuery(KeyboardShortcuts.queryShortcutSql(sql, on));
+    }
+
+    // comment, uncomment, uppercase, lowercase, goToLine: see webview-build/sqlEditor.js.
+    editText(name) {
+        if (typeof this.input.editText === 'function') this.input.editText(name);
+    }
+
+    // Shows or hides the results; the editor takes the room. A run shows them again.
+    toggleResults(visible = this.resultsHidden) {
+        this.resultsHidden = !visible;
+        this.input.closest('.query-section').classList.toggle('results-hidden', !visible);
+    }
+
+    // From the editor to the results, and back.
+    switchPane() {
+        const results = this.resultsContainer.querySelector('.result-scroll');
+        if (this.resultsContainer.contains(document.activeElement) || !results) { this.input.focus(); return; }
+        this.toggleResults(true);
+        results.tabIndex = -1;
+        results.focus();
+    }
+
+    // The objects are read again: what was created elsewhere is suggested.
+    refreshAutocomplete() {
+        this.autocomplete.onConnected();
+        if (appState.currentDatabase) vscode.postMessage({ command: 'getObjects', database: appState.currentDatabase });
+        this.setStatus('Autocompletion refreshed.', '');
+    }
+
+    // The syntax check asked for, whether the check while typing is on or not.
+    parseQuery() {
+        if (this.isRunning) return;
+        if (!(this.input.value || '').trim()) { this.setStatus('Enter a query first.', 'error'); return; }
+        this.setStatus('Checking the syntax...', '');
+        this.requestSyntaxCheck(true, true);
+    }
+
+    _onParsed({ diagnostics = [], unavailable, message }) {
+        const count = diagnostics.length;
+        if (unavailable) this.setStatus(`The syntax could not be checked${message ? `: ${message}` : ''}.`, 'error');
+        else if (count === 0) this.setStatus('No syntax error.', 'success');
+        else this.setStatus(`${count} syntax error${count === 1 ? '' : 's'} - line ${diagnostics[0].line}: ${diagnostics[0].message}`, 'error');
+        // The check while typing is off: its marks go with the next change of the text.
+        this._parsedMarks = count > 0 && !this.syntaxEnabled;
     }
 
     toggleSqlcmdMode() {
@@ -631,6 +681,7 @@ class QueryManager {
         const tabId = this._activeTabKey();
         Object.assign(this._runState(tabId), { lineOffset: offset, used: true });
         this.setRunning(true, false);
+        this.toggleResults(true);
         this.setStatus('Generating estimated plan...', '');
         this.setResultsHtml('<p class="placeholder-text">Generating estimated plan...</p>');
 
@@ -666,24 +717,28 @@ class QueryManager {
     }
 
     scheduleSyntaxCheck(force = false) {
+        if (this._parsedMarks) { this._parsedMarks = false; this.input.setDiagnostics([]); }
         if (!this.syntaxEnabled) return;
         clearTimeout(this._syntaxTimer);
         this._syntaxTimer = setTimeout(() => this.requestSyntaxCheck(force), QueryManager.SYNTAX_CHECK_DELAY_MS);
     }
 
-    requestSyntaxCheck(force) {
-        if (!this.syntaxEnabled || typeof this.input.setDiagnostics !== 'function') return;
+    // asked: by the user (parseQuery), who gets the answer in the status line.
+    requestSyntaxCheck(force, asked = false) {
+        if (!(this.syntaxEnabled || asked) || typeof this.input.setDiagnostics !== 'function') return;
         const text = this.input.value;
         if (!text.trim()) { this.clearSyntaxDiagnostics(); return; }
         if (!force && text === this._syntaxText) return;
         this._syntaxText = text;
         this._syntaxId = (this._syntaxId || 0) + 1;
-        vscode.postMessage({ command: 'checkSyntax', requestId: this._syntaxId, text });
+        this._syntaxAsked = asked;
+        vscode.postMessage({ command: 'checkSyntax', requestId: this._syntaxId, text, asked });
     }
 
     onSyntaxResult(message) {
         // The answer of an older text, or for a text that has changed since: a newer check follows.
         if (message.requestId !== this._syntaxId || this.input.value !== this._syntaxText) return;
+        if (this._syntaxAsked) this._onParsed(message);
         if (message.unavailable) {
             // No connection for the check right now: what is shown stays, and the
             // text is asked again once the extension has had its pause.

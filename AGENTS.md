@@ -168,6 +168,20 @@ it is opened. A new query on a given database always goes through
 The lists under the Query and Explorer tabs are one component,
 `webview/openTabsMenu.js`: a change made for one is made for both.
 
+### The keyboard shortcuts
+
+The page handles no shortcut itself (only keys inside a widget: arrows, Enter, Escape).
+VS Code gets every key, finds the command in `contributes.keybindings` (or in what the
+user made of it), and `panels/KeyboardController.js` sends it to the page that has the
+focus (`runShortcut`), where `webview/keyboardShortcuts.js` carries it out. A
+`keydown` listener added for a shortcut would run it twice, and the user could not
+change its key. A new shortcut is: a command, a keybinding and a palette entry in
+`package.json`, an action and a line of the help in `keyboardShortcuts.js`
+(`test/keyboardShortcuts.test.js` checks that they agree). Every `when` starts with
+`sqlwayfarer.focus`, so that nothing is taken from VS Code elsewhere; the keys of SSMS
+add the test of the profile. A tooltip never spells a key: it goes in `SHORTCUT_TITLES`,
+which shows the one in use.
+
 ### The table designer
 
 `webview/tableDesigner.js` holds a draft and sends the whole of it

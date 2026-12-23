@@ -298,7 +298,9 @@ class QueryResultsMethods {
 
     goToErrorLine(reportedLine) {
         if (typeof this.input.goToLine !== 'function') return;
-        this.input.goToLine(Number(reportedLine) + this._runState().lineOffset);
+        const { lineOffset } = this._runState();
+        if (lineOffset === null) return; // the error is in a query shortcut, not in the editor
+        this.input.goToLine(Number(reportedLine) + lineOffset);
     }
 
     onQueryError(message) { this._onRunAnswer(message, () => this._showQueryError(message)); }
