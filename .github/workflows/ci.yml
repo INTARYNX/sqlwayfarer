@@ -133,10 +133,13 @@ jobs:
             dist/webview/vendor/viz.js \
             dist/webview/vendor/viz.full.render.js \
             dist/webview/vendor/elk.bundled.js \
-            dist/webview/vendor/html-query-plan/qp.min.js \
             dist/webview/vendor/html-query-plan/qp.css \
+            dist/webview/vendor/html-query-plan/qp_icons.png \
             webview/index.html \
             webview/main.js \
+            webview/planDiagram.js \
+            claude/bridge.js \
+            examples/adventureworks-sales.domain.json \
             webview/styles.css \
             helper/SqlWayfarerSspi.exe \
             helper/SqlWayfarerSspi.exe.sha256 \
