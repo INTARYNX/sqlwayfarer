@@ -4,6 +4,23 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.41] - 2026-12-23
+
+### Added
+
+- **Business domains, an experiment that is off by default** (`sqlwayfarer.experimental.domains`).
+  - A domain is a file that says what is known of a subject: its tables, their links, the traps to avoid with the code that proves them, and ready-made queries. It can be exported and shared.
+  - The Domains tab draws its map, and the query editor underlines what a domain warns about. An example on AdventureWorks is included.
+  - Claude Code can write a domain, or a small schema of the tables you choose. It only reaches the databases you allow, minus the objects you hide, and reads their structure and their code, never the rows. What it reads is sent to Anthropic; until you connect it, nothing is sent.
+
+### Changed
+
+- **The diagram of a large execution plan opens faster.**
+
+### Fixed
+
+- **The diagram of an execution plan keeps working in the coming versions of VS Code.** It relied on XSLT, which Chromium is removing.
+
 ## [0.99.40] - 2026-12-23
 
 ### Changed
