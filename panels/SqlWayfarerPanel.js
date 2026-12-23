@@ -49,12 +49,21 @@ const QueryFileHandlers = require('./handlers/QueryFileHandlers');
 const ExportHandlers = require('./handlers/ExportHandlers');
 const ScriptHandlers = require('./handlers/ScriptHandlers');
 const ManagementHandlers = require('./handlers/ManagementHandlers');
+const { pickServerPath, LOCAL } = require('./handlers/serverFilePicker');
 const AgentHandlers = require('./handlers/AgentHandlers');
 const DataBrowserHandlers = require('./handlers/DataBrowserHandlers');
 const { createDataBrowserImportFileUi } = require('./handlers/dataBrowserImportUi');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
+
+// The list of the server file picker (panels/handlers/serverFilePicker.js).
+const serverPickerUi = {
+    pick: (items, { title, placeholder }) => vscode.window.showQuickPick(
+        items.map(item => (item.separator ? { label: item.label, kind: vscode.QuickPickItemKind.Separator } : item)),
+        { title, placeHolder: placeholder, matchOnDescription: true, matchOnDetail: true, ignoreFocusOut: true }
+    )
+};
 
 class SqlWayfarerPanel {
     // connectionStorage: the extension-wide one (the connections are managed
@@ -292,9 +301,26 @@ class SqlWayfarerPanel {
         return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName);
     }
 
-    // Native file picker for a Management parameter (backup path, restore
-    // file, MDF/LDF...). The chosen path goes back to the field, still editable.
+    // File picker for a Management parameter (backup path, restore file, MDF/LDF...). A file or a
+    // folder that exists is chosen among the ones of the server; the dialog of this computer names
+    // a new file. The chosen path goes back to the field, still editable.
     async _pickManagementFile(message) {
+        const answer = path => this.post({
+            command: 'managementPickedFile',
+            requestId: message.requestId,
+            action: message.action,
+            param: message.param,
+            path
+        });
+        if (message.mode !== 'save') {
+            try {
+                const picked = await pickServerPath(serverPickerUi, (database, sql, params) => this._management.rows(database, sql, params), message);
+                if (picked !== LOCAL) return answer(picked);
+            } catch (error) {
+                vscode.window.showErrorMessage(`The files of the server could not be read: ${error.message}`);
+                return answer(null);
+            }
+        }
         const defaultUri = message.defaultPath ? vscode.Uri.file(message.defaultPath) : undefined;
         const filters = message.filters && typeof message.filters === 'object' ? message.filters : undefined;
         const options = {
@@ -311,16 +337,10 @@ class SqlWayfarerPanel {
             } else {
                 uri = await vscode.window.showOpenDialog({ ...options, canSelectFiles: true, canSelectFolders: false, canSelectMany: false });
             }
-        } catch {
-            uri = null;
+        } catch (error) {
+            vscode.window.showErrorMessage(`The file dialog could not be opened: ${error.message}`);
         }
-        this.post({
-            command: 'managementPickedFile',
-            requestId: message.requestId,
-            action: message.action,
-            param: message.param,
-            path: uri ? uri.fsPath : null
-        });
+        answer(uri ? uri.fsPath : null);
     }
 
     post(message) {

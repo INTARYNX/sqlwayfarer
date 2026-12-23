@@ -449,7 +449,7 @@ class ManagementManager {
         this.el.catalog.addEventListener('click', event => {
             const browse = event.target.closest('.mgmt-browse-btn');
             if (browse) {
-                this.pickFile(browse.dataset.action, browse.dataset.param);
+                this.pickFile(browse.dataset.action, browse.dataset.browseParam);
                 return;
             }
             const button = event.target.closest('.mgmt-run-btn');
@@ -472,6 +472,11 @@ class ManagementManager {
         });
         this.el.catalog.addEventListener('input', event => this.onParamChanged(event));
         this.el.catalog.addEventListener('change', event => this.onParamChanged(event));
+        // The browser goes back to the start of a path when its field is left: the file is at its end.
+        this.el.catalog.addEventListener('focusout', event => {
+            const field = event.target.closest('input[data-mask="path"]');
+            if (field) setTimeout(() => this.showPathEnd(field), 0);
+        });
         this.el.catalog.addEventListener('keydown', event => {
             const head = event.target.closest('.mgmt-action-head');
             if (head && (event.key === 'Enter' || event.key === ' ')) {
@@ -806,10 +811,10 @@ class ManagementManager {
             browse.type = 'button';
             browse.className = 'mgmt-browse-btn';
             browse.dataset.action = action.id;
-            browse.dataset.param = param.name;
+            browse.dataset.browseParam = param.name;
             browse.textContent = 'Browse...';
             browse.title = (def.file.mode === 'save' ? 'Choose where to save' : (def.file.mode === 'folder' ? 'Choose a folder' : 'Choose a file'))
-                + ' - on this computer: when the server is another one, type the path it sees';
+                + (def.file.mode === 'save' ? ' - on this computer: when the server is another one, type the path it sees' : ' on the server');
             group.appendChild(field);
             group.appendChild(browse);
             host.appendChild(group);

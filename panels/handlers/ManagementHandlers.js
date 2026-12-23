@@ -347,6 +347,11 @@ class ManagementHandlers {
         }
     }
 
+    // For the file picker of the panel, which reads the folders of the server.
+    rows(database, sql, params) {
+        return this._rows(database, sql, params);
+    }
+
     // What the scripts of database/management read the server with.
     _reader() {
         return {
