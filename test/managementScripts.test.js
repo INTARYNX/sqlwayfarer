@@ -63,7 +63,10 @@ suite('Management scripts: helpers and server actions', () => {
 	test('B4/B5/B6 backups name the database and the file, B6 warns on SIMPLE', () => {
 		const full = buildManagementScript('B4', 'Demo', { path: 'C:\\Backups\\Demo.bak' });
 		assert.ok(full.startsWith('BACKUP DATABASE [Demo] TO DISK = N\'C:\\Backups\\Demo.bak\'\nWITH INIT, COMPRESSION, CHECKSUM, STATS = 10'));
-		assert.ok(full.includes('-- , COPY_ONLY'));
+		assert.ok(!full.includes('COPY_ONLY'));
+		assert.ok(buildManagementScript('B4', 'Demo', { path: 'C:\\Demo.bak', copyOnly: 'YES' }).includes('WITH COPY_ONLY, INIT'));
+		assert.ok(buildManagementScript('B4', 'Demo', { path: 'C:\\a.b\\Demo.bak', files: '2' }).includes("DISK = N'C:\\a.b\\Demo_1of2.bak',\n   DISK = N'C:\\a.b\\Demo_2of2.bak'"));
+		assert.ok(buildManagementScript('B6', 'Demo', { path: 'C:\\Demo.trn' }).includes('WITH NOINIT,'), 'a log backup never replaces another');
 		assert.ok(full.trimEnd().endsWith(';'));
 		const diff = buildManagementScript('B5', 'Demo', { path: 'C:\\Backups\\Demo.bak' });
 		assert.ok(diff.includes('WITH DIFFERENTIAL, INIT, COMPRESSION, CHECKSUM, STATS = 10;'));

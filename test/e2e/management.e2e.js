@@ -1,4 +1,5 @@
 const { loadPlaywright, openPage, checker, unfolding } = require('./harness');
+const { MANAGEMENT_GROUPS } = require('../../webview/managementCatalog');
 
 const playwright = loadPlaywright();
 
@@ -73,6 +74,9 @@ const B16_REPORT = {
 	sql: "DECLARE @since datetime = DATEADD(MINUTE, -60, GETDATE());\nSELECT 1;"
 };
 
+// The page shows every action of the catalogue, and only them.
+const ACTIONS = MANAGEMENT_GROUPS.flatMap(group => group.actions).length;
+
 suite('e2e: the Management tab', function () {
 	this.timeout(120000);
 	let browser;
@@ -139,7 +143,7 @@ suite('e2e: the Management tab', function () {
 			await p.click('[data-tab=management]');
 			check(await p.isVisible('#managementTab') && !(await p.isVisible('#queryTab')), theme + ': the Management tab opens');
 			check((await p.locator('#managementCatalog .mgmt-group').count()) === 9, theme + ': nine groups of the inventory');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 126, theme + ': 126 actions');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === ACTIONS, theme + ': ' + ACTIONS + ' actions');
 			check((await p.locator('#managementDatabase').textContent()).includes('Demo'), theme + ': the selected database is shown');
 			const notice = await p.locator('.management-notice').textContent();
 			check(notice.includes('read-only') && notice.includes('nothing is executed'), theme + ': the notice says nothing runs from here');
@@ -152,12 +156,12 @@ suite('e2e: the Management tab', function () {
 			await p.fill('#managementFilter', 'backup');
 			await p.waitForTimeout(80);
 			const filtered = await p.locator('#managementCatalog .mgmt-action:not([hidden])').count();
-			check(filtered > 0 && filtered < 126, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check(filtered > 0 && filtered < ACTIONS, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('.mgmt-action[data-action=B4]:visible').count()) === 1, theme + ': B4 matches "backup"');
 			check((await p.locator('.mgmt-action[data-action=S1]:visible').count()) === 0, theme + ': S1 is filtered out');
 			await p.fill('#managementFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('#managementCatalog .mgmt-action:not([hidden])').count()) === 126, theme + ': clearing the filter shows every action again');
+			check((await p.locator('#managementCatalog .mgmt-action:not([hidden])').count()) === ACTIONS, theme + ': clearing the filter shows every action again');
 
 			// S4 report
 			await clear();
@@ -683,7 +687,7 @@ suite('e2e: the Management tab', function () {
 			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
 			check((await p.locator('.mgmt-group[data-group=backup] .mgmt-action[data-action=B4]').count()) === 1, theme + ': by category: B4 is under Backup & restore');
 			check((await p.locator('.mgmt-group[data-group=config] .mgmt-action[data-action=S6]').count()) === 1, theme + ': by category: S6 is under Configuration');
-			check((await p.locator('#managementCatalog .mgmt-action').count()) === 126, theme + ': by category: every action is there once (126)');
+			check((await p.locator('#managementCatalog .mgmt-action').count()) === ACTIONS, theme + ': by category: every action is there once');
 			check((await p.locator('.mgmt-action[data-action=B4] .mgmt-origin').textContent()).includes('Database'), theme + ': by category: an action says which object it belongs to');
 			check((await p.inputValue('.mgmt-action[data-action=B4] [data-param=path]')) === 'D:\\Keep\\Demo.bak', theme + ': what was typed in a field survives the change of view');
 
@@ -700,7 +704,7 @@ suite('e2e: the Management tab', function () {
 			check(Number(badge) === (await p.locator('.mgmt-group[data-group=script] .mgmt-action:not([hidden])').count()), theme + ': the count of a group follows what is shown (' + badge + ')');
 			await p.click('.mgmt-segment-btn[data-group=category]');
 			const scriptCategories = await titles();
-			check(!scriptCategories.includes('Monitoring & performance') && scriptCategories.includes('Backup & restore'), theme + ': the kind filter holds in another view: no script under Monitoring');
+			check(scriptCategories.includes('Backup & restore') && (await p.locator('#managementCatalog .mgmt-action[data-kind=report]:not([hidden])').count()) === 0, theme + ': the kind filter holds in another view: no report is shown');
 			await p.selectOption('#managementKindFilter', 'report');
 			const reportCategories = await titles();
 			check(reportCategories.includes('Monitoring & performance') && reportCategories.includes('Maintenance'), theme + ': Show: Reports keeps Maintenance, which has the fragmentation report');
@@ -756,11 +760,11 @@ suite('e2e: the Management tab', function () {
 		const check = checker();
 		const p = await connected();
 		for (const [id, name, expected] of [
-			['B4', 'path', 'C:\\Backups\\Demo_full.bak'], ['B5', 'path', 'C:\\Backups\\Demo_diff.bak'], ['B6', 'path', 'C:\\Backups\\Demo_log.trn'],
+			['B4', 'path', 'C:\\Backups\\Demo_full.bak'], ['B5', 'path', 'C:\\Backups\\Demo_diff.bak'], ['B6', 'path', /^C:\\Backups\\Demo_log_\d{14}\.trn$/],
 			['B7', 'path', 'C:\\Backups\\'], ['B9', 'path', 'C:\\Backups\\'], ['B21', 'folder', 'C:\\Backups'], ['B26', 'path', 'C:\\Data\\Demo_2.ndf'], ['B15', 'mdfPath', 'C:\\Data\\']
 		]) {
 			await unfold(p, id);
-			check(await p.path(id, name) === expected, `${id}.${name}: ${expected} (${await p.path(id, name)})`);
+			check((expected instanceof RegExp ? expected.test(await p.path(id, name)) : await p.path(id, name) === expected), `${id}.${name}: ${expected} (${await p.path(id, name)})`);
 		}
 		// The name of the restored files follows the target.
 		await unfold(p, 'B8');

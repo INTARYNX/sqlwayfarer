@@ -16,6 +16,7 @@ const { LiveTab, liveStorage, rowsOf } = require('./support/liveTabs');
 const LIVE_CONFIG = process.env.SQLWAYFARER_TEST_SQL;
 const DB = 'WayfarerMgmt';
 const COPY = 'WayfarerMgmt_copy';
+const FILES = 'WayfarerMgmtFiles';
 const LOGIN = 'WayfarerMgmtLogin';
 const TABLE = 'dbo.Orders';
 const PASSWORD = 'Wayfarer-2026-xY!';
@@ -39,8 +40,11 @@ suite('live SQL Server: the Management tab', function () {
 		files.push(result);
 		return result;
 	};
+	// The name holds the time it is proposed at: the same one is kept for the whole suite.
+	let log = null;
+	const logFile = () => (log = log || proposed('B6', 'path'));
 	const cleanup = async () => {
-		for (const name of [DB, COPY, `${COPY}2`, `${DB}_new`]) await drop(name);
+		for (const name of [DB, COPY, `${COPY}2`, `${DB}_new`, FILES]) await drop(name);
 		await tab.query(`IF EXISTS (SELECT 1 FROM sys.servers WHERE name = '${DB}Link') EXEC sp_dropserver '${DB}Link', 'droplogins';
 			IF SUSER_ID('${LOGIN}') IS NOT NULL DROP LOGIN ${LOGIN}`);
 	};
@@ -93,10 +97,48 @@ suite('live SQL Server: the Management tab', function () {
 		const full = proposed('B4', 'path');
 		await tab.run('B4', { path: full }, DB);
 		await tab.run('B5', { path: proposed('B5', 'path') }, DB);
-		await tab.run('B6', { path: proposed('B6', 'path') }, DB);
+		await tab.run('B6', { path: logFile() }, DB);
 		const report = await tab.report('B9', { path: full, verify: 'YES' });
 		assert.strictEqual(rowsOf(report, 'Files').length, 2);
 		assert.strictEqual((await tab.report('B11', {}, DB)).sections[0].rows.length, 3);
+	});
+
+	test('a second log backup is added to the file of the first, never written over it', async () => {
+		await tab.run('B6', { path: logFile(), verify: 'YES' }, DB);
+		assert.deepStrictEqual((await tab.query(`RESTORE HEADERONLY FROM DISK = N'${logFile()}'`)).map(row => row.Position), [1, 2]);
+	});
+
+	test('a backup is split over several files, copy-only and verified', async () => {
+		const path = proposed('B4', 'path').replace('_full', '_split');
+		for (const part of [1, 2]) files.push(path.replace('.bak', `_${part}of2.bak`));
+		await tab.run('B4', { path, files: '2', copyOnly: 'YES', verify: 'YES' }, DB);
+		assert.strictEqual(await one(`SELECT TOP (1) is_copy_only FROM msdb.dbo.backupset WHERE database_name = '${DB}' ORDER BY backup_set_id DESC`), true);
+		await tab.query(`EXEC msdb.dbo.sp_delete_database_backuphistory '${DB}'`);
+		for (const [id, file] of [['B4', proposed('B4', 'path')], ['B5', proposed('B5', 'path')], ['B6', logFile()]]) await tab.run(id, { path: file, existing: 'OVERWRITE' }, DB);
+	});
+
+	test('a database of several filegroups is scripted, backed up, restored beside and attached with all its files', async () => {
+		await tab.query(`CREATE DATABASE [${FILES}]; ALTER DATABASE [${FILES}] ADD FILEGROUP [Second]`);
+		await tab.run('B26', { logicalName: 'SecondFile', fileGroup: 'Second', path: proposed('B26', 'path', { kind: 'DATA' }, FILES), sizeMb: '8' }, FILES);
+		await tab.query(`ALTER DATABASE [${FILES}] MODIFY FILEGROUP [Second] DEFAULT`);
+		const path = proposed('B4', 'path', {}, FILES);
+		await tab.run('B4', { path }, FILES);
+		const values = { target: COPY, path, logicalData: FILES, logicalLog: `${FILES}_log` };
+		values.dataPath = proposed('B8', 'dataPath', values);
+		values.logPath = proposed('B8', 'logPath', values);
+		await tab.run('B8', values);
+		const files = async type => (await tab.query(`SELECT physical_name FROM sys.master_files WHERE database_id = DB_ID('${COPY}') AND type = ${type} ORDER BY file_id`)).map(row => row.physical_name);
+		const [mdfPath, second] = await files(0);
+		const [ldfPath] = await files(1);
+		await tab.run('B14', {}, COPY);
+		await tab.run('B15', { databaseName: COPY, mdfPath, ldfPath, otherFiles: second });
+		assert.strictEqual((await files(0)).length, 2);
+		await drop(COPY);
+		const create = (await tab.script('B20', {}, FILES)).text;
+		await drop(FILES);
+		await tab.execute(create);
+		assert.strictEqual(await one("SELECT COUNT(*) FROM sys.database_files f JOIN sys.filegroups g ON g.data_space_id = f.data_space_id WHERE g.name = 'Second' AND g.is_default = 1", FILES), 1);
+		await drop(FILES);
 	});
 
 	test('the restore plans of the folder and of the history are scripts that restore', async () => {
@@ -116,7 +158,7 @@ suite('live SQL Server: the Management tab', function () {
 		values.dataPath = proposed('B8', 'dataPath', values);
 		values.logPath = proposed('B8', 'logPath', values);
 		await tab.run('B8', values);
-		await tab.run('B10', { target: COPY, path: proposed('B6', 'path'), stopAt: '2030-01-01T00:00:00', recovery: 'STANDBY', standbyFile: proposed('B10', 'standbyFile') });
+		await tab.run('B10', { target: COPY, path: logFile(), stopAt: '2030-01-01T00:00:00', recovery: 'STANDBY', standbyFile: proposed('B10', 'standbyFile') });
 		assert.strictEqual(await one(`SELECT is_in_standby FROM sys.databases WHERE name = '${COPY}'`), true);
 		await drop(COPY);
 		await tab.run('B8', { ...values, recovery: 'RECOVERY' });
@@ -131,6 +173,7 @@ suite('live SQL Server: the Management tab', function () {
 		await tab.run('B13', { mode: 'ONLINE' }, COPY);
 		await tab.run('B12', { mode: 'RESTRICTED_USER' }, COPY);
 		await tab.run('B12', { mode: 'SINGLE_USER' }, COPY);
+		await tab.run('B12', { mode: 'MULTI_USER' }, COPY);
 		const file = type => one(`SELECT physical_name FROM sys.master_files WHERE database_id = DB_ID('${COPY}') AND type = ${type}`);
 		const mdfPath = await file(0);
 		const ldfPath = await file(1);
@@ -148,11 +191,13 @@ suite('live SQL Server: the Management tab', function () {
 		const cases = params.find(p => p.name === 'value').variants.cases;
 		const options = params.find(p => p.name === 'option').options;
 		assert.deepStrictEqual(Object.keys(cases).sort(), plain(options).sort());
+		await tab.query(`ALTER DATABASE [${DB}] SET QUERY_STORE = ON`); // what AUTOMATIC_TUNING needs
 		for (const option of plain(optionsFor(options, tab.engine))) {
 			// What the form offers on this version is what this version accepts.
 			const values = plain(optionsFor(cases[option].options, tab.engine));
 			for (const value of [...values, cases[option].value || values[0]]) await tab.run('B2', { option, value }, DB);
 		}
+		await tab.run('B2', { option: 'AUTO_CLOSE', value: 'OFF', termination: 'ROLLBACK_IMMEDIATE' }, DB);
 		assert.strictEqual(await one(`SELECT CAST(compatibility_level AS int) FROM sys.databases WHERE name = '${DB}'`), tab.engine.version * 10, 'the level proposed first is the one of the server');
 	});
 
@@ -166,6 +211,9 @@ suite('live SQL Server: the Management tab', function () {
 		await tab.run('M9', { logicalName: 'Extra2', targetSizeMb: '8' }, DB);
 		await tab.run('M9', { logicalName: 'Extra2' }, DB);
 		await tab.run('M8', { targetPercent: '10' }, DB);
+		await tab.run('M8', { mode: 'TRUNCATEONLY' }, DB);
+		await tab.run('M8', { mode: 'NOTRUNCATE' }, DB);
+		for (const given of [{ mode: 'TRUNCATEONLY' }, { mode: 'STEPS', targetSizeMb: '4', stepMb: '2' }, { mode: 'EMPTYFILE' }]) await tab.run('M9', { logicalName: 'Extra2', ...given }, DB);
 		await tab.run('B28', { logicalName: 'Extra2' }, DB, text => text.replace('-- DBCC', 'DBCC'));
 		await tab.report('B3', {}, DB);
 	});
@@ -178,6 +226,8 @@ suite('live SQL Server: the Management tab', function () {
 		await drop(`${DB}_new`);
 		await tab.run('B18', { login: 'sa' }, DB);
 		await tab.run('B23', {}, DB);
+		if (tab.engine.version >= 15) await tab.run('B23', { captureMode: 'CUSTOM' }, DB);
+		await tab.run('B23', { mode: 'READ_ONLY' }, DB);
 		await tab.report('B22', {}, DB);
 		await tab.check('B24', { queryId: '1', planId: '1' }, DB);
 		await tab.run('B23', { mode: 'CLEAR' }, DB);
@@ -221,14 +271,24 @@ suite('live SQL Server: the Management tab', function () {
 		const create = await tab.script('I5', index, DB);
 		await tab.run('I6', index, DB);
 		await tab.execute(create.text, DB);
+		await tab.query(`USE [${DB}]; CREATE TABLE dbo.Keyed (Id int CONSTRAINT PK_Keyed PRIMARY KEY, Code int CONSTRAINT UQ_Keyed UNIQUE); USE [master]`);
+		for (const indexName of ['PK_Keyed', 'UQ_Keyed']) await tab.run('I6', { tableName: 'dbo.Keyed', indexName }, DB);
+		await tab.query(`DROP TABLE [${DB}].dbo.Keyed`);
 		for (const mode of ['DISABLE', 'ENABLE']) await tab.run('I7', { ...index, mode }, DB);
 		for (const given of [{}, { tableName: TABLE }, index]) await tab.run('M1', given, DB);
 		for (const given of [{ tableName: TABLE }, index]) await tab.run('M2', given, DB);
 		for (const given of [{}, { tableName: TABLE, mode: 'SAMPLE', samplePercent: '20' }, { tableName: TABLE, statisticName: 'PK_Orders' }]) await tab.run('M3', given, DB);
-		await tab.run('M4', {}, DB);
+		await tab.run('M1', { ...index, online: 'YES', waitMinutes: '1', maxdop: '2' }, DB);
+		if (tab.engine.version >= 14) await tab.run('M1', { ...index, online: 'YES', resumable: 'YES' }, DB);
+		await tab.check('M1', { ...index, partition: '1' }, DB);
+		await tab.run('M3', { tableName: TABLE, mode: 'RESAMPLE' }, DB);
+		await tab.run('M3', { tableName: TABLE, mode: 'SAMPLE', persist: 'YES' }, DB);
+		for (const check of ['FULL', 'PHYSICAL_ONLY', 'DATA_PURITY', 'EXTENDED_LOGICAL_CHECKS', 'NOINDEX', 'ESTIMATEONLY']) await tab.run('M4', { check, maxdop: '2' }, DB);
+		await tab.check('M4', { tablock: 'YES' }, DB);
 		await tab.run('M5', { tableName: TABLE }, DB);
 		await tab.run('M6', {}, DB);
 		await tab.check('M7');
+		await tab.check('M7', { scope: 'PLAN', handle: '0x06000100' });
 		if (await one("SELECT SERVERPROPERTY('IsFullTextInstalled')") === 1) {
 			await tab.run('I12', { tableName: 'dbo.Customers', catalogName: 'FT' }, DB);
 			await tab.run('I12', { tableName: 'dbo.Customers', mode: 'DROP' }, DB);
@@ -241,12 +301,28 @@ suite('live SQL Server: the Management tab', function () {
 		await tab.check('SEC2', { loginName: 'DOMAIN\\someone', authType: 'WINDOWS' });
 		for (const mode of ['DISABLE', 'ENABLE', 'CHECK_POLICY_OFF', 'CHECK_POLICY_ON', 'CHANGE_PASSWORD']) await tab.run('SEC3', { loginName: LOGIN, mode }, null, password);
 		await tab.run('SEC3', { loginName: LOGIN, mode: 'DEFAULT_DATABASE', value: DB });
+		for (const mode of ['EXPIRATION_ON', 'EXPIRATION_OFF', 'UNLOCK', 'MUST_CHANGE']) await tab.run('SEC3', { loginName: LOGIN, mode }, null, text => password(text).replace(PASSWORD, PASSWORD + mode));
+		await tab.run('SEC3', { loginName: LOGIN, mode: 'LANGUAGE', language: 'us_english' });
+		await tab.run('SEC3', { loginName: LOGIN, mode: 'RENAME', newName: `${LOGIN}_2` });
+		await tab.run('SEC3', { loginName: `${LOGIN}_2`, mode: 'RENAME', newName: LOGIN });
+		await tab.check('SEC2', { loginName: 'WayfarerAny', mustChange: 'YES' });
+		await tab.checkFree('SEC2', { loginName: 'WayfarerAny', authType: 'CERTIFICATE', certificate: 'Any' });
 		await tab.run('SEC12', { roleName: 'dbcreator', loginName: LOGIN });
 		await tab.run('SEC12', { mode: 'DROP', roleName: 'dbcreator', loginName: LOGIN });
 		await tab.run('SEC8', { userName: 'app_user', loginName: LOGIN }, DB);
 		await tab.run('SEC9', { roleName: 'app_role' }, DB);
 		await tab.run('SEC9', { mode: 'ADD_MEMBER', roleName: 'app_role', memberName: 'app_user' }, DB);
 		for (const state of ['GRANT', 'DENY', 'REVOKE']) await tab.run('SEC10', { state, target: TABLE, principal: 'app_user' }, DB);
+		for (const state of ['GRANT', 'DENY', 'REVOKE']) {
+			await tab.run('SEC10', { state, level: 'COLUMN', target: TABLE, columns: 'Id, [Placed]'.replace(/[[\]]/g, ''), principal: 'app_user' }, DB);
+			await tab.run('SEC10', { state, level: 'SCHEMA', permission: 'EXECUTE', target: 'dbo', principal: 'app_user' }, DB);
+			await tab.run('SEC10', { state, level: 'DATABASE', permission: 'SHOWPLAN', principal: 'app_user' }, DB);
+			await tab.run('SEC10', { state, level: 'SERVER', principal: LOGIN }, DB);
+		}
+		for (const state of ['GRANT', 'REVOKE']) await tab.run('SEC10', { state, target: TABLE, principal: 'app_user', grantOption: 'YES' }, DB);
+		await tab.run('SEC9', { mode: 'DROP_MEMBER', roleName: 'app_role', memberName: 'app_user' }, DB);
+		await tab.run('SEC8', { userName: 'app_nologin', kind: 'WITHOUT_LOGIN' }, DB);
+		await tab.check('SEC8', { userName: 'app_contained', kind: 'CONTAINED' }, DB);
 		await tab.run('SEC17', { userName: 'app_user', objectName: TABLE }, DB);
 		for (const id of ['SEC1', 'SEC5', 'SEC6', 'SEC7', 'SEC11', 'SEC14', 'SEC18', 'SEC19']) await tab.report(id, {}, DB);
 		await tab.report('SEC16', { loginName: LOGIN });
@@ -260,6 +336,7 @@ suite('live SQL Server: the Management tab', function () {
 		const login = text => password(text).replace('CREATE LOGIN [app_user]', `CREATE LOGIN [${LOGIN}]`);
 		await tab.run('SEC15', { mode: 'CREATE_LOGIN', userName: 'app_user' }, DB, login);
 		await tab.run('SEC15', { userName: 'app_user', loginName: LOGIN }, DB);
+		await tab.query(`USE [${DB}]; ALTER AUTHORIZATION ON SCHEMA::db_datareader TO app_user; ALTER ROLE app_role ADD MEMBER app_user; CREATE USER other WITHOUT LOGIN; ALTER ROLE app_role ADD MEMBER other; USE [master]`);
 		await tab.run('SEC13', { principalName: 'app_user' }, DB);
 		await tab.run('SEC13', { kind: 'ROLE', principalName: 'app_role' }, DB);
 	});

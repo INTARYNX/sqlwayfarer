@@ -16,6 +16,17 @@
 // Engine editions that rebuild an index online: Enterprise (and Developer), Azure SQL.
 const ONLINE_EDITIONS = [3, 5, 8];
 
+// What the three backups have in common. A full or a differential replaces the file of the same
+// name; a log backup is added to it.
+function BACKUP_PARAMS(existing) {
+    return [
+        { name: 'existing', label: 'If the file exists', type: 'select', value: existing, options: ['OVERWRITE', 'APPEND'] },
+        { name: 'files', label: 'Split over (files)', type: 'number', min: 1, max: 64, step: 1, value: '1' },
+        { name: 'verify', label: 'Verify after', type: 'select', value: 'NO', options: ['NO', 'YES'] },
+        { name: 'certificate', label: 'Encrypt with', type: 'select', source: 'serverCertificates', emptyLabel: '(not encrypted)' }
+    ];
+}
+
 const MANAGEMENT_GROUPS = [
     {
         id: 'server',
@@ -95,19 +106,25 @@ const MANAGEMENT_GROUPS = [
         label: 'Database',
         actions: [
             { id: 'B1', label: 'Database properties', kind: 'report', priority: 'P1', description: 'Owner, dates, state, collation, compatibility, recovery, options and files.' },
-            { id: 'B2', label: 'Database options (ALTER DATABASE SET)', kind: 'script', priority: 'P1', description: 'One option and its value, with common options in comments.', params: [
+            { id: 'B2', label: 'Database options (ALTER DATABASE SET)', kind: 'script', priority: 'P1', description: 'One option and its value, and what to do with the sessions that hold the database.', params: [
                 { name: 'option', label: 'Option', placeholder: 'RECOVERY', required: true },
-                { name: 'value', label: 'Value', placeholder: 'SIMPLE', required: true }
+                { name: 'value', label: 'Value', placeholder: 'SIMPLE', required: true },
+                { name: 'termination', label: 'Open transactions', type: 'select', value: 'WAIT', options: [{ value: 'WAIT', label: 'wait for them' }, { value: 'ROLLBACK_IMMEDIATE', label: 'roll them back' }, { value: 'NO_WAIT', label: 'give up if there are any' }] }
             ] },
             { id: 'B3', label: 'Database disk usage', kind: 'report', priority: 'P1', description: 'Per file: size, used, free, free percent and autogrowth.' },
-            { id: 'B4', notOnAzureSql: true, label: 'Full backup', kind: 'script', priority: 'P1', description: 'BACKUP DATABASE … WITH INIT, COMPRESSION (in the editions that have it), CHECKSUM, STATS = 10.', params: [
-                { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_full.bak', required: true }
+            { id: 'B4', notOnAzureSql: true, label: 'Full backup', kind: 'script', priority: 'P1', description: 'BACKUP DATABASE … WITH COMPRESSION (in the editions that have it), CHECKSUM: copy-only, on several files, encrypted, verified.', params: [
+                { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_full.bak', required: true },
+                ...BACKUP_PARAMS('OVERWRITE'),
+                { name: 'copyOnly', label: 'Copy only', type: 'select', value: 'NO', options: ['NO', 'YES'] }
             ] },
             { id: 'B5', notOnAzureSql: true, label: 'Differential backup', kind: 'script', priority: 'P2', description: 'BACKUP DATABASE … WITH DIFFERENTIAL.', params: [
-                { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_diff.bak', required: true }
+                { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_diff.bak', required: true },
+                ...BACKUP_PARAMS('OVERWRITE')
             ] },
-            { id: 'B6', notOnAzureSql: true, label: 'Transaction log backup', kind: 'script', priority: 'P2', description: 'BACKUP LOG … (warns when the recovery model is SIMPLE).', params: [
-                { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_log.trn', required: true }
+            { id: 'B6', notOnAzureSql: true, label: 'Transaction log backup', kind: 'script', priority: 'P2', description: 'BACKUP LOG … added to the file, never over the log backups it holds (a lost one breaks the restore chain). Tail of the log: the database is left restoring.', params: [
+                { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_log.trn', required: true },
+                ...BACKUP_PARAMS('APPEND'),
+                { name: 'tail', label: 'Tail of the log', type: 'select', value: 'NO', options: ['NO', 'YES'] }
             ] },
             { id: 'B7', notOnAzureSql: true, label: 'Restore database (full)', kind: 'script', priority: 'P1', description: 'RESTORE DATABASE target FROM DISK …; WITH REPLACE (overwrite) only when you choose it.', params: [
                 { name: 'target', label: 'Target database', placeholder: 'MyDb_copy', required: true },
@@ -115,7 +132,7 @@ const MANAGEMENT_GROUPS = [
                 { name: 'recovery', label: 'Recovery', type: 'select', value: 'RECOVERY', options: ['RECOVERY', 'NORECOVERY'] },
                 { name: 'replace', label: 'Replace existing', type: 'select', value: 'NO', options: ['NO', 'YES'] }
             ] },
-            { id: 'B8', notOnAzureSql: true, label: 'Restore with file moves', kind: 'script', priority: 'P1', description: 'RESTORE DATABASE … WITH MOVE for the data file (and the log file).', params: [
+            { id: 'B8', notOnAzureSql: true, label: 'Restore with file moves', kind: 'script', priority: 'P1', description: 'RESTORE DATABASE … WITH MOVE. The other files of the backup, when it holds more, are moved next to the data file.', params: [
                 { name: 'target', label: 'Target database', placeholder: 'MyDb_copy', required: true },
                 { name: 'path', label: 'Backup file', placeholder: 'D:\\Backups\\MyDb_full.bak', required: true },
                 { name: 'logicalData', label: 'Data logical name', placeholder: 'MyDb' },
@@ -132,6 +149,7 @@ const MANAGEMENT_GROUPS = [
             { id: 'B10', notOnAzureSql: true, label: 'Restore log to a point in time', kind: 'script', priority: 'P3', description: 'RESTORE LOG … WITH STOPAT.', params: [
                 { name: 'target', label: 'Target database', placeholder: 'MyDb_copy', required: true },
                 { name: 'path', label: 'Log backup', placeholder: 'D:\\Backups\\MyDb_log.trn', required: true },
+                { name: 'position', label: 'Backup in the file', type: 'number', min: 1, max: 100000, step: 1, value: '1' },
                 { name: 'stopAt', label: 'Stop at', placeholder: '2026-01-31T18:00:00', required: true },
                 { name: 'recovery', label: 'Recovery', type: 'select', value: 'RECOVERY', options: ['RECOVERY', 'NORECOVERY', 'STANDBY'] },
                 { name: 'standbyFile', label: 'Standby file', placeholder: 'D:\\Backups\\MyDb_standby.tuf' }
@@ -146,8 +164,8 @@ const MANAGEMENT_GROUPS = [
                 { name: 'recovery', label: 'Recovery', type: 'select', value: 'RECOVERY', options: ['RECOVERY', 'NORECOVERY'] },
                 { name: 'replace', label: 'Replace existing', type: 'select', value: 'NO', options: ['NO', 'YES'] }
             ] },
-            { id: 'B12', label: 'Restrict access', kind: 'script', priority: 'P2', description: 'SINGLE_USER or RESTRICTED_USER with ROLLBACK IMMEDIATE.', params: [
-                { name: 'mode', label: 'Mode', type: 'select', value: 'SINGLE_USER', options: ['SINGLE_USER', 'RESTRICTED_USER'] }
+            { id: 'B12', label: 'Restrict access', kind: 'script', priority: 'P2', description: 'SINGLE_USER or RESTRICTED_USER with ROLLBACK IMMEDIATE, and MULTI_USER to open it again.', params: [
+                { name: 'mode', label: 'Mode', type: 'select', value: 'SINGLE_USER', options: ['SINGLE_USER', 'RESTRICTED_USER', 'MULTI_USER'] }
             ] },
             { id: 'B13', label: 'Offline / online', kind: 'script', priority: 'P3', description: 'Take the database offline or bring it online.', params: [
                 { name: 'mode', label: 'State', type: 'select', value: 'OFFLINE', options: ['OFFLINE', 'ONLINE'] }
@@ -159,7 +177,8 @@ const MANAGEMENT_GROUPS = [
                 { name: 'databaseName', label: 'Database name', placeholder: 'MyDb', required: true },
                 { name: 'mode', label: 'Mode', type: 'select', value: 'ATTACH', options: ['ATTACH', 'ATTACH_REBUILD_LOG'] },
                 { name: 'mdfPath', label: 'MDF file', placeholder: 'D:\\Data\\MyDb.mdf', required: true },
-                { name: 'ldfPath', label: 'LDF file', placeholder: 'D:\\Data\\MyDb_log.ldf' }
+                { name: 'ldfPath', label: 'LDF file', placeholder: 'D:\\Data\\MyDb_log.ldf' },
+                { name: 'otherFiles', label: 'Other files (one path per line)', type: 'textarea' }
             ] },
             { id: 'B16', label: 'Recent schema changes', kind: 'report', priority: 'P2', description: 'Objects created or altered during the last N minutes (same source as Compare > Modified since…).', params: [
                 { name: 'minutes', label: 'Minutes', placeholder: '60', value: '60' }
@@ -171,7 +190,7 @@ const MANAGEMENT_GROUPS = [
                 { name: 'login', label: 'Login', placeholder: 'sa', required: true }
             ] },
             { id: 'B19', label: 'Drop database', kind: 'script', priority: 'P3', description: 'SINGLE_USER then DROP DATABASE; review before running.' },
-            { id: 'B20', label: 'Script CREATE DATABASE', kind: 'script', priority: 'P3', description: 'CREATE DATABASE with the current files and options, without data.' },
+            { id: 'B20', label: 'Script CREATE DATABASE', kind: 'script', priority: 'P3', description: 'CREATE DATABASE with the current files, filegroups and options, without data.' },
             { id: 'B29', label: 'Script the whole database', kind: 'script', priority: 'P2', description: 'Every schema, type, table, key, index, constraint, module, synonym and sequence, as re-entrant T-SQL.' },
             { id: 'B25', notOnAzureSql: true, label: 'Restore paths from the backup history', kind: 'report', priority: 'P1', description: 'The restore chains of this database, from the msdb backup history: full, differential, then the log backups without a gap. Click a plan to open its script.', params: [
                 { name: 'days', label: 'Last days', placeholder: '30', value: '30' },
@@ -186,8 +205,8 @@ const MANAGEMENT_GROUPS = [
                 { name: 'top', label: 'Top', placeholder: '20', value: '20' }
             ] },
             { id: 'B23', label: 'Query Store: enable, disable, clear', kind: 'script', priority: 'P2', description: 'ALTER DATABASE … SET QUERY_STORE: turn it on with its limits, off, or clear what it holds.', params: [
-                { name: 'mode', label: 'Action', type: 'select', value: 'ENABLE', options: ['ENABLE', 'DISABLE', 'CLEAR'] },
-                { name: 'captureMode', label: 'Capture mode', type: 'select', value: 'AUTO', options: ['AUTO', 'ALL', 'NONE'] },
+                { name: 'mode', label: 'Action', type: 'select', value: 'ENABLE', options: ['ENABLE', 'READ_ONLY', 'DISABLE', 'CLEAR'] },
+                { name: 'captureMode', label: 'Capture mode', type: 'select', value: 'AUTO', options: ['AUTO', 'ALL', 'NONE', { value: 'CUSTOM', minVersion: 15 }] },
                 { name: 'maxStorageMb', label: 'Max storage (MB)', placeholder: '1000', value: '1000' },
                 { name: 'staleDays', label: 'Keep (days)', placeholder: '30', value: '30' }
             ] },
@@ -293,7 +312,7 @@ const MANAGEMENT_GROUPS = [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true },
                 { name: 'indexName', label: 'Index', placeholder: 'IX_Orders_Date', required: true }
             ] },
-            { id: 'I6', label: 'Script DROP INDEX', kind: 'script', priority: 'P2', description: 'DROP INDEX IF EXISTS on its table.', params: [
+            { id: 'I6', label: 'Script DROP INDEX', kind: 'script', priority: 'P2', description: 'DROP INDEX on its table, or DROP CONSTRAINT when the index is the one of a primary key or a unique constraint.', params: [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true },
                 { name: 'indexName', label: 'Index', placeholder: 'IX_Orders_Date', required: true }
             ] },
@@ -321,33 +340,41 @@ const MANAGEMENT_GROUPS = [
             { id: 'SEC1', label: 'Server logins', kind: 'report', priority: 'P2', description: 'Logins, type, state, default database and server roles.' },
             { id: 'SEC2', label: 'Script CREATE LOGIN', kind: 'script', priority: 'P2', description: 'SQL or Windows login; the password is a placeholder you replace.', params: [
                 { name: 'loginName', label: 'Login', placeholder: 'app_login', required: true },
-                { name: 'authType', label: 'Authentication', type: 'select', value: 'SQL', options: ['SQL', 'WINDOWS'] },
-                { name: 'defaultDatabase', label: 'Default database', placeholder: 'master' }
+                { name: 'authType', label: 'Authentication', type: 'select', value: 'SQL', options: ['SQL', 'WINDOWS', { value: 'EXTERNAL', label: 'EXTERNAL (Microsoft Entra ID)', minVersion: 16 }, 'CERTIFICATE'] },
+                { name: 'certificate', label: 'Certificate of master', required: true, when: { param: 'authType', equals: ['CERTIFICATE'] } },
+                { name: 'defaultDatabase', label: 'Default database', placeholder: 'master', when: { param: 'authType', equals: ['SQL', 'WINDOWS', 'EXTERNAL'] } },
+                { name: 'mustChange', label: 'Must change the password', type: 'select', value: 'NO', options: ['NO', 'YES'], when: { param: 'authType', equals: ['SQL'] } }
             ] },
-            { id: 'SEC3', label: 'Script ALTER LOGIN', kind: 'script', priority: 'P3', description: 'Enable/disable, default database, check policy or password placeholder.', params: [
+            { id: 'SEC3', label: 'Script ALTER LOGIN', kind: 'script', priority: 'P3', description: 'Enable, unlock, rename, default database and language, password policy, password placeholder.', params: [
                 { name: 'loginName', label: 'Login', placeholder: 'app_login', required: true },
-                { name: 'mode', label: 'Action', type: 'select', value: 'ENABLE', options: ['ENABLE', 'DISABLE', 'DEFAULT_DATABASE', 'CHECK_POLICY_ON', 'CHECK_POLICY_OFF', 'CHANGE_PASSWORD'] },
-                { name: 'value', label: 'Value', placeholder: 'database name (DEFAULT_DATABASE only)' }
+                { name: 'mode', label: 'Action', type: 'select', value: 'ENABLE', options: ['ENABLE', 'DISABLE', 'DEFAULT_DATABASE', 'CHECK_POLICY_ON', 'CHECK_POLICY_OFF', 'CHANGE_PASSWORD', 'MUST_CHANGE', 'UNLOCK', 'EXPIRATION_ON', 'EXPIRATION_OFF', 'LANGUAGE', 'RENAME'] },
+                { name: 'value', label: 'Value', placeholder: 'database name (DEFAULT_DATABASE only)' },
+                { name: 'language', label: 'Language', placeholder: 'us_english, Français', required: true, when: { param: 'mode', equals: ['LANGUAGE'] } },
+                { name: 'newName', label: 'New name', mask: 'identifier', required: true, when: { param: 'mode', equals: ['RENAME'] } }
             ] },
             { id: 'SEC4', label: 'Script DROP LOGIN', kind: 'script', priority: 'P3', description: 'Drops the login if it exists.', params: [{ name: 'loginName', label: 'Login', placeholder: 'app_login', required: true }] },
             { id: 'SEC5', label: 'Database users', kind: 'report', priority: 'P1', description: 'Users, mapped login, default schema, dates.' },
             { id: 'SEC6', label: 'Database roles and members', kind: 'report', priority: 'P1', description: 'Fixed and custom roles and their members.' },
             { id: 'SEC7', label: 'Database permissions', kind: 'report', priority: 'P2', description: 'Explicit GRANT / DENY permissions and their grantees.' },
-            { id: 'SEC8', label: 'Script CREATE USER', kind: 'script', priority: 'P2', description: 'CREATE USER … FOR LOGIN … WITH DEFAULT_SCHEMA.', params: [
+            { id: 'SEC8', label: 'Script CREATE USER', kind: 'script', priority: 'P2', description: 'For a login, with a password (contained database), without a login, or from Microsoft Entra ID.', params: [
                 { name: 'userName', label: 'User', placeholder: 'app_user', required: true },
-                { name: 'loginName', label: 'Login', placeholder: 'app_login', required: true },
+                { name: 'kind', label: 'Kind', type: 'select', value: 'LOGIN', options: ['LOGIN', { value: 'CONTAINED', label: 'CONTAINED (its own password)' }, 'WITHOUT_LOGIN', { value: 'EXTERNAL', label: 'EXTERNAL (Microsoft Entra ID)', minVersion: 16 }] },
+                { name: 'loginName', label: 'Login', placeholder: 'app_login', required: true, when: { param: 'kind', equals: ['LOGIN'] } },
                 { name: 'defaultSchema', label: 'Default schema', placeholder: 'dbo', value: 'dbo' }
             ] },
-            { id: 'SEC9', label: 'Script CREATE ROLE / ADD MEMBER', kind: 'script', priority: 'P2', description: 'Creates a database role or adds a member to it.', params: [
-                { name: 'mode', label: 'Mode', type: 'select', value: 'CREATE_ROLE', options: ['CREATE_ROLE', 'ADD_MEMBER'] },
+            { id: 'SEC9', label: 'Script CREATE ROLE / ADD MEMBER', kind: 'script', priority: 'P2', description: 'Creates a database role, adds a member to it or takes one out.', params: [
+                { name: 'mode', label: 'Mode', type: 'select', value: 'CREATE_ROLE', options: ['CREATE_ROLE', 'ADD_MEMBER', 'DROP_MEMBER'] },
                 { name: 'roleName', label: 'Role', placeholder: 'app_reader', required: true },
                 { name: 'memberName', label: 'Member', placeholder: 'app_user (ADD_MEMBER only)' }
             ] },
-            { id: 'SEC10', label: 'Script GRANT / DENY / REVOKE', kind: 'script', priority: 'P2', description: 'One permission on an object for a principal.', params: [
+            { id: 'SEC10', label: 'Script GRANT / DENY / REVOKE', kind: 'script', priority: 'P2', description: 'One permission on an object, some columns, a schema, the database or the server.', params: [
                 { name: 'state', label: 'State', type: 'select', value: 'GRANT', options: ['GRANT', 'DENY', 'REVOKE'] },
+                { name: 'level', label: 'On', type: 'select', value: 'OBJECT', options: ['OBJECT', 'COLUMN', 'SCHEMA', 'DATABASE', { value: 'SERVER', notOnAzureSql: true }] },
                 { name: 'permission', label: 'Permission', placeholder: 'SELECT', required: true },
                 { name: 'target', label: 'Target object', placeholder: 'dbo.Orders', required: true },
-                { name: 'principal', label: 'Principal', placeholder: 'app_user', required: true }
+                { name: 'columns', label: 'Columns', placeholder: 'Id, Total', required: true, when: { param: 'level', equals: ['COLUMN'] } },
+                { name: 'principal', label: 'Principal', placeholder: 'app_user', required: true },
+                { name: 'grantOption', label: 'May give it to others', type: 'select', value: 'NO', options: ['NO', 'YES'], when: { param: 'state', equals: ['GRANT', 'REVOKE'] } }
             ] },
             { id: 'SEC11', label: 'Server roles and members', kind: 'report', priority: 'P3', description: 'Fixed and user-defined server roles and their members.' },
             { id: 'SEC12', label: 'Script ALTER SERVER ROLE member', kind: 'script', priority: 'P3', description: 'Adds or drops a login in a server role.', params: [
@@ -355,7 +382,7 @@ const MANAGEMENT_GROUPS = [
                 { name: 'roleName', label: 'Server role', placeholder: 'sysadmin', required: true },
                 { name: 'loginName', label: 'Login', placeholder: 'app_login', required: true }
             ] },
-            { id: 'SEC13', label: 'Script DROP USER / ROLE', kind: 'script', priority: 'P3', description: 'Drops a database user or role.', params: [
+            { id: 'SEC13', label: 'Script DROP USER / ROLE', kind: 'script', priority: 'P3', description: 'Drops a database user or role, once its schemas are given to dbo and the members of the role are taken out.', params: [
                 { name: 'kind', label: 'Kind', type: 'select', value: 'USER', options: ['USER', 'ROLE'] },
                 { name: 'principalName', label: 'Name', placeholder: 'app_user', required: true }
             ] },
@@ -388,30 +415,46 @@ const MANAGEMENT_GROUPS = [
         id: 'maintenance',
         label: 'Maintenance',
         actions: [
-            { id: 'M1', label: 'Rebuild indexes', kind: 'script', priority: 'P2', description: 'One index, a table, or every table of the database.', params: [
+            { id: 'M1', label: 'Rebuild indexes', kind: 'script', priority: 'P2', description: 'One index, a table, or every table of the database; online, resumable, one partition.', params: [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders (empty: all tables)' },
-                { name: 'indexName', label: 'Index', placeholder: 'IX_Orders_Date (optional)' }
+                { name: 'indexName', label: 'Index', placeholder: 'IX_Orders_Date (optional)' },
+                { name: 'online', label: 'Online', type: 'select', value: 'NO', options: ['NO', { value: 'YES', editions: ONLINE_EDITIONS }] },
+                { name: 'resumable', label: 'Resumable', type: 'select', value: 'NO', options: ['NO', 'YES'], when: { param: 'online', equals: ['YES'] } },
+                { name: 'waitMinutes', label: 'Wait at low priority (minutes)', type: 'number', min: 0, max: 71582, step: 1, when: { param: 'online', equals: ['YES'] } },
+                { name: 'partition', label: 'Partition (empty: all)', type: 'number', min: 1, max: 15000, step: 1 },
+                { name: 'maxdop', label: 'MAXDOP', type: 'number', min: 0, max: 64, step: 1 }
             ] },
             { id: 'M2', label: 'Reorganize indexes', kind: 'script', priority: 'P2', description: 'ALTER INDEX ALL (or one index) … REORGANIZE.', params: [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true },
                 { name: 'indexName', label: 'Index', placeholder: 'IX_Orders_Date (optional)' }
             ] },
-            { id: 'M3', label: 'Update statistics', kind: 'script', priority: 'P2', description: 'Table, statistic, or every table; FULLSCAN or SAMPLE.', params: [
+            { id: 'M3', label: 'Update statistics', kind: 'script', priority: 'P2', description: 'Table, statistic, or every table; FULLSCAN, SAMPLE or RESAMPLE.', params: [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders (empty: all tables)' },
                 { name: 'statisticName', label: 'Statistic', placeholder: 'optional' },
-                { name: 'mode', label: 'Mode', type: 'select', value: 'FULLSCAN', options: ['FULLSCAN', 'SAMPLE'] },
-                { name: 'samplePercent', label: 'Sample %', placeholder: '50', value: '50' }
+                { name: 'mode', label: 'Mode', type: 'select', value: 'FULLSCAN', options: ['FULLSCAN', 'SAMPLE', 'RESAMPLE'] },
+                { name: 'samplePercent', label: 'Sample %', placeholder: '50', value: '50' },
+                { name: 'persist', label: 'Keep this sample', type: 'select', value: 'NO', options: ['NO', 'YES'], when: { param: 'mode', equals: ['FULLSCAN', 'SAMPLE'] } }
             ] },
-            { id: 'M4', label: 'DBCC CHECKDB', kind: 'script', priority: 'P2', description: 'DBCC CHECKDB (current database) WITH NO_INFOMSGS, ALL_ERRORMSGS.' },
+            { id: 'M4', label: 'DBCC CHECKDB', kind: 'script', priority: 'P2', description: 'The whole check of the database, a faster physical one, or a deeper one.', params: [
+                { name: 'check', label: 'Check', type: 'select', value: 'FULL', options: ['FULL', 'PHYSICAL_ONLY', 'DATA_PURITY', 'EXTENDED_LOGICAL_CHECKS', 'NOINDEX', 'ESTIMATEONLY'] },
+                { name: 'tablock', label: 'Locks instead of a snapshot', type: 'select', value: 'NO', options: ['NO', 'YES'] },
+                { name: 'maxdop', label: 'MAXDOP', type: 'number', min: 0, max: 64, step: 1 }
+            ] },
             { id: 'M5', label: 'DBCC CHECKTABLE', kind: 'script', priority: 'P3', description: 'DBCC CHECKTABLE on a table.', params: [{ name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true }] },
             { id: 'M6', label: 'DBCC UPDATEUSAGE', kind: 'script', priority: 'P3', description: 'DBCC UPDATEUSAGE (current database) WITH COUNT_ROWS.' },
-            { id: 'M7', label: 'DBCC FREEPROCCACHE', kind: 'script', priority: 'P3', description: 'Clears the plan cache of the server; warning in comments.' },
+            { id: 'M7', label: 'DBCC FREEPROCCACHE', kind: 'script', priority: 'P3', description: 'Clears the plan cache of the server, or one plan; warning in comments.', params: [
+                { name: 'scope', label: 'Plans of', type: 'select', value: 'SERVER', options: ['SERVER', 'PLAN'] },
+                { name: 'handle', label: 'Plan handle', placeholder: '0x0600...', required: true, when: { param: 'scope', equals: ['PLAN'] } }
+            ] },
             { id: 'M8', label: 'DBCC SHRINKDATABASE', kind: 'script', priority: 'P2', description: 'Shrink the current database, optional target percent.', params: [
-                { name: 'targetPercent', label: 'Target %', placeholder: '10 (optional)' }
+                { name: 'mode', label: 'Mode', type: 'select', value: 'SHRINK', options: ['SHRINK', 'TRUNCATEONLY', 'NOTRUNCATE'] },
+                { name: 'targetPercent', label: 'Target %', placeholder: '10 (optional)', when: { param: 'mode', equals: ['SHRINK', 'NOTRUNCATE'] } }
             ] },
             { id: 'M9', label: 'DBCC SHRINKFILE', kind: 'script', priority: 'P2', description: 'Shrink a logical file, optional target size in MB.', params: [
                 { name: 'logicalName', label: 'Logical file', placeholder: 'MyDb_log', required: true },
-                { name: 'targetSizeMb', label: 'Target MB', placeholder: '100 (optional)' }
+                { name: 'mode', label: 'Mode', type: 'select', value: 'SIZE', options: ['SIZE', { value: 'STEPS', label: 'SIZE, by steps' }, 'TRUNCATEONLY', 'EMPTYFILE'] },
+                { name: 'targetSizeMb', label: 'Target MB', placeholder: '100 (optional)', when: { param: 'mode', equals: ['SIZE', 'STEPS'] } },
+                { name: 'stepMb', label: 'Step (MB)', type: 'number', min: 1, max: 1048576, step: 1, value: '1024', when: { param: 'mode', equals: ['STEPS'] } }
             ] },
             { id: 'M10', label: 'Show statistics histogram', kind: 'report', priority: 'P3', description: 'DBCC SHOW_STATISTICS: header, density and histogram.', params: [
                 { name: 'tableName', label: 'Table', placeholder: 'dbo.Orders', required: true },
@@ -442,6 +485,26 @@ const B2_OPTION_VALUES = {
     READ_COMMITTED_SNAPSHOT: { options: ['ON', 'OFF'], value: 'ON' },
     AUTO_CLOSE: { options: ['OFF', 'ON'], value: 'OFF' },
     AUTO_SHRINK: { options: ['OFF', 'ON'], value: 'OFF' },
+    UPDATEABILITY: { options: ['READ_ONLY', 'READ_WRITE'], value: 'READ_WRITE' },
+    TARGET_RECOVERY_TIME: { options: ['60', '30', '120', '0'], value: '60' },
+    AUTO_UPDATE_STATISTICS_ASYNC: { options: ['ON', 'OFF'], value: 'OFF' },
+    AUTOMATIC_TUNING: { options: ['ON', 'OFF'], value: 'ON' },
+    SERVICE_BROKER: { options: ['ENABLE_BROKER', 'DISABLE_BROKER', 'NEW_BROKER', 'ERROR_BROKER_CONVERSATIONS'], value: 'ENABLE_BROKER' },
+    DB_CHAINING: { options: ['OFF', 'ON'], value: 'OFF' },
+    MIXED_PAGE_ALLOCATION: { options: ['OFF', 'ON'], value: 'OFF' },
+    DATE_CORRELATION_OPTIMIZATION: { options: ['OFF', 'ON'], value: 'OFF' },
+    TEMPORAL_HISTORY_RETENTION: { options: ['ON', 'OFF'], value: 'ON' },
+    MEMORY_OPTIMIZED_ELEVATE_TO_SNAPSHOT: { options: ['ON', 'OFF'], value: 'ON' },
+    CURSOR_DEFAULT: { options: ['LOCAL', 'GLOBAL'], value: 'GLOBAL' },
+    CURSOR_CLOSE_ON_COMMIT: { options: ['OFF', 'ON'], value: 'OFF' },
+    ANSI_NULL_DEFAULT: { options: ['OFF', 'ON'], value: 'OFF' },
+    ANSI_NULLS: { options: ['ON', 'OFF'], value: 'OFF' },
+    ANSI_PADDING: { options: ['ON', 'OFF'], value: 'OFF' },
+    ANSI_WARNINGS: { options: ['ON', 'OFF'], value: 'OFF' },
+    ARITHABORT: { options: ['ON', 'OFF'], value: 'OFF' },
+    CONCAT_NULL_YIELDS_NULL: { options: ['ON', 'OFF'], value: 'OFF' },
+    NUMERIC_ROUNDABORT: { options: ['OFF', 'ON'], value: 'OFF' },
+    QUOTED_IDENTIFIER: { options: ['ON', 'OFF'], value: 'OFF' },
     PAGE_VERIFY: { options: ['CHECKSUM', 'TORN_PAGE_DETECTION', 'NONE'], value: 'CHECKSUM' },
     TRUSTWORTHY: { options: ['OFF', 'ON'], value: 'OFF' },
     AUTO_CREATE_STATISTICS: { options: ['ON', 'OFF'], value: 'ON' },
@@ -466,7 +529,11 @@ const PARAM_CONTROLS = {
             { value: 'RECOVERY', notOnAzureSql: true }, 'COMPATIBILITY_LEVEL', 'READ_COMMITTED_SNAPSHOT', { value: 'AUTO_CLOSE', notOnAzureSql: true }, 'AUTO_SHRINK',
             { value: 'PAGE_VERIFY', notOnAzureSql: true }, { value: 'TRUSTWORTHY', notOnAzureSql: true }, 'AUTO_CREATE_STATISTICS', 'AUTO_UPDATE_STATISTICS',
             'RECURSIVE_TRIGGERS', 'ALLOW_SNAPSHOT_ISOLATION', 'PARAMETERIZATION', 'DELAYED_DURABILITY',
-            { value: 'ACCELERATED_DATABASE_RECOVERY', minVersion: 15, notOnAzureSql: true }, { value: 'OPTIMIZED_LOCKING', minVersion: 17, notOnAzureSql: true }
+            { value: 'ACCELERATED_DATABASE_RECOVERY', minVersion: 15, notOnAzureSql: true }, { value: 'OPTIMIZED_LOCKING', minVersion: 17, notOnAzureSql: true },
+            'UPDATEABILITY', { value: 'TARGET_RECOVERY_TIME', notOnAzureSql: true }, 'AUTO_UPDATE_STATISTICS_ASYNC', { value: 'AUTOMATIC_TUNING', editions: ONLINE_EDITIONS },
+            { value: 'SERVICE_BROKER', notOnAzureSql: true }, { value: 'DB_CHAINING', notOnAzureSql: true }, 'MIXED_PAGE_ALLOCATION', 'DATE_CORRELATION_OPTIMIZATION', 'TEMPORAL_HISTORY_RETENTION',
+            'MEMORY_OPTIMIZED_ELEVATE_TO_SNAPSHOT', 'CURSOR_DEFAULT', 'CURSOR_CLOSE_ON_COMMIT', 'ANSI_NULL_DEFAULT', 'ANSI_NULLS', 'ANSI_PADDING', 'ANSI_WARNINGS', 'ARITHABORT',
+            'CONCAT_NULL_YIELDS_NULL', 'NUMERIC_ROUNDABORT', 'QUOTED_IDENTIFIER'
         ]
     },
     'B2.value': {
@@ -475,7 +542,7 @@ const PARAM_CONTROLS = {
     },
     'B4.path': { file: { mode: 'save', filters: { 'Backup files': ['bak'] }, defaultDir: 'backup', defaultName: '{database}_full.bak' } },
     'B5.path': { file: { mode: 'save', filters: { 'Backup files': ['bak'] }, defaultDir: 'backup', defaultName: '{database}_diff.bak' } },
-    'B6.path': { file: { mode: 'save', filters: { 'Backup files': ['trn'] }, defaultDir: 'backup', defaultName: '{database}_log.trn' } },
+    'B6.path': { file: { mode: 'save', filters: { 'Backup files': ['trn'] }, defaultDir: 'backup', defaultName: '{database}_log_{timestamp}.trn' } },
     'B7.path': { file: { mode: 'open', filters: { 'Backup files': ['bak', 'trn'] }, defaultDir: 'backup' } },
     'B8.path': { file: { mode: 'open', filters: { 'Backup files': ['bak', 'trn'] }, defaultDir: 'backup' } },
     'B8.logicalData': { required: true },
@@ -550,15 +617,22 @@ const PARAM_CONTROLS = {
     'SEC8.loginName': { type: 'select', source: 'logins' },
     'SEC8.defaultSchema': { type: 'select', source: 'schemas', value: 'dbo', emptyLabel: '(default: dbo)' },
     'SEC9.roleName': {
-        variants: { by: 'mode', cases: { ADD_MEMBER: { type: 'select', source: 'databaseRoles' } } }
+        variants: { by: 'mode', cases: { ADD_MEMBER: { type: 'select', source: 'databaseRoles' }, DROP_MEMBER: { type: 'select', source: 'databaseRoles' } } }
     },
     'SEC9.memberName': {
         type: 'select', source: 'databaseUsers', required: true,
-        when: { param: 'mode', equals: ['ADD_MEMBER'] }
+        when: { param: 'mode', equals: ['ADD_MEMBER', 'DROP_MEMBER'] }
     },
-    'SEC10.permission': { type: 'select', source: 'objectPermissions', value: 'SELECT' },
-    'SEC10.target': { type: 'select', source: 'objects' },
-    'SEC10.principal': { type: 'select', source: 'databasePrincipals' },
+    'SEC10.permission': {
+        type: 'select', source: 'objectPermissions', value: 'SELECT',
+        variants: { by: 'level', cases: { SCHEMA: { source: 'schemaPermissions' }, DATABASE: { source: 'databasePermissions', value: 'CONNECT' }, SERVER: { source: 'serverPermissions', value: 'VIEW SERVER STATE' } } }
+    },
+    'SEC10.target': {
+        type: 'select', source: 'objects', when: { param: 'level', equals: ['OBJECT', 'COLUMN', 'SCHEMA'] },
+        variants: { by: 'level', cases: { SCHEMA: { source: 'schemas', label: 'Schema' } } }
+    },
+    'SEC10.principal': { type: 'select', source: 'databasePrincipals', variants: { by: 'level', cases: { SERVER: { source: 'logins', label: 'Login' } } } },
+    'SEC2.certificate': { type: 'select', source: 'serverCertificates' },
     'S23.port': { type: 'number', min: 1, max: 65535, step: 1, value: '25' },
     'S18.name': { mask: 'identifier' },
     // The providers installed on the server, the one to use first.
@@ -676,7 +750,7 @@ const CATEGORY_MEMBERS = {
 for (const group of MANAGEMENT_GROUPS) {
     for (const action of group.actions) {
         const listed = Object.keys(CATEGORY_MEMBERS).find(category => CATEGORY_MEMBERS[category].includes(action.id));
-        action.category = listed || (action.id.startsWith('SEC') ? 'security' : 'schema');
+        action.category = action.category || listed || (action.id.startsWith('SEC') ? 'security' : 'schema');
     }
 }
 
@@ -690,8 +764,8 @@ const HEAVY_REPORTS = ['B9', 'B21', 'I3', 'M11', 'S12', 'S13'];
 
 for (const group of MANAGEMENT_GROUPS) {
     for (const action of group.actions) {
-        action.serverLevel = ['server', 'availability'].includes(group.id) || SERVER_LEVEL_REPORTS.includes(action.id);
-        action.heavy = HEAVY_REPORTS.includes(action.id);
+        action.serverLevel = !!action.serverLevel || ['server', 'availability'].includes(group.id) || SERVER_LEVEL_REPORTS.includes(action.id);
+        action.heavy = !!action.heavy || HEAVY_REPORTS.includes(action.id);
     }
 }
 

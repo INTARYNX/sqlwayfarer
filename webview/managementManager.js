@@ -231,6 +231,8 @@ function resolveFileName(template, values, database) {
         const raw = values && values[token] != null ? String(values[token]).trim() : '';
         if (raw) return fileNamePart(raw);
         if (token === 'database') return fileNamePart(database || 'database');
+        // The minute the path is proposed: two log backups do not take the same file.
+        if (token === 'timestamp') return new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().replace(/\D/g, '').slice(0, 14);
         if (token === 'target') return fileNamePart(database || 'database') + '_copy';
         return token;
     });
@@ -329,7 +331,7 @@ function nextSort(sort, column) {
 }
 
 // Option lists that do not depend on the selected database: one cache entry serves every database.
-const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'oledbProviders', 'engine']);
+const SERVER_LEVEL_LISTS = new Set(['databases', 'serverOptions', 'paths', 'logins', 'linkedServers', 'serverRoles', 'objectPermissions', 'schemaPermissions', 'databasePermissions', 'serverPermissions', 'oledbProviders', 'engine', 'serverCertificates']);
 // A list read from the server stays valid this long; after that it is read again when its action is on screen.
 const OPTION_TTL_MS = 5 * 60 * 1000;
 

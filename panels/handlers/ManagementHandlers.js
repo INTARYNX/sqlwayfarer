@@ -146,6 +146,13 @@ class ManagementHandlers {
                 if (native) forSqlServer.reverse();
                 return { options: this._optionRows([...forSqlServer, ...names.filter(name => !forSqlServer.includes(name)).sort()].map(name => ({ name }))) };
             }
+            case 'serverCertificates': {
+                const rows = await this._rows(null, `
+                    SELECT name FROM master.sys.certificates
+                    WHERE name NOT LIKE '##%' AND pvt_key_encryption_type <> 'NA'
+                    ORDER BY name`);
+                return { options: this._optionRows(rows) };
+            }
             case 'linkedServers': {
                 const rows = await this._rows(null, 'SELECT name FROM sys.servers WHERE is_linked = 1 ORDER BY name');
                 return { options: this._optionRows(rows) };
@@ -164,12 +171,15 @@ class ManagementHandlers {
                     ORDER BY name`);
                 return { options: this._optionRows(rows) };
             }
-            case 'objectPermissions': {
+            case 'objectPermissions':
+            case 'schemaPermissions':
+            case 'databasePermissions':
+            case 'serverPermissions': {
                 const rows = await this._rows(null, `
                     SELECT DISTINCT permission_name AS name
                     FROM sys.fn_builtin_permissions(DEFAULT)
-                    WHERE class_desc = 'OBJECT'
-                    ORDER BY permission_name`);
+                    WHERE class_desc = @level
+                    ORDER BY permission_name`, { level: kind.replace('Permissions', '').toUpperCase() });
                 return { options: this._optionRows(rows) };
             }
             case 'tables': {
@@ -349,6 +359,17 @@ class ManagementHandlers {
         return this._reports.rows(database, sql, params);
     }
 
+    // The files a backup holds. A backup the server cannot read now (another machine's path) leaves
+    // the script with the files of the form.
+    async _backupFiles(path) {
+        try {
+            const rows = await this._rows(null, 'RESTORE FILELISTONLY FROM DISK = @path', { path: String(path || '') });
+            return rows.map(row => ({ name: row.LogicalName, path: row.PhysicalName }));
+        } catch {
+            return [];
+        }
+    }
+
     async _tables(database) {
         const rows = await this._rows(database, `
             SELECT SCHEMA_NAME(schema_id) AS schema_name, name AS table_name
@@ -433,12 +454,44 @@ class ManagementHandlers {
             case 'B20': {
                 const db = this._requireDatabase(database);
                 const files = await this._rows(db, `
-                    SELECT name, physical_name, type_desc, size, max_size, growth, is_percent_growth
-                    FROM sys.database_files ORDER BY file_id`);
+                    SELECT f.name, f.physical_name, f.type_desc, f.size, f.max_size, f.growth, f.is_percent_growth,
+                           ds.name AS filegroup, ds.type AS filegroup_type, ds.is_default
+                    FROM sys.database_files f
+                    LEFT JOIN sys.data_spaces ds ON ds.data_space_id = f.data_space_id
+                    ORDER BY f.file_id`);
                 const optionsRows = await this._rows(db, `
-                    SELECT collation_name, compatibility_level, recovery_model_desc
+                    SELECT collation_name, compatibility_level, recovery_model_desc, is_read_committed_snapshot_on, snapshot_isolation_state,
+                           is_auto_close_on, is_auto_shrink_on, is_auto_create_stats_on, is_auto_update_stats_on, is_auto_update_stats_async_on,
+                           is_recursive_triggers_on, is_trustworthy_on, is_parameterization_forced, is_broker_enabled, is_query_store_on
                     FROM sys.databases WHERE name = DB_NAME()`);
                 return { script: buildManagementScript('B20', db, p, { files, options: optionsRows[0] || {} }), database: null };
+            }
+            case 'B8': return { script: buildManagementScript('B8', null, p, { backupFiles: await this._backupFiles(p.path) }), database: null };
+            case 'I6': {
+                const db = this._requireDatabase(database);
+                const table = splitObjectName(p.tableName, 'Table name');
+                const rows = await this._rows(db, `
+                    SELECT CASE WHEN i.is_primary_key = 1 THEN 'primary key' ELSE 'unique constraint' END AS constraint_kind
+                    FROM sys.indexes i
+                    JOIN sys.tables t ON t.object_id = i.object_id
+                    WHERE SCHEMA_NAME(t.schema_id) = @schema AND t.name = @table AND i.name = @index
+                      AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1)`, { schema: table.schema, table: table.name, index: String(p.indexName || '') });
+                return { script: buildManagementScript('I6', db, p, { constraint: rows[0] && rows[0].constraint_kind }), database: db };
+            }
+            case 'SEC13': {
+                const db = this._requireDatabase(database);
+                const name = { name: String(p.principalName || '') };
+                const schemas = await this._rows(db, 'SELECT s.name AS schema_name FROM sys.schemas s WHERE s.principal_id = DATABASE_PRINCIPAL_ID(@name) ORDER BY s.name', name);
+                const members = p.kind === 'ROLE'
+                    ? await this._rows(db, 'SELECT USER_NAME(member_principal_id) AS member_name FROM sys.database_role_members WHERE role_principal_id = DATABASE_PRINCIPAL_ID(@name) ORDER BY 1', name)
+                    : [];
+                return {
+                    script: buildManagementScript('SEC13', db, p, {
+                        schemas: schemas.map(row => row.schema_name).filter(Boolean),
+                        members: members.map(row => row.member_name).filter(Boolean)
+                    }),
+                    database: db
+                };
             }
             case 'I12': {
                 const db = this._requireDatabase(database);
@@ -570,7 +623,7 @@ class ManagementHandlers {
         }
 
         // Restores and attach name their own target; they need no selected database nor USE.
-        if (['B7', 'B8', 'B10', 'B15'].includes(action)) {
+        if (['B7', 'B10', 'B15'].includes(action)) {
             return { script: buildManagementScript(action, database, p), database: null };
         }
 

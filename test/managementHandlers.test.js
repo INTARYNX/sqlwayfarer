@@ -75,7 +75,7 @@ function paramsFor(action) {
 			if (def.source) {
 				if (values[param.name] !== undefined) params[param.name] = values[param.name];
 				else if (def.value !== undefined) params[param.name] = String(def.value);
-				else params[param.name] = '';
+				else params[param.name] = def.required ? 'value' : '';
 			} else {
 				const options = (def.options || []).map(option => String(option.value || option));
 				if (values[param.name] !== undefined && !['option', 'value'].includes(param.name)) params[param.name] = values[param.name];
@@ -184,7 +184,7 @@ function fakeConnection() {
 				{ column_name: 'name', is_included_column: 1, key_ordinal: 0, index_column_id: 2 }
 			] };
 		}
-		if (text.includes('SELECT name, physical_name, type_desc, size, max_size, growth, is_percent_growth')) {
+		if (text.includes('f.type_desc, f.size, f.max_size, f.growth, f.is_percent_growth')) {
 			return { recordset: [
 				{ name: 'Demo', physical_name: 'C:\\Data\\Demo.mdf', type_desc: 'ROWS', size: 1024, max_size: -1, growth: 8192, is_percent_growth: 0 },
 				{ name: 'Demo_log', physical_name: 'C:\\Data\\Demo_log.ldf', type_desc: 'LOG', size: 512, max_size: 2048, growth: 10, is_percent_growth: 1 }
@@ -723,7 +723,7 @@ suite('Management option lists', () => {
 		assert.ok(message.results['serverOptions|Demo|'].options[0].label.includes('current: 0'));
 		assert.ok(message.results['modules|Demo|'].options[0].label.includes('procedure'));
 		assert.ok(connection.executed.some(query => /tr\.parent_id/.test(query.sql)));
-		assert.ok(connection.executed.some(query => /class_desc = 'OBJECT'/.test(query.sql)));
+		assert.ok(connection.executed.some(query => /class_desc = @level/.test(query.sql) && query.params.level === 'OBJECT'));
 		assert.strictEqual(connection.writes, 0);
 		for (const query of connection.executed) assertReadOnly(query.sql, 'options');
 	});

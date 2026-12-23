@@ -37,7 +37,7 @@ class LiveTab {
 	async open() {
 		// One connection, like a query tab: USE stays from one batch to the next.
 		this.pool = await new sql.ConnectionPool({
-			server: this.live.server, user: this.live.user, password: this.live.password, database: 'master',
+			server: this.live.server, port: this.live.port || undefined, user: this.live.user, password: this.live.password, database: 'master',
 			requestTimeout: 120000, options: this.live.options, pool: { min: 1, max: 1 }
 		}).connect();
 		this.engine = describeEngine((await this.query(ENGINE_SQL))[0]);
@@ -102,8 +102,9 @@ class LiveTab {
 				const context = def.dependsOn ? values[def.dependsOn] : null;
 				const options = def.dependsOn && !context ? [] : await this.options(def.source, database, context);
 				const match = value === '' ? null : options.find(o => o.value === value) || options.find(o => o.label === value || o.label.endsWith(' — ' + value));
-				if (wanted[param.name] !== undefined && value !== '') assert.ok(match, `${id}.${param.name}: the list ${def.source} offers ${value}`);
-				value = match ? match.value : '';
+				// `free`: what is only parsed may name an object this server has not.
+				if (wanted[param.name] !== undefined && value !== '' && !this.free) assert.ok(match, `${id}.${param.name}: the list ${def.source} offers ${value}`);
+				value = match ? match.value : (this.free ? value : '');
 			} else if (def.type === 'select') {
 				const options = optionsFor(def.options, this.engine).map(o => (o && typeof o === 'object' ? String(o.value) : String(o)));
 				if (wanted[param.name] !== undefined) assert.ok(options.includes(value), `${id}.${param.name}: ${value} is one of ${options.join(', ')}`);
@@ -153,17 +154,30 @@ class LiveTab {
 				await this.query('SET PARSEONLY OFF');
 			}
 		}
-		const calls = /^EXEC (msdb\.dbo\.\w+)([^;]*);/gm;
+		await this.checkCalls(id, script.text);
+		return script.text;
+	}
+
+	// The same, with values the lists of this server do not hold (no availability group here).
+	async checkFree(id, given, database) {
+		this.free = true;
+		try { return await this.check(id, given, database); } finally { this.free = false; }
+	}
+
+	// The procedures a script calls exist, and have the parameters it names.
+	async checkCalls(id, text) {
+		const calls = /^EXEC ((?:msdb\.dbo|master\.dbo|msdb\.sys|sys|master\.sys)?\.?[a-z]\w+)([^;]*);/gm;
 		let call;
-		while ((call = calls.exec(script.text))) {
-			const known = (await this.query(`SELECT p.name FROM msdb.sys.all_parameters p WHERE p.object_id = OBJECT_ID(N'${call[1]}')`)).map(row => row.name.toLowerCase());
+		while ((call = calls.exec(text))) {
+			const catalog = call[1].startsWith('msdb.') ? 'msdb' : 'master';
+			const known = (await this.query(`SELECT p.name FROM ${catalog}.sys.all_parameters p WHERE p.object_id = OBJECT_ID(N'${call[1]}')`)).map(row => row.name.toLowerCase());
 			const exists = (await this.query(`SELECT OBJECT_ID(N'${call[1]}') AS id`))[0].id;
 			assert.ok(exists !== null, `${id}: ${call[1]} exists`);
 			for (const [, name] of call[2].replace(/N?'(?:[^']|'')*'/g, "''").matchAll(/(@\w+) =/g)) {
-				assert.ok(known.includes(name.toLowerCase()), `${id}: ${call[1]} has a parameter ${name}`);
+				// The extended procedures say nothing of their parameters.
+				if (known.length) assert.ok(known.includes(name.toLowerCase()), `${id}: ${call[1]} has a parameter ${name}`);
 			}
 		}
-		return script.text;
 	}
 
 	async report(id, given, database) {
@@ -183,6 +197,12 @@ class LiveTab {
 		return answer.report;
 	}
 
+	// Every action of a module of database/management was driven by the suite.
+	assertModule(module, elsewhere) {
+		const ids = [...Object.keys(module.scripts || {}), ...Object.keys(module.reports || {})];
+		assert.deepStrictEqual(ids.filter(id => !(elsewhere || []).includes(id) && !this.used.has(id) && !this.missing(id)), [], 'every action was driven on the server');
+	}
+
 	// Every action of a kind was driven by the suite.
 	assertCovered(kinds, except) {
 		const missing = [...this.actions.values()].filter(a => kinds.includes(a.kind) && !this.used.has(a.id) && !(except || []).includes(a.id) && !this.missing(a.id)).map(a => a.id);
@@ -192,7 +212,7 @@ class LiveTab {
 
 function liveStorage(live) {
 	return {
-		getConnection: () => ({ name: 'live', server: live.server, authType: 'sql', username: live.user, database: 'master', encrypt: false, trustServerCertificate: true }),
+		getConnection: () => ({ name: 'live', server: live.server, port: live.port, authType: 'sql', username: live.user, database: 'master', encrypt: false, trustServerCertificate: true }),
 		getConnectionPassword: async () => live.password
 	};
 }
