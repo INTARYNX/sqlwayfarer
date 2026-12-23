@@ -553,6 +553,7 @@ suite('Agent job links and badges', () => {
 		const fake = Object.create(AgentManager.prototype);
 		fake.el = { back: { hidden: true } };
 		for (const [shown, hidden] of [[null, true], ['JOB1', true], ['JOB4', false], ['JAM1', false]]) {
+			fake.overview = 'JOB1';
 			fake.shownAction = shown;
 			fake.updateBack();
 			assert.strictEqual(fake.el.back.hidden, hidden, String(shown));

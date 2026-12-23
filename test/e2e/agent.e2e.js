@@ -298,7 +298,7 @@ suite('e2e: the Agent tab', function () {
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC3] .mgmt-action-error').textContent()).includes('Simulated server error.'), theme + ': agentError shows the message inline');
 			await clear();
 			await p.click('#agentTab .mgmt-action[data-action=SVC3] .mgmt-run-btn');
-			await p.waitForTimeout(100);
+			await p.waitForFunction(() => window.__sent.some(m => m.command === 'agentScript')).catch(() => {});
 			check((await last()).command === 'agentScript', theme + ': a script can be asked again after an error');
 			await post({ command: 'scriptGenerated', objectName: 'SVC3', scriptType: 'agent', script: SVC3_SCRIPT, preview: false });
 			await p.waitForTimeout(200);

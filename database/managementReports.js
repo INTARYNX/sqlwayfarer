@@ -5,6 +5,7 @@ const { splitObjectName, qualified, literal } = require('./managementScripts');
 const { readRecentChanges, buildRecentChangesQuery } = require('./recentChanges');
 const { setFromHeader, planRestores, buildRestoreScript } = require('./backupPlanner');
 const diagnostics = require('./managementDiagnostics');
+const overview = require('./managementOverview');
 const security = require('./managementSecurity');
 const availability = require('./managementAvailability');
 const management = require('./management');
@@ -276,6 +277,7 @@ ORDER BY bs.backup_finish_date`;
     async run(action, database, params) {
         const p = params || {};
         if (management.reports[action]) return management.runReport(this, action, database, p);
+        if (action === 'S0') return overview.run(this);
         if (diagnostics.DIAGNOSTIC_REPORTS.has(action)) return diagnostics.run(this, action, database, p);
         if (security.SECURITY_REPORTS.has(action)) return security.run(this, action, database, p);
         if (availability.AVAILABILITY_REPORTS.has(action)) return availability.run(this, action, database, p);

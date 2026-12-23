@@ -273,6 +273,7 @@ class AgentManager extends AgentBaseManager {
             root: root || document,
             catalog: AGENT_CATALOG,
             categories: AGENT_CATEGORY_LIST,
+            overview: AGENT_OVERVIEW,
             ids: {
                 filter: 'agentFilter',
                 database: 'agentDatabase',
@@ -287,6 +288,7 @@ class AgentManager extends AgentBaseManager {
                 monitor: null,
                 refresh: 'agentRefreshBtn',
                 time: 'agentReportTime',
+                back: 'agentBackBtn',
                 autoRefresh: 'agentAutoRefresh',
                 kindFilter: 'agentKindFilter'
             },
@@ -296,11 +298,7 @@ class AgentManager extends AgentBaseManager {
                 script: 'agentScript'
             }
         });
-        this.el.back = document.getElementById('agentBackBtn');
-        this.shownAction = null;
-        this.overviewAsked = false;
         this.el.body.addEventListener('click', event => this.onBodyClick(event));
-        if (this.el.back) this.el.back.addEventListener('click', () => this.run(AGENT_OVERVIEW));
     }
 
     // The job name of a job report leads to the history of the job, with the other
@@ -338,34 +336,6 @@ class AgentManager extends AgentBaseManager {
         if (!button) return;
         const extra = button.dataset.values ? JSON.parse(button.dataset.values) : {};
         this.openAction(button.dataset.jobAction, Object.assign({ jobName: button.dataset.job }, extra));
-    }
-
-    // The way back to the overview is shown while another report fills the pane.
-    updateBack() {
-        if (this.el.back) this.el.back.hidden = !this.shownAction || this.shownAction === AGENT_OVERVIEW;
-    }
-
-    onReportResult(message) {
-        // The answer the base class dropped is not shown here either.
-        if (!super.onReportResult(message)) return false;
-        this.shownAction = message.action;
-        this.updateBack();
-        return true;
-    }
-
-    // The tab opens on the overview of the jobs instead of an empty pane.
-    onActivated() {
-        super.onActivated();
-        if (this.activeAction || this.overviewAsked) return;
-        this.overviewAsked = true;
-        this.run(AGENT_OVERVIEW);
-    }
-
-    reset() {
-        super.reset();
-        this.overviewAsked = false;
-        this.shownAction = null;
-        this.updateBack();
     }
 
     // SQL Server Agent is absent on Azure SQL Database; multi-server administration

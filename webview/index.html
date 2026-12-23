@@ -511,6 +511,7 @@
                         <div class="management-report-head">
                             <div id="managementReportTitle" class="management-report-title">Report</div>
                             <div class="management-report-actions">
+                                <button id="managementBackBtn" class="mgmt-btn" hidden title="Back to the overview of the server"><i class="codicon codicon-arrow-left"></i> Overview</button>
                                 <span id="managementReportTime" class="mgmt-read-time" title="When the rows shown were read"></span>
                                 <button id="managementRefreshBtn" class="mgmt-btn" hidden title="Run the report again with the parameters now in its form"><i class="codicon codicon-refresh"></i> Refresh</button>
                                 <label class="mgmt-auto-refresh" title="Read the report again at this interval while this tab is shown">
@@ -1132,6 +1133,7 @@
     <script src="{{DATA_COMPARE_MANAGER_URI}}"></script>
     <script src="{{MANAGEMENT_ACTIONS_URI}}"></script>
     <script src="{{MANAGEMENT_LINKS_URI}}"></script>
+    <script src="{{MANAGEMENT_OVERVIEW_URI}}"></script>
     <script src="{{MANAGEMENT_CATALOG_URI}}"></script>
     <script src="{{SERVER_FILE_DIALOG_URI}}"></script>
     <script src="{{MANAGEMENT_MONITOR_URI}}"></script>

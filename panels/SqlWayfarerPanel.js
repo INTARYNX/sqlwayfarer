@@ -818,6 +818,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{DATA_COMPARE_MANAGER_URI}}',  u('webview', 'dataCompareManager.js'));
         html = html.replace('{{MANAGEMENT_ACTIONS_URI}}',     u('webview', 'managementActions.js'));
         html = html.replace('{{MANAGEMENT_LINKS_URI}}',       u('webview', 'managementLinks.js'));
+        html = html.replace('{{MANAGEMENT_OVERVIEW_URI}}',    u('webview', 'managementOverview.js'));
         html = html.replace('{{MANAGEMENT_CATALOG_URI}}',     u('webview', 'managementCatalog.js'));
         html = html.replace('{{SERVER_FILE_DIALOG_URI}}',     u('webview', 'serverFileDialog.js'));
         html = html.replace('{{MANAGEMENT_MONITOR_URI}}',     u('webview', 'managementMonitor.js'));

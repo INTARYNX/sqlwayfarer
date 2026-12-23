@@ -361,7 +361,7 @@ suite('live SQL Server: the Management tab', function () {
 	});
 
 	test('the reports of the server', async () => {
-		for (const id of ['S1', 'S2', 'S3', 'S4', 'S5', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S22', 'HA1', 'HA2']) await tab.report(id);
+		for (const id of ['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S7', 'S8', 'S10', 'S12', 'S13', 'S14', 'S15', 'S16', 'S17', 'S22', 'HA1', 'HA2']) await tab.report(id);
 		for (const sort of ['CPU', 'DURATION', 'READS', 'EXECUTIONS']) await tab.report('S4', { sort });
 		await tab.report('B1', {}, DB);
 		assert.ok((await tab.report('B16', {}, DB)).sections[0].rows.length > 0);

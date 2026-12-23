@@ -164,7 +164,9 @@ async function run(reports, action, database, p) {
 
 // === S12 Health check =======================================================
 
-async function health(reports) {
+// The rows and the findings of the health report. `logs`: count the virtual log files too, which
+// reads the log of every database.
+async function readHealth(reports, { logs }) {
     const databasesSql = `SELECT d.name AS database_name, d.state_desc, d.recovery_model_desc,
        CONVERT(varchar(19), NULLIF(CAST(DATABASEPROPERTYEX(d.name, 'LastGoodCheckDbTime') AS datetime), '19000101'), 120) AS last_good_checkdb,
        CONVERT(varchar(19), b.last_full, 120) AS last_full_backup,
@@ -195,21 +197,26 @@ WHERE name IN ('max server memory (MB)', 'cost threshold for parallelism')`;
     // The virtual log files need SQL Server 2016 SP2; without them the rest of the report stands.
     let logNote = '';
     let vlf = new Map();
-    try {
-        const logs = await reports.rows(null, logSql);
-        vlf = new Map(logs.map(row => [row.database_name, Number(row.vlf_count)]));
+    if (logs) try {
+        const counted = await reports.rows(null, logSql);
+        vlf = new Map(counted.map(row => [row.database_name, Number(row.vlf_count)]));
     } catch {
         logNote = ' The number of virtual log files is not available on this server.';
     }
     const rows = databases.map(row => Object.assign({}, row, { vlf_count: vlf.has(row.database_name) ? vlf.get(row.database_name) : null }));
     const now = clock[0] ? clock[0].server_time : null;
     const findings = healthFindings(rows, configuration, now);
+    return { databases: rows, findings, logNote, sql: [databasesSql, ...(logs ? [logSql] : [])].join(';\n') + ';' };
+}
+
+async function health(reports) {
+    const { databases: rows, findings, logNote, sql } = await readHealth(reports, { logs: true });
     return {
         sections: [
             section('Findings', ['severity', 'database_name', 'finding'], findings),
             section('Databases', ['database_name', 'state_desc', 'recovery_model_desc', 'last_good_checkdb', 'last_full_backup', 'last_diff_backup', 'last_log_backup', 'vlf_count', 'is_auto_close_on', 'is_auto_shrink_on', 'page_verify_option_desc', 'compatibility_level', 'is_read_only'], rows)
         ],
-        sql: [databasesSql, logSql].join(';\n') + ';',
+        sql,
         note: `${findings.length === 0 ? 'Nothing to report.' : `${findings.length} finding${findings.length === 1 ? '' : 's'}.`} The backup dates come from the msdb history, the last good CHECKDB from the database itself.${logNote}`
     };
 }
@@ -612,4 +619,4 @@ ORDER BY ips.avg_fragmentation_in_percent DESC, s.name, t.name, i.name`;
     };
 }
 
-module.exports = { DIAGNOSTIC_REPORTS, run, healthFindings, foreignKeyIndexName, BENIGN_WAITS };
+module.exports = { DIAGNOSTIC_REPORTS, run, readHealth, healthFindings, foreignKeyIndexName, BENIGN_WAITS };

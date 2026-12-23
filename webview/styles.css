@@ -5754,6 +5754,236 @@ table.fp-cols .fp-center { text-align: center; }
     }
 }
 
+/* === Overview of the Management tab ======================================= */
+
+.overview {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.overview-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+}
+
+.overview-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: auto;
+    min-width: 0;
+    margin: 0;
+    padding: 8px 10px;
+    font: inherit;
+    text-align: left;
+    color: var(--vscode-foreground);
+    background: none;
+    border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.overview-tile:hover { background: var(--vscode-list-hoverBackground); }
+.overview-tile:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.overview-tile-bad { border-color: var(--vscode-errorForeground, #f14c4c); }
+.overview-tile-warn { border-color: var(--vscode-editorWarning-foreground, #cca700); }
+
+.overview-tile-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.overview-tile-value {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 24px;
+}
+
+.overview-tile-detail,
+.overview-soft {
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.overview-good { color: var(--vscode-testing-iconPassed, #2e9e44); }
+.overview-warn { color: var(--vscode-editorWarning-foreground, #cca700); }
+.overview-bad { color: var(--vscode-errorForeground, #f14c4c); }
+
+.overview-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+    gap: 12px;
+}
+
+.overview-card {
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--vscode-widget-border, var(--vscode-input-border));
+    border-radius: 4px;
+}
+
+.overview-wide { grid-column: 1 / -1; }
+
+.overview-card h3 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.overview-card ul {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.overview-finding {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    align-items: start;
+}
+
+.overview-finding .agent-badge { justify-self: start; }
+
+.overview-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    margin-top: 2px;
+    font-size: 11px;
+}
+
+.overview-message {
+    overflow: hidden;
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.overview-volume {
+    display: grid;
+    grid-template-columns: minmax(60px, 1fr) minmax(80px, 2fr) auto;
+    align-items: center;
+    gap: 10px;
+}
+
+.overview-volume-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.overview-volume-figure {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.overview-meter {
+    height: 8px;
+    overflow: hidden;
+    color: var(--vscode-textLink-foreground);
+    background: color-mix(in srgb, currentColor 20%, transparent);
+    border-radius: 4px;
+}
+
+.overview-meter-warn { color: var(--vscode-editorWarning-foreground, #cca700); }
+.overview-meter-bad { color: var(--vscode-errorForeground, #f14c4c); }
+
+.overview-meter span {
+    display: block;
+    height: 100%;
+    background: currentColor;
+    border-radius: 0 4px 4px 0;
+}
+
+.overview-cpu {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 8px;
+}
+
+.overview-cpu-scale {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    font-size: 10px;
+    line-height: 1;
+    text-align: right;
+    color: var(--vscode-descriptionForeground);
+}
+
+.overview-cpu-plot {
+    position: relative;
+    height: 110px;
+    color: var(--vscode-textLink-foreground);
+}
+
+.overview-cpu-plot svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.overview-cpu-plot polyline {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+}
+
+.overview-cpu-plot polygon {
+    fill: currentColor;
+    opacity: .12;
+}
+
+.overview-grid line {
+    stroke: var(--vscode-widget-border, var(--vscode-input-border));
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.overview-cpu-axis {
+    grid-column: 2;
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.overview-cpu-cross {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--vscode-descriptionForeground);
+    pointer-events: none;
+}
+
+.overview-cpu-tip {
+    position: absolute;
+    top: 4px;
+    margin-left: 6px;
+    padding: 2px 6px;
+    font-size: 11px;
+    white-space: nowrap;
+    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+    background: var(--vscode-editorHoverWidget-background, var(--vscode-editor-background));
+    border: 1px solid var(--vscode-editorHoverWidget-border, var(--vscode-input-border));
+    border-radius: 3px;
+    pointer-events: none;
+}
+
+.overview-cpu-tip.left { transform: translateX(calc(-100% - 12px)); }
+
 /* === Activity monitor (live) ============================================== */
 
 .mgmt-monitor {

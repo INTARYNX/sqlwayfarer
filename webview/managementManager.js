@@ -24,6 +24,11 @@ const MANAGEMENT_ROW_LINKS = (typeof module !== 'undefined' && module.exports)
     ? require('./managementLinks')
     : { linksOfRow, managementBadge };
 
+// The drawing of the overview: webview/managementOverview.js.
+const MANAGEMENT_OVERVIEW_VIEW = (typeof module !== 'undefined' && module.exports)
+    ? require('./managementOverview')
+    : { overviewHtml, overviewHover, overviewLeave };
+
 // === Input masks ===========================================================
 // What a field may hold while it is typed, the value it sends and what is
 // checked when the action is run. The mask of a parameter is declared in the
@@ -367,6 +372,7 @@ class ManagementManager {
             monitor: 'managementMonitor',
             refresh: 'managementRefreshBtn',
             time: 'managementReportTime',
+            back: 'managementBackBtn',
             autoRefresh: 'managementAutoRefresh',
             kindFilter: 'managementKindFilter'
         }, opts.ids || {});
@@ -396,6 +402,7 @@ class ManagementManager {
             monitor: byId(ids.monitor),
             refresh: byId(ids.refresh),
             time: byId(ids.time),
+            back: byId(ids.back),
             autoRefresh: byId(ids.autoRefresh),
             groupButtons: Array.from(root.querySelectorAll('.mgmt-segment-btn')),
             kindFilter: byId(ids.kindFilter)
@@ -438,6 +445,12 @@ class ManagementManager {
         // The accordion: the group that is open and the action that is unfolded.
         this.openedGroup = null;
         this.expandedAction = null;
+
+        // The report the tab opens on, instead of an empty pane.
+        this.overview = opts.overview || 'S0';
+        this.shownAction = null;
+        this.overviewAsked = false;
+        if (this.el.back) this.el.back.addEventListener('click', () => this.run(this.overview));
 
         this.monitor = this.el.monitor ? new ActivityMonitor(this) : null;
         this.buildCatalog();
@@ -499,7 +512,7 @@ class ManagementManager {
             if (row) this.run(row.dataset.action);
         });
         this.el.body.addEventListener('click', event => {
-            const link = event.target.closest('.mgmt-link');
+            const link = event.target.closest('.mgmt-link, .overview-tile');
             if (!link) return;
             if (link.dataset.kill !== undefined) {
                 this.killScript(link.dataset.kill);
@@ -511,7 +524,8 @@ class ManagementManager {
             }
             if (link.dataset.rowLink !== undefined) {
                 const target = JSON.parse(link.dataset.rowLink);
-                this.openAction(target.action, target.values, target.database);
+                if (target.tab === 'agent') this.openInAgent(target);
+                else this.openAction(target.action, target.values, target.database);
                 return;
             }
             if (link.dataset.script !== undefined) {
@@ -526,6 +540,8 @@ class ManagementManager {
         });
         this.el.body.addEventListener('click', event => this.onSectionClick(event));
         this.el.body.addEventListener('input', event => this.onSectionFilter(event));
+        this.el.body.addEventListener('mousemove', event => MANAGEMENT_OVERVIEW_VIEW.overviewHover(event));
+        this.el.body.addEventListener('mouseout', event => MANAGEMENT_OVERVIEW_VIEW.overviewLeave(event));
         this.el.body.addEventListener('keydown', event => {
             if (event.key !== 'Enter' && event.key !== ' ') return;
             if (!event.target.closest('th.mgmt-sortable')) return;
@@ -755,10 +771,12 @@ class ManagementManager {
                 return;
             }
         }
+        // The tab opens on what is asked, not on its overview.
+        this.overviewAsked = true;
         if (window.tabManager && !this.isOnScreen()) window.tabManager.switchTab('management');
         this.fillAction(actionId, values);
         const row = this.rows.get(actionId);
-        if (action.kind === 'report') {
+        if (action.kind !== 'script') {
             this.run(actionId);
             return;
         }
@@ -772,6 +790,14 @@ class ManagementManager {
         const button = row.querySelector('.mgmt-run-btn');
         if (button) button.focus();
         this.setNote(`${action.label} is filled in on the left${database ? ` for ${database}` : ''}: check it, then write its script.`, 'success');
+    }
+
+    // A job of the overview belongs to the Agent tab.
+    openInAgent(target) {
+        if (!window.agentManager || !window.tabManager) return;
+        window.agentManager.overviewAsked = true;
+        window.tabManager.switchTab('agent');
+        window.agentManager.openAction(target.action, target.values);
     }
 
     // The links of a row of the report on screen.
@@ -1676,6 +1702,8 @@ class ManagementManager {
             this.view = new Map();
             this.viewAction = message.action;
         }
+        this.shownAction = message.action;
+        this.updateBack();
         const action = asked;
         const label = action ? `${action.id} — ${action.label}` : message.action;
         this.reportAction = message.action;
@@ -1724,7 +1752,9 @@ class ManagementManager {
         if (!report) return;
         this.setNote(report.note || '', '');
         const sections = report.sections || [];
-        if (sections.length === 0) {
+        if (report.layout === 'overview') {
+            this.el.body.innerHTML = MANAGEMENT_OVERVIEW_VIEW.overviewHtml(report);
+        } else if (sections.length === 0) {
             this.el.body.innerHTML = '<p class="management-empty">The report returned nothing.</p>';
         } else {
             // A refresh replaces the grid: the filter the user is typing in keeps its focus and caret.
@@ -1943,6 +1973,8 @@ class ManagementManager {
     // The pane is handed to the live action: its title, an empty grid, no auto refresh.
     beginLive(action) {
         this.activeAction = action.id;
+        this.shownAction = action.id;
+        this.updateBack();
         this.reportAction = action.id;
         // An answer still on its way is not shown over the live report.
         this.requestId += 1;
@@ -2042,12 +2074,23 @@ class ManagementManager {
     // rows on screen are read again, except the reports that are long to read.
     onActivated() {
         this.updateDatabaseLabel();
+        const first = !this.activeAction && !this.overviewAsked;
         for (const entry of this.optionCache.values()) entry.at = 0;
         this.ensureOptions();
         if (this.monitor) this.monitor.tick();
+        if (first) {
+            this.overviewAsked = true;
+            this.run(this.overview);
+            return;
+        }
         if (this.followDatabase()) return;
         const action = this.shown ? this.actions.get(this.shown.action) : null;
         if (action && !action.heavy) this.refreshReport({ automatic: true });
+    }
+
+    // The way back to the overview is shown while another report fills the pane.
+    updateBack() {
+        if (this.el.back) this.el.back.hidden = !this.shownAction || this.shownAction === this.overview;
     }
 
     onDatabaseChanged() {
@@ -2087,6 +2130,9 @@ class ManagementManager {
         this.reportDatabase = null;
         this.requestedDatabase = null;
         this.activeAction = null;
+        this.overviewAsked = false;
+        this.shownAction = null;
+        this.updateBack();
         for (const [actionId, row] of this.rows) {
             row.classList.remove('active');
             this.clearActionError(actionId);

@@ -128,6 +128,51 @@ suite('e2e: the Management tab', function () {
 			check.done();
 		});
 
+		test(theme + ': the tab opens on the overview, and its tiles lead to the reports', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 });
+			p.setDefaultTimeout(5000);
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			const last = command => p.evaluate(name => window.__sent.filter(m => m.command === name).pop(), command);
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Demo' });
+			await p.click('[data-tab=management]');
+			const asked = await last('managementReport');
+			check(asked.action === 'S0', theme + ': the overview is asked');
+			const rows = { Findings: ['Demo', 'Sales'].map(database_name => ({ severity: 'High', database_name, finding: 'No full backup.', check: 'fullBackup' })),
+				Databases: [{ database_name: 'Demo' }, { database_name: 'Sales' }], Volumes: [{ volume: 'C:', size_gb: 100, free_gb: 3, volume_free_pct: 3 }],
+				Processor: [10, 5, 0].map(minutes_ago => ({ minutes_ago, cpu_pct: 40 + minutes_ago })), 'Blocked sessions': [],
+				'Failed jobs': [{ job_name: 'Nightly', failures: 1, last_failure: '2026-01-01 00:00:00', last_outcome: 'Failed', step_name: 'Load', message: 'Broken' }] };
+			await post({ command: 'managementReportResult', action: 'S0', database: 'Demo', requestId: asked.requestId, report: {
+				layout: 'overview', sql: 'SELECT 1;', note: '', sections: Object.entries(rows).map(([title, list]) => ({ title, columns: Object.keys(list[0] || {}), rows: list }))
+			} });
+			check((await p.locator('.overview-tile').count()) === 6 && (await p.locator('.overview-tile-bad').count()) === 4, theme + ': six tiles, four to fix');
+			const tops = await p.locator('.overview-tile').evaluateAll(list => new Set(list.map(item => item.offsetTop)).size);
+			check(tops === 1, theme + ': the tiles hold on one line');
+			check(await p.isHidden('#managementBackBtn'), theme + ': no way back from the overview');
+			const plot = await p.locator('.overview-cpu-plot').boundingBox();
+			await p.mouse.move(plot.x + plot.width - 2, plot.y + 20);
+			check(await p.textContent('.overview-cpu-tip') === '40 % — now', theme + ': the reading under the mouse');
+			await p.mouse.move(5, 5);
+			check(await p.isHidden('.overview-cpu-tip'), theme + ': gone with the mouse');
+			await p.click('.overview-chips .mgmt-link:has-text("Sales")');
+			check(await p.locator('.mgmt-action.expanded').getAttribute('data-action') === 'B4' && await p.evaluate(() => appState.currentDatabase) === 'Sales', theme + ': a database leads to its fix');
+			await p.click('[data-tile=disks]');
+			const disks = await last('managementReport');
+			await post({ command: 'managementReportResult', action: 'S3', database: 'Sales', requestId: disks.requestId, report: { sections: [{ title: 'Files', columns: ['a'], rows: [] }] } });
+			check(disks.action === 'S3' && await p.isVisible('#managementBackBtn'), theme + ': a tile leads to its report, and back');
+			await p.click('#managementBackBtn');
+			const again = await last('managementReport');
+			check(again.action === 'S0', theme + ': the overview is read again');
+			await post({ command: 'managementReportResult', action: 'S0', database: 'Sales', requestId: again.requestId, report: { layout: 'overview', sections: [{ title: 'Failed jobs', columns: [], rows: rows['Failed jobs'] }] } });
+			await p.click('.overview-card .mgmt-link:has-text("Nightly")');
+			const job = await last('agentReport');
+			check(await p.isVisible('#agentTab') && job.action === 'JOB4' && job.params.jobName === 'Nightly', theme + ': a job leads to its history');
+			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
 		test(theme + ': a row leads to its fix, and an object to its actions', async () => {
 			const check = checker();
 			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 });
