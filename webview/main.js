@@ -38,6 +38,7 @@ class MessageHandler {
                 if (message.success && window.agentManager) window.agentManager.reset();
                 if (message.success && window.dataBrowserManager) window.dataBrowserManager.reset();
                 if (message.success && window.tableDesigner) window.tableDesigner.reset();
+                if (message.success && window.domainManager) window.domainManager.reset();
                 if (this.connectionStatus.onConnectionStatus(message)) {
                     // Land directly on Query after every successful connection -
                     // Explorer (and its indexing) is opt-in, see TabManager.
@@ -119,6 +120,22 @@ class MessageHandler {
 
             case 'diagnosticsSettings':
                 if (this.queryManager) this.queryManager.setSyntaxEnabled(message.syntax);
+                break;
+
+            case 'domainsSettings':
+                if (window.domainManager) window.domainManager.setEnabled(message.enabled);
+                break;
+
+            case 'domainsList':
+                if (window.domainManager) window.domainManager.onList(message);
+                break;
+
+            case 'domainChecked':
+                if (window.domainManager) window.domainManager.onChecked(message);
+                break;
+
+            case 'domainMessage':
+                if (window.domainManager) window.domainManager.onMessage(message);
                 break;
 
             case 'formatSettings':
@@ -755,6 +772,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const exportQueue = new ExportQueue();
     const dataBrowserManager = new DataBrowserManager();
     const tableDesigner = new TableDesigner();
+    const domainManager = new DomainManager(queryManager.input);
 
     const messageHandler = new MessageHandler(
         connectionStatus,
@@ -787,6 +805,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.exportQueue = exportQueue;
     window.dataBrowserManager = dataBrowserManager;
     window.tableDesigner = tableDesigner;
+    window.domainManager = domainManager;
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;

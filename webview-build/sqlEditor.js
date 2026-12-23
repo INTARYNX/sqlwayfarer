@@ -21,8 +21,8 @@
 // editor" without needing to know it's not a <textarea> anymore - only
 // sqlAutocomplete.js's caret-pixel positioning needed a real rewrite (CM's
 // coordsAtPos vs the old mirror-div trick), see its own comments.
-import { EditorView, keymap, lineNumbers, drawSelection, dropCursor, rectangularSelection, crosshairCursor, placeholder, Decoration, ViewPlugin } from '@codemirror/view';
-import { EditorState, EditorSelection, RangeSetBuilder, Compartment } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers, drawSelection, dropCursor, rectangularSelection, crosshairCursor, placeholder, Decoration, ViewPlugin, hoverTooltip } from '@codemirror/view';
+import { EditorState, EditorSelection, RangeSetBuilder, Compartment, StateEffect, StateField } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab, lineComment, lineUncomment } from '@codemirror/commands';
 import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language';
 import { sql, MSSQL } from '@codemirror/lang-sql';
@@ -56,6 +56,34 @@ const sqlHighlightStyle = HighlightStyle.define([
 // actual authority on where batches split, this just mirrors its regex
 // closely enough to look right.
 const GO_LINE_RE = /^[ \t]*GO([ \t]+\d+)?[ \t]*(--.*)?$/i;
+
+// === Hints of the business domains ===
+// Kept apart from the syntax errors (setDiagnostics replaces all of its own).
+const setHintsEffect = StateEffect.define();
+const hintsOwner = new WeakMap();
+const hintField = StateField.define({
+    create: () => Decoration.none,
+    update(marks, transaction) {
+        let next = marks.map(transaction.changes);
+        for (const effect of transaction.effects) {
+            if (!effect.is(setHintsEffect)) continue;
+            const length = transaction.state.doc.length;
+            next = Decoration.set(effect.value
+                .filter(hint => hint.from >= 0 && hint.to > hint.from && hint.to <= length)
+                .map(hint => Decoration.mark({ class: 'cm-domain-hint', hint }).range(hint.from, hint.to)), true);
+        }
+        return next;
+    },
+    provide: field => EditorView.decorations.from(field)
+});
+const hintTooltip = hoverTooltip((view, pos) => {
+    const owner = hintsOwner.get(view);
+    if (!owner || typeof owner.hintTooltip !== 'function') return null;
+    let found = null;
+    view.state.field(hintField).between(pos, pos, (from, to, mark) => { found = { from, to, hint: mark.spec.hint }; });
+    if (!found) return null;
+    return { pos: found.from, end: found.to, above: true, create: () => ({ dom: owner.hintTooltip(found.hint) }) };
+});
 
 function buildGoDecorations(view) {
     const builder = new RangeSetBuilder();
@@ -265,6 +293,8 @@ function attach(container, options = {}) {
         doc: options.initialDoc || '',
         extensions: [
             ...baseExtensions(options, historyBox),
+            hintField,
+            hintTooltip,
             EditorView.updateListener.of((update) => {
                 if (update.docChanged) onContentChanged(changeSource);
             })
@@ -283,6 +313,7 @@ function attach(container, options = {}) {
     };
 
     container.cmView = view;
+    hintsOwner.set(view, container);
 
     // Forgets what can be undone. For a text that replaces the whole content (a
     // query tab opened): going back with Ctrl+Z would give the text of another tab.
@@ -450,6 +481,10 @@ function attach(container, options = {}) {
         }
         view.dispatch(setDiagnostics(view.state, diagnostics));
     };
+    // Underlines what the business domains know something about: [{ from, to, rules }]
+    // (see webview/domainHints.js). `container.hintTooltip(hint)` gives the element shown
+    // when the pointer is over one.
+    container.setHints = hints => view.dispatch({ effects: setHintsEffect.of(hints || []) });
     // 'scroll' doesn't bubble, and the element that actually scrolls is
     // view.scrollDOM (a descendant of container, CM's own .cm-scroller) -
     // forward it so a plain container.addEventListener('scroll', ...), as

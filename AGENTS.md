@@ -204,6 +204,17 @@ the table and writes the script. The script is one transaction in one batch, so:
 `test/liveTableDesigner.test.js` runs the scripts, random edits included, and reads
 the table again: sent back untouched, it must give "no changes".
 
+### Business domains (experimental)
+
+Off unless `sqlwayfarer.experimental.domains` is on. A domain is a JSON file
+(`database/businessDomain.js`: format, reading, check against the database) that
+says what is known of a subject: tables, links, rules with their proof, queries.
+`webview/domainHints.js` finds in a query what the rules are `about`, and `on` says
+which action makes them matter; when the table of a column is not certain, nothing is
+underlined. `webview/domainManager.js` is the tooltip and the Domains tab. Domains are
+about code and metadata: no row of a user table is ever read, and a query of a domain is
+only described by the server. `examples/` ships with the extension.
+
 ### A database of the size of a real legacy one
 
 `test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch

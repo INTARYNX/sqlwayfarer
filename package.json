@@ -202,6 +202,11 @@
           "default": true,
           "description": "The Open SQL Wayfarer command opens the last connection used straight away, instead of asking which one."
         },
+        "sqlwayfarer.experimental.domains": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Experimental. Business domains: a Domains tab that maps the tables of a business subject with their traps, and an underline in the query editor on what a domain warns about. Domains are files (`.domain.json`) that can be shared; nothing is sent anywhere."
+        },
         "sqlwayfarer.diagnostics.syntax": {
           "type": "boolean",
           "default": false,

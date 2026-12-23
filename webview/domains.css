@@ -1,0 +1,153 @@
+/* The business domains (experimental): the Domains tab, and what they show in
+   the query editor. See webview/domainManager.js. */
+
+#domainsTabBtn[hidden], .query-hints-btn[hidden], .domain-message[hidden] { display: none; }
+
+#domainsTab button, .domain-tip button, .query-hints-btn { font-family: var(--vscode-font-family); font-weight: 400; }
+#domainsTab.active { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.domains-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; }
+
+/* === The list === */
+.domains-list { min-height: 0; overflow: auto; border-right: 1px solid var(--vscode-panel-border); padding: 10px 8px; }
+.domains-list-head button { width: 100%; margin: 0 0 8px; }
+.domains-group { margin: 10px 6px 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.domains-group .codicon, .domains-unreadable .codicon { font-size: 12px; vertical-align: -2px; }
+.domains-item {
+    display: block; width: 100%; margin: 0 0 2px; padding: 6px 8px; text-align: left;
+    background: transparent; color: var(--vscode-foreground); border: 1px solid transparent; border-radius: 4px;
+}
+.domains-item:hover { background: var(--vscode-list-hoverBackground); }
+.domains-item.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+.domains-item-title { display: block; line-height: 1.35; }
+.domains-item-meta { display: block; margin-top: 2px; font-size: 11px; opacity: .75; }
+.domains-unreadable { margin: 8px 6px; font-size: 12px; color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+
+/* === The map === */
+.domains-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.domain-head { padding: 12px 16px 10px; border-bottom: 1px solid var(--vscode-panel-border); }
+.domain-head-row { display: flex; align-items: flex-start; gap: 12px; }
+.domain-head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; line-height: 1.4; }
+.domain-head p { margin: 4px 0 0; max-width: 90ch; line-height: 1.45; color: var(--vscode-descriptionForeground); }
+.domain-actions { display: flex; flex: none; gap: 6px; }
+.domains-list-head button, .domain-actions button, .domain-snippet button, .domain-answers button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: auto; margin: 0; padding: 3px 9px; font-size: 12px;
+    background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); border: 1px solid transparent; border-radius: 3px;
+}
+.domains-list-head button { width: 100%; margin-bottom: 4px; }
+.domains-list-head button:hover, .domain-actions button:hover, .domain-snippet button:hover, .domain-answers button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.domain-answers button.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.domain-answers button.primary:hover { background: var(--vscode-button-hoverBackground); }
+.domain-actions .codicon, .domains-list-head .codicon, .domain-snippet button .codicon, .domain-answers .codicon { font-size: 13px; }
+.domain-check { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; font-size: 12px; }
+.domain-check .codicon { font-size: 14px; }
+.domain-check.good { color: var(--vscode-charts-green); }
+.domain-check.bad { color: var(--vscode-errorForeground); }
+.domain-message { padding: 6px 16px; font-size: 12px; border-bottom: 1px solid var(--vscode-panel-border); overflow-wrap: anywhere; }
+.domain-message.error { color: var(--vscode-errorForeground); }
+
+.domain-map { position: relative; flex: 1; min-height: 0; overflow: auto; }
+.domain-map-size { margin: auto; overflow: hidden; }
+.domain-canvas { position: relative; transform-origin: 0 0; }
+.domain-canvas svg { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.domain-canvas marker path { fill: var(--vscode-descriptionForeground); }
+#domainArrowNear path { fill: var(--vscode-focusBorder); }
+.domain-edge { fill: none; stroke: var(--vscode-descriptionForeground); stroke-width: 1.3; }
+.domain-edge.deduced { stroke-dasharray: 5 4; }
+.domain-edge.near { stroke: var(--vscode-focusBorder); stroke-width: 2; }
+.domain-edge.far { opacity: .3; }
+.domain-node {
+    position: absolute; display: flex; flex-direction: column; justify-content: center; margin: 0; padding: 6px 10px; text-align: left;
+    background: var(--vscode-editorWidget-background); color: var(--vscode-foreground); border: 1px solid var(--vscode-descriptionForeground); border-radius: 6px;
+}
+.domain-node:hover { background: var(--vscode-editorWidget-background); border-color: var(--vscode-focusBorder); }
+.domain-node:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.domain-node.active { border-color: var(--vscode-focusBorder); box-shadow: 0 0 0 1px var(--vscode-focusBorder); }
+.domain-node.far > :not(.domain-pins) { opacity: .5; }
+.domain-node > span:not(.domain-pins) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.domain-node-schema { font-size: 10px; color: var(--vscode-descriptionForeground); }
+.domain-node-name { font-size: 13px; font-weight: 600; line-height: 1.35; }
+.domain-node-role { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.domain-pins { position: absolute; top: -9px; right: 6px; display: flex; gap: 3px; }
+.domain-pin {
+    display: inline-flex; align-items: center; gap: 2px; padding: 1px 5px; font-size: 11px; font-weight: 600; line-height: 15px;
+    background: var(--vscode-editor-background); border: 1px solid currentColor; border-radius: 9px;
+}
+.domain-pin .codicon { font-size: 11px; }
+.domain-legend { position: sticky; left: 0; bottom: 0; padding: 4px 12px 8px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.domain-legend span { display: inline-block; width: 22px; margin: 0 4px 0 10px; vertical-align: 3px; border-top: 1.5px solid currentColor; }
+.domain-legend span.dashed { border-top-style: dashed; }
+
+/* One colour for each kind, always beside its icon and its name. */
+.anomaly { --domain-kind: var(--vscode-charts-red); }
+.trap { --domain-kind: var(--vscode-charts-orange); }
+.inconsistency { --domain-kind: var(--vscode-charts-purple); }
+.rule { --domain-kind: var(--vscode-charts-blue); }
+.domain-pin, .domain-rule summary > .codicon, .domain-tip h5 .codicon { color: var(--domain-kind); }
+
+/* === The panel === */
+.domains-side { min-height: 0; overflow: auto; padding: 12px 14px 24px; border-left: 1px solid var(--vscode-panel-border); }
+.domains-side h3 { margin: 6px 0 2px; font-size: 14px; }
+.domains-side h4 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; }
+.domains-side h4:first-child { margin-top: 0; }
+.domains-side p { margin: 4px 0; line-height: 1.45; }
+.domain-count, .domain-none { font-weight: 400; color: var(--vscode-descriptionForeground); }
+.domain-back, .domain-object {
+    width: auto; margin: 0; padding: 0; font: inherit; text-align: left; overflow-wrap: anywhere;
+    background: none; border: none; color: var(--vscode-textLink-foreground);
+}
+.domain-back { font-size: 12px; }
+.domain-back .codicon { font-size: 12px; vertical-align: -2px; }
+.domain-back:hover, .domain-object:hover { background: none; text-decoration: underline; }
+.domain-columns { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.domains-side code { font-family: var(--vscode-editor-font-family); font-size: 11.5px; overflow-wrap: anywhere; }
+.domain-columns code { padding: 1px 5px; background: var(--vscode-textCodeBlock-background); border-radius: 3px; }
+.domain-link { margin: 0 0 6px; line-height: 1.45; }
+.domain-deduced { display: block; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.domain-rule { margin: 0 0 4px; border: 1px solid var(--vscode-panel-border); border-radius: 4px; }
+.domain-rule summary { display: flex; align-items: flex-start; gap: 7px; padding: 6px 8px; line-height: 1.4; list-style: none; cursor: pointer; }
+.domain-rule summary::-webkit-details-marker { display: none; }
+.domain-rule summary:hover { background: var(--vscode-list-hoverBackground); }
+.domain-rule summary span { flex: 1; }
+.domain-rule summary em { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.domain-rule summary .codicon { font-size: 14px; line-height: 19px; }
+.domain-rule.rejected summary span { text-decoration: line-through; opacity: .7; }
+.domain-rule > :not(summary) { margin: 6px 10px 8px 29px; }
+.domain-tested { font-size: 12px; color: var(--vscode-descriptionForeground); }
+.domain-tested .codicon { font-size: 12px; vertical-align: -2px; }
+.domain-source { font-size: 12px; }
+.domain-source > span { color: var(--vscode-descriptionForeground); }
+.domain-source > code { display: block; margin-top: 3px; padding: 4px 7px; white-space: pre-wrap; background: var(--vscode-textCodeBlock-background); border-radius: 3px; }
+.domain-problem { margin: 4px 0; font-size: 12px; color: var(--vscode-errorForeground); }
+.domain-problem .codicon { font-size: 13px; vertical-align: -2px; }
+.domain-answers { display: flex; flex-wrap: wrap; gap: 6px; }
+.domain-snippet { margin-bottom: 14px; }
+.domain-snippet-title { font-weight: 600; line-height: 1.4; }
+.domain-snippet pre { max-height: 130px; margin: 6px 0; padding: 7px 8px; overflow: auto; font-family: var(--vscode-editor-font-family); font-size: 11.5px; line-height: 1.45; background: var(--vscode-textCodeBlock-background); border-radius: 3px; }
+
+/* === In the query editor === */
+.cm-domain-hint { text-decoration: underline dotted 2px var(--vscode-charts-orange); text-underline-offset: 3px; text-decoration-skip-ink: none; }
+.cm-tooltip.cm-tooltip-hover:has(.domain-tip) {
+    background: var(--vscode-editorHoverWidget-background); color: var(--vscode-editorHoverWidget-foreground);
+    border: 1px solid var(--vscode-editorHoverWidget-border); border-radius: 4px; box-shadow: 0 3px 12px rgb(0 0 0 / .25);
+}
+.domain-tip { max-width: 440px; max-height: 340px; overflow: auto; font-family: var(--vscode-font-family); font-size: 13px; }
+.domain-tip section { padding: 10px 12px; }
+.domain-tip section + section { border-top: 1px solid var(--vscode-editorHoverWidget-border); }
+.domain-tip h5 { margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.domain-tip h5 .codicon { font-size: 14px; vertical-align: -2px; }
+.domain-tip p { margin: 0 0 6px; line-height: 1.45; }
+.domain-tip-source { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.query-hints-btn {
+    display: inline-flex; align-items: center; gap: 4px; flex: none; width: auto; margin: 0; padding: 1px 7px; font-size: 12px;
+    background: transparent; color: var(--vscode-foreground); border: 1px solid transparent; border-radius: 3px;
+}
+.query-hints-btn .codicon { font-size: 14px; color: var(--vscode-charts-orange); }
+.query-hints-btn:hover, .query-hints-btn:focus-visible { background: var(--vscode-list-hoverBackground); }
+.query-hints-btn + .shortcuts-btn { margin-left: 0; }
+
+/* Not enough room for three columns: the panel goes under the map. */
+@media (max-width: 1050px) {
+    .domains-body { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+    .domains-list { grid-row: 1 / 3; }
+    .domains-side { grid-column: 2; border-left: none; border-top: 1px solid var(--vscode-panel-border); }
+}

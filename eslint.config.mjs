@@ -67,6 +67,8 @@ export default [{
             QueryFileManager: "readonly",
             InstanceTree: "readonly",
             InstanceFilter: "readonly",
+            DomainHints: "readonly",
+            DomainManager: "readonly",
             InstanceFilterDialog: "readonly",
             INSTANCE_SERVER_FOLDERS: "readonly",
             INSTANCE_DATABASE_FOLDERS: "readonly",

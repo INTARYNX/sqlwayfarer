@@ -9,6 +9,7 @@
     <link href="{{STYLES_URI}}" rel="stylesheet">
     <link href="{{COMMENTS_STYLES_URI}}" rel="stylesheet">
     <link href="{{CODE_VIEW_STYLES_URI}}" rel="stylesheet">
+    <link href="{{DOMAINS_STYLES_URI}}" rel="stylesheet">
     <link href="{{QUERY_PLAN_STYLES_URI}}" rel="stylesheet">
     <style>
         /* Startup overlay: covers the app until the webview reports it is
@@ -119,6 +120,7 @@
                 <button class="tab-button tool-tab" data-tab="management" aria-label="Management" title="Management - reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-tools"></i><span class="tab-button-label">Management</span></button>
                 <button class="tab-button tool-tab" data-tab="agent" aria-label="Agent" title="Agent - SQL Server Agent reports (read-only queries) and T-SQL scripts written to a new query tab - nothing is run from here"><i class="codicon codicon-calendar"></i><span class="tab-button-label">Agent</span></button>
                 <button class="tab-button tool-tab" data-tab="dataBrowser" aria-label="Data Browser" title="Data Browser - view, search and edit the rows of a table or a view; changes are staged and the SQL script is generated"><i class="codicon codicon-table"></i><span class="tab-button-label">Data</span></button>
+                <button class="tab-button tool-tab" data-tab="domains" id="domainsTabBtn" aria-label="Domains" title="Domains (experimental) - what is known of a business subject: its tables, its traps and its queries" hidden><i class="codicon codicon-book"></i><span class="tab-button-label">Domains</span></button>
             </div>
             <div class="header-actions">
                 <!-- Where the Explorer and the autocompletion read the schema from; queries always run on this tab's connection. -->
@@ -700,6 +702,24 @@
                 </div>
             </div>
 
+            <!-- Domains Tab (experimental) - filled by DomainManager -->
+            <div id="domainsTab" class="tab-content">
+                <div class="domains-body">
+                    <nav class="domains-list" aria-label="Domains">
+                        <div class="domains-list-head">
+                            <button id="domainOpenBtn" title="Open a domain somebody gave you (.domain.json)"><i class="codicon codicon-folder-opened"></i> Open a file…</button>
+                        </div>
+                        <div id="domainsItems"></div>
+                    </nav>
+                    <section class="domains-main">
+                        <div id="domainHead" class="domain-head"></div>
+                        <div id="domainMessage" class="domain-message" role="status" hidden></div>
+                        <div id="domainMap" class="domain-map"></div>
+                    </section>
+                    <aside id="domainSide" class="domains-side" aria-label="About the selected table"></aside>
+                </div>
+            </div>
+
             <!-- Query Tab -->
             <div id="queryTab" class="tab-content active">
                 <div class="query-tab-body">
@@ -730,6 +750,7 @@
                                     <button id="queryCommitBtn" class="query-transaction-btn" type="button">Commit</button>
                                     <button id="queryRollbackBtn" class="query-transaction-btn" type="button">Roll back</button>
                                 </span>
+                                <button id="queryHintsBtn" class="query-hints-btn" type="button" hidden title="What the business domains know about this query"><i class="codicon codicon-lightbulb"></i><span id="queryHintsCount"></span></button>
                                 <button id="shortcutsBtn" class="shortcuts-btn" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><i class="codicon codicon-keyboard"></i></button>
                             </div>
                         </div>
@@ -1170,6 +1191,8 @@
     <script src="{{AGENT_MANAGER_URI}}"></script>
     <script src="{{DATA_BROWSER_MANAGER_URI}}"></script>
     <script src="{{TABLE_DESIGNER_URI}}"></script>
+    <script src="{{DOMAIN_HINTS_URI}}"></script>
+    <script src="{{DOMAIN_MANAGER_URI}}"></script>
     <script src="{{GRAPH_EXPORT_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>

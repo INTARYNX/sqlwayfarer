@@ -51,8 +51,11 @@ const ScriptHandlers = require('./handlers/ScriptHandlers');
 const ManagementHandlers = require('./handlers/ManagementHandlers');
 const { browse } = require('../database/serverFiles');
 const AgentHandlers = require('./handlers/AgentHandlers');
+const DomainHandlers = require('./handlers/DomainHandlers');
+const DomainStorage = require('../storage/DomainStorage');
 const DataBrowserHandlers = require('./handlers/DataBrowserHandlers');
 const { createDataBrowserImportFileUi } = require('./handlers/dataBrowserImportUi');
+const createDomainUi = require('./handlers/domainUi');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
@@ -186,6 +189,14 @@ class SqlWayfarerPanel {
         this._dataBrowser = new DataBrowserHandlers(post, {
             connectionManager: this._connectionManager,
             importFileUi: createDataBrowserImportFileUi(vscode)
+        });
+        // Business domains (experimental, see sqlwayfarer.experimental.domains): files of the
+        // extension, checked against the schema the Explorer reads.
+        this._domains = new DomainHandlers(post, {
+            storage: new DomainStorage(path.join(context.globalStorageUri.fsPath, 'domains')),
+            connectionManager: this._schemaRouter,
+            examplePath: path.join(this._extensionUri.fsPath, 'examples', 'adventureworks-sales.domain.json'),
+            ui: createDomainUi(vscode)
         });
         this._recent = new RecentHandlers(post, { connectionManager: this._connectionManager });
         this._compare = new CompareHandlers(post, {
@@ -548,6 +559,10 @@ class SqlWayfarerPanel {
         this.post({ command: 'formatSettings', settings: readFormatSettings(vscode.workspace.getConfiguration('sqlwayfarer.format')) });
     }
 
+    _postDomainsSettings() {
+        this.post({ command: 'domainsSettings', enabled: vscode.workspace.getConfiguration('sqlwayfarer.experimental').get('domains', false) === true });
+    }
+
     _postDiagnosticsSettings() {
         const syntax = vscode.workspace.getConfiguration('sqlwayfarer.diagnostics').get('syntax', false) === true;
         // Off: the connection of the check is closed, not kept for nothing.
@@ -567,6 +582,7 @@ class SqlWayfarerPanel {
             if (event.affectsConfiguration('sqlwayfarer.autocomplete')) this._postAutocompleteSettings();
             if (event.affectsConfiguration('sqlwayfarer.diagnostics')) this._postDiagnosticsSettings();
             if (event.affectsConfiguration('sqlwayfarer.format')) this._postFormatSettings();
+            if (event.affectsConfiguration('sqlwayfarer.experimental')) this._postDomainsSettings();
         }));
         this._panel.webview.onDidReceiveMessage(
             async message => {
@@ -640,7 +656,7 @@ class SqlWayfarerPanel {
             case 'getTableSampleData':          await d.handleGetTableSampleData(message.database, message.tableName, message.limit); break;
             case 'getObjectColumns':            await d.handleGetObjectColumns(message.database, message.objectName); break;
             case 'getObjectParameters':          await d.handleGetObjectParameters(message.database, message.objectName); break;
-            case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); this._postFormatSettings(); break;
+            case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); this._postFormatSettings(); this._postDomainsSettings(); break;
             // Keyboard shortcuts (see KeyboardController)
             case 'getKeyboardSettings':         if (this._keyboard) await this._keyboard.onPageReady(this); break;
             case 'keyboardContext':             if (this._keyboard) await this._keyboard.onPageContext(this, message); break;
@@ -778,6 +794,14 @@ class SqlWayfarerPanel {
             // Query graph (tables read by the editor's SQL, and how they join)
             case 'getQueryGraph':                await this._queryGraph.handleGetQueryGraph(message.database, message.sql); break;
 
+            // Business domains
+            case 'getDomains':                  await this._domains.handleList(); break;
+            case 'openDomainFile':              await this._domains.handleOpenFile(); break;
+            case 'setDomainRuleStatus':         await this._domains.handleRuleStatus(message.database, message.id, message.index, message.title, message.status); break;
+            case 'exportDomain':                await this._domains.handleExport(message.database, message.id); break;
+            case 'deleteDomain':                await this._domains.handleDelete(message.database, message.id); break;
+            case 'checkDomain':                 await this._domains.handleCheck(message.database, message.id, message.target); break;
+
             // Export
             case 'exportDataDictionary':        await this._export.handleExportDataDictionary(message.database, message.full); break;
             case 'exportCsv':                   await this._export.handleExportCsv(message.csv, message.defaultName, message.tabId); break;
@@ -839,6 +863,9 @@ class SqlWayfarerPanel {
         html = html.replace('{{OBJECT_DRAG_URI}}',          u('webview', 'objectDrag.js'));
         html = html.replace('{{QUERY_FILE_MANAGER_URI}}',   u('webview', 'queryFileManager.js'));
         html = html.replace('{{INSTANCE_NODES_URI}}',       u('webview', 'instanceNodes.js'));
+        html = html.replace('{{DOMAINS_STYLES_URI}}',       u('webview', 'domains.css'));
+        html = html.replace('{{DOMAIN_HINTS_URI}}',         u('webview', 'domainHints.js'));
+        html = html.replace('{{DOMAIN_MANAGER_URI}}',       u('webview', 'domainManager.js'));
         html = html.replace('{{INSTANCE_FILTER_URI}}',      u('webview', 'instanceFilter.js'));
         html = html.replace('{{INSTANCE_TREE_URI}}',        u('webview', 'instanceTree.js'));
         html = html.replace('{{LINE_DIFF_URI}}',            u('webview', 'lineDiff.js'));

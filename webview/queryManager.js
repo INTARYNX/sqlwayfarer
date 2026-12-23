@@ -431,6 +431,7 @@ class QueryManager {
     refreshRunState() {
         this._applyRunState();
         if (this.targetDatabase() && /database to run on/.test(this.status.textContent)) this.setStatus('', '');
+        if (window.domainManager) window.domainManager.scheduleHints();
     }
 
     // Called by ExplorerManager whenever the shared database selector changes
@@ -441,6 +442,7 @@ class QueryManager {
         this.estimatedPlanBtn.disabled = !target || this.isRunning;
         this.includeActualPlanToggle.disabled = !target || this.isRunning;
         if (this.queryGraphBtn) this.queryGraphBtn.disabled = !database;
+        if (window.domainManager) window.domainManager.scheduleHints();
         if (!this.isRunning) {
             this.setStatus(target ? '' : (this.runsOnOtherConnection() ? 'Choose the database to run on ("Run on").' : 'Select a database above to run queries.'), '');
         }

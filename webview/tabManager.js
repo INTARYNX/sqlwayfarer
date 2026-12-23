@@ -34,10 +34,13 @@ class TabManager {
 
     switchTab(tabName) {
         // Check if user can access tabs that require connection
-        if ((tabName === 'explorer' || tabName === 'query' || tabName === 'compare' || tabName === 'management' || tabName === 'agent' || tabName === 'dataBrowser') && !appState.isConnected) {
+        if ((tabName === 'explorer' || tabName === 'query' || tabName === 'compare' || tabName === 'management' || tabName === 'agent' || tabName === 'dataBrowser' || tabName === 'domains') && !appState.isConnected) {
             this.showStatus('Please connect to a database first before using this feature.', 'error');
             return;
         }
+
+        // The tab of an experiment that was turned off since the panel was left on it.
+        if (tabName === 'domains' && !(window.domainManager && window.domainManager.enabled)) tabName = 'query';
 
         appState.activeTab = tabName;
 
@@ -81,6 +84,9 @@ class TabManager {
         }
         if (tabName === 'dataBrowser' && window.dataBrowserManager) {
             window.dataBrowserManager.onActivated();
+        }
+        if (tabName === 'domains') {
+            window.domainManager.onActivated();
         }
     }
 
