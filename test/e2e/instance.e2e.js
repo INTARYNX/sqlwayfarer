@@ -5,6 +5,9 @@ const playwright = loadPlaywright();
 const obj = (type, schema, name) => ({ object_type: type, schema_name: schema, object_name: name, name: schema === 'dbo' ? name : `${schema}.${name}`, qualified_name: `${schema}.${name}` });
 const OBJECTS = [obj('Table', 'dbo', 'Orders'), obj('Table', 'dbo', 'Customers'), obj('View', 'Sales', 'vOrders'), obj('Procedure', 'dbo', 'usp_Load'), obj('Function', 'dbo', 'fnTotal')];
 
+// The rows that belong to a database: the server and its folders are always there.
+const ofDatabases = p => p.$$eval('#instanceTree .instance-row[data-database]', els => els.map(e => `${e.dataset.kind}:${e.querySelector('.instance-name').textContent}`));
+
 suite('e2e: the instance tree', function () {
 	this.timeout(120000);
 	let browser;
@@ -20,7 +23,7 @@ suite('e2e: the instance tree', function () {
 			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1100, height: 700 });
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			const sent = () => p.evaluate(() => window.__sent.slice());
-			const rows = () => p.$$eval('#instanceTree .instance-row', els => els.map(e => `${e.dataset.kind}:${e.querySelector('.instance-name').textContent}`));
+			const rows = () => ofDatabases(p);
 			await post({ command: 'connectionStatus', success: true, message: 'ok' });
 			await post({ command: 'databasesLoaded', databases: ['AppDb'], currentDatabase: 'AppDb' });
 
@@ -36,7 +39,8 @@ suite('e2e: the instance tree', function () {
 
 			await post({ command: 'instanceDatabases', databases: ['AppDb', 'Archive'] });
 			check(JSON.stringify(await rows()) === '["db:AppDb","db:Archive"]', `${theme}: databases listed, closed`);
-			check(await p.$eval('.instance-row .instance-chevron', e => e.classList.contains('codicon-chevron-right')), `${theme}: closed chevron`);
+			check(await p.$eval('.instance-row .instance-chevron', e => e.classList.contains('codicon-chevron-down')), `${theme}: the server is open`);
+			check(await p.$eval('.instance-row[data-key="db:AppDb"] .instance-chevron', e => e.classList.contains('codicon-chevron-right')), `${theme}: closed chevron`);
 
 			await p.evaluate(() => { window.__sent.length = 0; });
 			await p.click('.instance-row[data-key="db:AppDb"]');
@@ -44,16 +48,16 @@ suite('e2e: the instance tree', function () {
 			check((await p.textContent('#instanceTree')).includes('Loading'), `${theme}: says it is loading`);
 			check((await p.locator('#instanceTree .panel-spinner').count()) > 0, `${theme}: a spinner turns while it loads`);
 			await post({ command: 'instanceObjects', database: 'AppDb', objects: OBJECTS });
-			check(JSON.stringify(await rows()) === '["db:AppDb","group:Tables","group:Views","group:Procedures","group:Functions","db:Archive"]', `${theme}: groups under the database (${JSON.stringify(await rows())})`);
+			check(JSON.stringify(await rows()) === '["db:AppDb","group:Tables","group:Views","folder:Programmability","door:Query Store","folder:Storage","folder:Security","db:Archive"]', `${theme}: groups under the database (${JSON.stringify(await rows())})`);
 			check(await p.$eval('.instance-row[data-key="db:AppDb"] .instance-chevron', e => e.classList.contains('codicon-chevron-down')), `${theme}: open chevron`);
 
 			await p.click('.instance-row[data-key="grp:AppDb:Table"]');
-			check((await rows()).filter(r => r.startsWith('object')).join() === 'object:Orders,object:Customers', `${theme}: the group opens on its objects`);
+			check((await rows()).filter(r => r.startsWith('object')).join() === 'object:dbo.Orders,object:dbo.Customers', `${theme}: the group opens on its objects`);
 
 			// Context menu of an object.
 			await p.click('.instance-row[data-name="dbo.Orders"]', { button: 'right' });
 			const menu = await p.$$eval('.script-menu .script-menu-item', els => els.map(e => e.textContent));
-			check(menu.includes('Rename…') && menu.includes('Delete…') && menu.includes('Show details') && menu.some(l => l.startsWith('Script as')), `${theme}: the menu has Script, Rename, Delete (${menu.join(' | ')})`);
+			check(menu.includes('Rename…') && menu.includes('Delete…') && menu[0] === 'New Query' && menu.includes('View Dependencies') && menu.includes('Script Table as'), `${theme}: the menu has Script, Rename, Delete (${menu.join(' | ')})`);
 			await p.evaluate(() => { window.__sent.length = 0; });
 			await p.click('.script-menu-item:has-text("Delete…")');
 			const del = (await sent()).find(m => m.command === 'dropInstanceObject');
@@ -61,7 +65,8 @@ suite('e2e: the instance tree', function () {
 
 			await p.click('.instance-row[data-name="dbo.Orders"]', { button: 'right' });
 			await p.evaluate(() => { window.__sent.length = 0; });
-			await p.click('.script-menu-item:has-text("SELECT")');
+			await p.click('.script-menu-item:has-text("Script Table as")');
+			await p.click('.script-menu-item:text-is("SELECT To")');
 			const script = (await sent()).find(m => m.command === 'generateInstanceScript');
 			check(script && script.scriptType === 'select' && script.database === 'AppDb', `${theme}: a script is asked for the object's own database`);
 
@@ -73,10 +78,11 @@ suite('e2e: the instance tree', function () {
 			check(await p.evaluate(() => window.queryManager.input.value) === 'SELECT 2', `${theme}: none for the database the editor runs on`);
 
 			// Filter.
-			await p.fill('#instanceFilterInput', 'vord');
-			check(JSON.stringify(await rows()) === '["db:AppDb","group:Views","object:Sales.vOrders"]', `${theme}: the filter keeps the matches, opened (${JSON.stringify(await rows())})`);
 			await p.fill('#instanceFilterInput', 'zzz');
-			check((await p.textContent('#instanceTree')).includes('Nothing matches'), `${theme}: says nothing matches`);
+			await p.waitForTimeout(400);
+			const search = (await sent()).find(m => m.command === 'searchInstanceObjects');
+			await post({ command: 'instanceSearched', id: search.id, results: [] });
+			check((await p.textContent('#instanceTree')).includes('No object matches'), `${theme}: says nothing matches`);
 			await p.fill('#instanceFilterInput', '');
 
 			// Refresh and the change reported by the extension.
@@ -95,6 +101,7 @@ suite('e2e: the instance tree', function () {
 			await p.click('#panelTabFiles');
 			check(await p.isVisible('#sqlFilesView') && !(await p.isVisible('#instanceView')), `${theme}: back to Files`);
 			check(p.errors.length === 0, `${theme}: no page error: ` + p.errors.join(' | '));
+			check.done();
 			await p.close();
 		});
 	}
@@ -109,7 +116,7 @@ suite('e2e: the instance tree', function () {
 		await p.click('#panelTabInstance');
 		await post({ command: 'instanceDatabases', databases: ['AppDb'] });
 		await p.focus('#instanceTree');
-		await p.keyboard.press('ArrowDown');
+		for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowDown'); // the server, Databases, AppDb
 		await p.keyboard.press('ArrowRight');
 		await post({ command: 'instanceObjects', database: 'AppDb', objects: OBJECTS });
 		await p.keyboard.press('ArrowDown');
@@ -269,7 +276,7 @@ suite('e2e: the instance tree', function () {
 		await p.fill('#instanceFilterInput', '');
 		await p.waitForTimeout(400);
 		check((await sent()).length === 0, 'an empty box makes no network call at all');
-		check(JSON.stringify(await rows()) === '["db:AppDb:AppDb","db:Archive:Archive"]', 'back to the closed browse tree (' + JSON.stringify(await rows()) + ')');
+		check(JSON.stringify((await rows()).filter(r => r.startsWith('db:'))) === '["db:AppDb:AppDb","db:Archive:Archive"]', 'back to the closed browse tree (' + JSON.stringify(await rows()) + ')');
 
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		await p.close();
@@ -304,4 +311,168 @@ suite('e2e: the instance tree', function () {
 		await p.close();
 	});
 
+	const connected = async (options, viewport = { width: 1300, height: 800 }) => {
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', viewport, options);
+		p.setDefaultTimeout(5000);
+		p.say = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		p.sent = command => p.evaluate(c => window.__sent.filter(m => m.command === c), command);
+		p.editor = () => p.evaluate(() => window.queryManager.input.value);
+		p.menu = async (key, ...path) => {
+			await p.click(`.instance-row[data-key="${key}"]`, { button: 'right' });
+			const labels = await p.$$eval('.script-menu .script-menu-item', els => els.map(e => e.textContent));
+			for (const label of path) await p.click(`.script-menu-item:text-is("${label}")`);
+			await p.waitForTimeout(100);
+			return labels;
+		};
+		await p.say({ command: 'connectionStatus', success: true, message: 'ok' });
+		await p.say({ command: 'databasesLoaded', databases: ['master', 'AppDb', 'Archive'], currentDatabase: 'AppDb' });
+		await p.say({ command: 'instanceDatabases', databases: ['master', 'AppDb', 'Archive'], server: { name: 'SRV1', version: '16.0.1', login: 'me', engineEdition: 3, states: {} } });
+		return p;
+	};
+
+	test('the first opening shows the instance, then the panel comes back the way it was left', async () => {
+		const check = checker();
+		let p = await connected({ sidePanel: null });
+		check(await p.isVisible('#instanceTree') && await p.isVisible('#instanceNewQueryBtn'), 'the tree and New Query are there without a click');
+		check((await p.sent('getInstanceDatabases')).length === 1, 'the databases are asked once, after the connection');
+		check((await p.textContent('.instance-row[data-kind="server"]')).includes('SRV1'), 'the server is the root');
+		const kept = () => p.evaluate(() => window.localStorage.getItem('sqlwayfarer.sidePanel'));
+		await p.click('#panelTabFiles');
+		check(await kept() === 'files', 'the view is kept');
+		await p.click('#sqlFilesHideBtn');
+		check(await kept() === 'closed-files', 'and the closed panel');
+		await p.close();
+
+		p = await connected({ sidePanel: 'closed-instance' });
+		check(!(await p.isVisible('#sqlFilesPanel')), 'closed stays closed');
+		await p.click('#queryFilesBtn');
+		check(await p.isVisible('#instanceTree'), 'and opens on the view it was left on');
+		await p.close();
+
+		p = await connected({ sidePanel: null }, { width: 800, height: 700 });
+		check(!(await p.isVisible('#sqlFilesPanel')), 'a narrow window starts without it');
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('New Query opens a tab on the database of the row, from the button and from every right click', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		const state = () => p.evaluate(() => ({ tabs: window.queryFileManager.tabs.length, database: document.getElementById('databaseSelect').value, active: appState.activeTab }));
+		check((await p.textContent('#instanceNewQueryDatabase')) === 'AppDb', 'the button names the database of the query');
+		await p.click('.instance-row[data-key="db:Archive"]');
+		check((await p.textContent('#instanceNewQueryDatabase')) === 'Archive', 'then the one of the picked row');
+		await p.click('#instanceNewQueryBtn');
+		let now = await state();
+		check(now.tabs === 2 && now.database === 'Archive', 'a second tab, on Archive: ' + JSON.stringify(now));
+		await p.keyboard.type('SELECT 1');
+		check(await p.editor() === 'SELECT 1', 'the editor has the keyboard');
+
+		await p.say({ command: 'instanceObjects', database: 'Archive', objects: OBJECTS });
+		await p.click('.instance-row[data-key="grp:Archive:Table"]');
+		const first = {};
+		for (const key of ['srv', 'fld:databases', 'fld:system', 'db:AppDb', 'grp:Archive:Table', 'obj:Archive:dbo.Orders', 'fld:srv:security', 'fld:Archive:storage', 'door:Archive:queryStore']) {
+			first[key] = (await p.menu(key)).includes('New Query');
+			await p.keyboard.press('Escape');
+		}
+		check(Object.values(first).every(Boolean), 'New Query is in every menu: ' + JSON.stringify(first));
+
+		await p.evaluate(() => window.tabManager.switchTab('management'));
+		check(await p.isVisible('#instanceTree'), 'the panel stays beside the Management tab');
+		await p.menu('db:AppDb', 'New Query');
+		now = await state();
+		check(now.tabs === 3 && now.database === 'AppDb' && now.active === 'query' && await p.editor() === '', 'from another tab, back to a new query on AppDb: ' + JSON.stringify(now));
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('the menus of SSMS: select top 1000, modify, script as, new procedure', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		await p.click('.instance-row[data-key="db:Archive"]');
+		await p.say({ command: 'instanceObjects', database: 'Archive', objects: OBJECTS });
+		await p.click('.instance-row[data-key="grp:Archive:Table"]');
+		await p.menu('obj:Archive:dbo.Orders', 'Select Top 1000 Rows');
+		check(await p.editor() === 'SELECT TOP (1000) *\nFROM [dbo].[Orders];', 'the query is written: ' + await p.editor());
+		const run = (await p.sent('executeQuery')).pop();
+		check(run && run.database === 'Archive', 'and run on the database of the table: ' + JSON.stringify(run));
+
+		await p.click('.instance-row[data-key="fld:Archive:programmability"]');
+		await p.click('.instance-row[data-key="grp:Archive:Procedure"]');
+		await p.menu('obj:Archive:dbo.usp_Load', 'Modify');
+		await p.menu('obj:Archive:dbo.usp_Load', 'Execute Stored Procedure…');
+		await p.menu('obj:Archive:dbo.usp_Load', 'Script Stored Procedure as', 'DROP And CREATE To');
+		check((await p.sent('generateInstanceScript')).map(m => m.scriptType).join() === 'alter,exec,dropcreate', 'the scripts are asked: ' + JSON.stringify(await p.sent('generateInstanceScript')));
+		await p.say({ command: 'scriptGenerated', objectName: 'dbo.usp_Load', scriptType: 'alter', script: 'ALTER PROCEDURE dbo.usp_Load AS SELECT 1', database: 'AppDb' });
+		check(await p.editor() === 'ALTER PROCEDURE dbo.usp_Load AS SELECT 1' && await p.inputValue('#databaseSelect') === 'AppDb', 'a script opens on its database, with no USE');
+		await p.menu('grp:Archive:Procedure', 'New Stored Procedure…');
+		check((await p.editor()).startsWith('CREATE PROCEDURE') && await p.inputValue('#databaseSelect') === 'Archive', 'a template to start from');
+
+		// The submenu, with the keyboard.
+		await p.click('.instance-row[data-key="db:Archive"]', { button: 'right' });
+		await p.keyboard.press('ArrowDown');
+		await p.keyboard.press('ArrowDown');
+		await p.keyboard.press('ArrowRight');
+		check(await p.evaluate(() => document.activeElement.textContent) === 'Back Up…', 'ArrowRight goes into Tasks');
+		await p.keyboard.press('ArrowLeft');
+		check(await p.evaluate(() => document.activeElement.textContent) === 'Tasks' && await p.locator('.script-menu').count() === 1, 'ArrowLeft comes back');
+		await p.keyboard.press('Escape');
+		check(await p.locator('.script-menu').count() === 0, 'Escape closes');
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('a table opens on its columns, keys and indexes; a click on its name does not open it', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		await p.click('.instance-row[data-key="db:AppDb"]');
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: OBJECTS });
+		await p.click('.instance-row[data-key="grp:AppDb:Table"]');
+		await p.click('.instance-row[data-name="dbo.Orders"] .instance-name');
+		check((await p.sent('getInstanceParts')).length === 0, 'the name only picks it');
+		await p.click('.instance-row[data-name="dbo.Orders"] .instance-chevron');
+		const asked = (await p.sent('getInstanceParts'))[0];
+		check(asked && asked.schema === 'dbo' && asked.name === 'Orders' && asked.objectType === 'Table', 'the chevron asks: ' + JSON.stringify(asked));
+		const parts = { command: 'instanceParts', database: 'AppDb', schema: 'dbo', name: 'Orders', parts: [{ id: 'columns', label: 'Columns', items: [{ name: 'Id', detail: 'PK, int, not null', icon: 'primaryKey' }] }, { id: 'keys', label: 'Keys', items: [] }] };
+		await p.say(parts);
+		await p.click('.instance-row[data-key="part:obj:AppDb:dbo.Orders:columns"]');
+		check((await p.textContent('.instance-row[data-kind="item"]')).includes('PK, int, not null'), 'the column says its type');
+		await p.dragAndDrop('.instance-row[data-kind="item"]', '.cm-content');
+		check(await p.editor() === 'Id', 'a column is dropped by its name: ' + await p.editor());
+		// A schema change reads the open table again.
+		await p.say({ command: 'instanceChanged', database: 'AppDb' });
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: OBJECTS });
+		check((await p.sent('getInstanceParts')).length === 2, 'after a change, the open table is read again');
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('the doors: a report runs in its tab, a form waits, and Azure SQL Database has no Agent', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		const active = () => p.evaluate(() => appState.activeTab);
+		await p.click('.instance-row[data-key="fld:srv:security"]');
+		await p.click('.instance-row[data-key="door:srv:logins"]');
+		check(await active() === 'management' && (await p.sent('managementReport')).some(m => m.action === 'SEC1'), 'Logins runs its report');
+		const reports = (await p.sent('managementReport')).length;
+		await p.menu('door:srv:logins', 'New Login…');
+		check(await p.evaluate(() => window.managementManager.expandedAction) === 'SEC2' && (await p.sent('managementReport')).length === reports && (await p.sent('managementScript')).length === 0, 'New Login opens its form and runs nothing');
+		await p.click('.instance-row[data-key="fld:srv:agent"]');
+		await p.click('.instance-row[data-key="door:srv:jobs"]');
+		check(await active() === 'agent' && (await p.sent('agentReport')).some(m => m.action === 'JOB1'), 'Jobs runs in the Agent tab');
+		await p.menu('door:srv:alerts', 'New Alert…');
+		check(await p.evaluate(() => window.agentManager.expandedAction) === 'AL3' && (await p.sent('agentScript')).length === 0, 'New Alert opens its form');
+		await p.menu('db:Archive', 'Tasks', 'Back Up…');
+		check(await active() === 'management' && await p.evaluate(() => window.managementManager.expandedAction) === 'B4' && await p.inputValue('#databaseSelect') === 'Archive', 'Back Up opens on the database of the row');
+
+		await p.say({ command: 'instanceDatabases', databases: ['AppDb'], server: { name: 'x', version: '12.0', login: 'me', engineEdition: 5, states: {} } });
+		check(await p.locator('.instance-row[data-key="fld:srv:agent"]').count() === 0 && await p.locator('.instance-row[data-key="door:srv:logins"]').count() === 1, 'no Agent on Azure SQL Database');
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });

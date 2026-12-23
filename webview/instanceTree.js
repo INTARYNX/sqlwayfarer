@@ -1,14 +1,17 @@
-// The "Instance" view of the Query tab's side panel: the databases of the
-// connection the queries run on, their objects, and the actions on them
-// (script, rename, delete). Loaded level by level: the objects of a database
-// are only read when it is opened.
+// The "Instance" view of the side panel: the server, its databases and their
+// objects, laid out and worded like the Object Explorer of SSMS so nobody has to
+// learn where things are, each row leading to the tab that deals with it
+// (webview/instanceNodes.js). Loaded level by level: the objects of a database,
+// and the columns, keys and indexes of an object, are only read when opened.
 
-const INSTANCE_GROUPS = [
-    { type: 'Table', label: 'Tables' },
-    { type: 'View', label: 'Views' },
-    { type: 'Procedure', label: 'Procedures' },
-    { type: 'Function', label: 'Functions' }
-];
+const TREE_NODES = (typeof module !== 'undefined' && module.exports)
+    ? require('./instanceNodes')
+    : { INSTANCE_SERVER_FOLDERS, INSTANCE_DATABASE_FOLDERS, INSTANCE_DATABASE_TASKS, INSTANCE_DATABASE_REPORTS, INSTANCE_SERVER_REPORTS, INSTANCE_SCRIPTS, INSTANCE_TEMPLATES, INSTANCE_OBJECT_WORDS };
+
+const INSTANCE_SYSTEM_DATABASES = ['master', 'tempdb', 'model', 'msdb'];
+const INSTANCE_AZURE_SQL_DATABASE = 5;
+const INSTANCE_FILTER_HINT = 'Filter databases and objects…';
+const isSystemDatabaseName = name => INSTANCE_SYSTEM_DATABASES.includes(String(name).toLowerCase());
 
 class InstanceTree {
     constructor() {
@@ -20,11 +23,20 @@ class InstanceTree {
         this.tabFiles = document.getElementById('panelTabFiles');
         this.tabInstance = document.getElementById('panelTabInstance');
         this.filesView = document.getElementById('sqlFilesView');
+        this.newQueryBtn = document.getElementById('instanceNewQueryBtn');
+        this.newQueryDatabase = document.getElementById('instanceNewQueryDatabase');
         this.active = false;
         this._reset();
 
-        this.tabFiles.addEventListener('click', () => this.setActive(false));
-        this.tabInstance.addEventListener('click', () => this.setActive(true));
+        const show = active => {
+            this.setActive(active);
+            if (window.queryFileManager) window.queryFileManager.rememberPanel();
+        };
+        this.tabFiles.addEventListener('click', () => show(false));
+        this.tabInstance.addEventListener('click', () => show(true));
+        this.newQueryBtn.addEventListener('click', () => this.newQuery(this._queryDatabase()));
+        // The button names the database of the row that is picked, or the one of the query on screen.
+        document.getElementById('databaseSelect').addEventListener('change', () => this._updateNewQuery());
         this.filterInput.addEventListener('input', () => this._onFilterChanged());
         this.contentBtn.addEventListener('click', () => {
             this.contentSearch = !this.contentSearch;
@@ -32,7 +44,7 @@ class InstanceTree {
             this.regexBtn.disabled = !this.contentSearch;
             this.filterInput.placeholder = this.contentSearch
                 ? 'Search in the definitions…'
-                : 'Filter databases and objects…';
+                : INSTANCE_FILTER_HINT;
             this._onFilterChanged();
         });
         this.regexBtn.addEventListener('click', () => {
@@ -44,12 +56,16 @@ class InstanceTree {
             const row = e.target.closest('.instance-row');
             if (!row) return;
             this.select(row.dataset.key);
-            if (row.dataset.kind !== 'object') this.toggle(row.dataset.key);
-            else this.activateObject(row);
+            const node = this._node(row);
+            if (!node) return;
+            // An object opens on its chevron: a click on its name picks it.
+            if (node.kind === 'object' && !e.target.closest('.instance-chevron')) this.activateObject(row);
+            else if (node.kind === 'door') { if (e.detail < 2) this.openTarget(node.target, node.database); }
+            else if (row.hasAttribute('aria-expanded')) this.toggle(node.key);
         });
         this.tree.addEventListener('dblclick', (e) => {
             const row = e.target.closest('.instance-row[data-kind="object"]');
-            if (row) this.openRow(row);
+            if (row && !e.target.closest('.instance-chevron')) this.openRow(row);
         });
         this.tree.addEventListener('contextmenu', (e) => {
             const row = e.target.closest('.instance-row');
@@ -63,8 +79,11 @@ class InstanceTree {
 
     _reset() {
         this.databases = null;      // null: not asked yet
+        this.server = null;         // { name, version, login, engineEdition, states }
+        this.parts = new Map();     // object key -> folders | { loading } | { error }
+        this._nodes = new Map();    // key -> the row on screen
         this.objects = new Map();   // database -> objects | { loading } | { error }
-        this.expanded = new Set();
+        this.expanded = InstanceTree.firstExpanded();
         this.selected = null;
         this.filter = '';
         this.contentSearch = false;
@@ -79,10 +98,11 @@ class InstanceTree {
     reset() {
         this._reset();
         this.filterInput.value = '';
-        this.filterInput.placeholder = 'Filter databases and objects…';
+        this.filterInput.placeholder = INSTANCE_FILTER_HINT;
         this.contentBtn.setAttribute('aria-pressed', 'false');
         this.regexBtn.setAttribute('aria-pressed', 'false');
         this.regexBtn.disabled = true;
+        this._updateNewQuery();
         if (this.active) this.load();
         else this.render();
     }
@@ -93,44 +113,78 @@ class InstanceTree {
     static dbKey(database) { return `db:${database}`; }
     static objectKey(database, object) { return `obj:${database}:${object.qualified_name}`; }
 
-    static matches(object, filter) {
-        return !filter || (object.name || '').toLowerCase().includes(filter) || (object.qualified_name || '').toLowerCase().includes(filter);
-    }
+    // The server and its databases are open from the start.
+    static firstExpanded() { return new Set(['srv', 'fld:databases']); }
 
-    // What the tree shows, as a flat list. With a filter, whatever holds a
-    // match is opened, and databases whose objects were never read can only
-    // match by their own name.
-    static rows({ databases, objects, expanded, filter }) {
+    // What the tree shows, as a flat list. `hides(door)` leaves out what this
+    // server does not have (the Agent on Azure SQL Database).
+    static rows({ databases, objects, expanded, parts = new Map(), server = null, hides = () => false }) {
         const rows = [];
-        for (const database of databases || []) {
-            const entry = objects.get(database);
-            const loaded = Array.isArray(entry);
-            const nameMatches = !filter || database.toLowerCase().includes(filter);
-            const hits = loaded ? entry.filter(o => InstanceTree.matches(o, filter)) : [];
-            if (filter && !nameMatches && hits.length === 0) continue;
+        const push = row => { rows.push(row); return row.open; };
+        const note = (key, depth, text, state = {}) => rows.push(Object.assign({ key: `${key}:note`, kind: 'note', depth, text }, state));
+        const pending = (key, depth, entry) => {
+            const error = entry && entry.error;
+            note(key, depth, error || 'Loading…', { error: !!error, loading: !error });
+        };
 
-            const dbKey = InstanceTree.dbKey(database);
-            const open = expanded.has(dbKey) || (filter && !nameMatches && hits.length > 0);
-            rows.push({ key: dbKey, kind: 'db', depth: 0, database, open });
-            if (!open) continue;
-            if (!loaded) {
-                rows.push({ key: `${dbKey}:note`, kind: 'note', depth: 1, text: entry && entry.error ? entry.error : 'Loading…', error: !!(entry && entry.error), loading: !(entry && entry.error) });
-                continue;
+        const addParts = (database, object, depth) => {
+            const key = InstanceTree.objectKey(database, object);
+            const entry = parts.get(key);
+            if (!Array.isArray(entry)) { pending(key, depth, entry); return; }
+            for (const part of entry) {
+                const partKey = `part:${key}:${part.id}`;
+                const open = push({ key: partKey, kind: 'part', depth, database, object, label: part.label, count: part.items.length, open: part.items.length ? expanded.has(partKey) : undefined });
+                if (open) part.items.forEach((item, i) => rows.push({ key: `item:${partKey}:${i}`, kind: 'item', depth: depth + 1, database, object, part: part.id, item }));
             }
-            const shown = nameMatches ? entry : hits;
-            for (const group of INSTANCE_GROUPS) {
-                const inGroup = shown.filter(o => o.object_type === group.type);
-                if (inGroup.length === 0) continue;
-                const groupKey = InstanceTree.groupKey(database, group.type);
-                const groupOpen = expanded.has(groupKey) || (filter && !nameMatches);
-                rows.push({ key: groupKey, kind: 'group', depth: 1, database, type: group.type, label: group.label, count: inGroup.length, open: groupOpen });
-                if (!groupOpen) continue;
-                for (const object of inGroup) {
-                    rows.push({ key: InstanceTree.objectKey(database, object), kind: 'object', depth: 2, database, object });
+        };
+
+        const addGroup = (database, group, entry, depth) => {
+            const inGroup = entry.filter(object => object.object_type === group.group);
+            const key = InstanceTree.groupKey(database, group.group);
+            const open = inGroup.length ? expanded.has(key) : undefined;
+            if (!push({ key, kind: 'group', depth, database, type: group.group, label: group.label, count: inGroup.length, open })) return;
+            for (const object of inGroup) {
+                const objectKey = InstanceTree.objectKey(database, object);
+                if (push({ key: objectKey, kind: 'object', depth: depth + 1, database, object, open: expanded.has(objectKey) })) addParts(database, object, depth + 2);
+            }
+        };
+
+        // Folders and doors, of the server (no database) or of a database.
+        const addNodes = (nodes, database, entry, depth) => {
+            for (const node of nodes) {
+                if (node.group) { addGroup(database, node, entry, depth); continue; }
+                const scope = database === null ? 'srv' : database;
+                if (!node.children) {
+                    if (!hides(node)) rows.push({ key: `door:${scope}:${node.id}`, kind: 'door', depth, database, label: node.label, icon: node.icon, menu: node.menu, target: node });
+                    continue;
                 }
+                const children = node.children.filter(child => child.group || !hides(child));
+                if (children.length === 0) continue;
+                const key = `fld:${scope}:${node.id}`;
+                if (push({ key, kind: 'folder', depth, database, id: node.id, label: node.label, open: expanded.has(key) })) addNodes(children, database, entry, depth + 1);
             }
-            if (rows[rows.length - 1].kind === 'db') rows.push({ key: `${dbKey}:note`, kind: 'note', depth: 1, text: 'No tables, views, procedures or functions.' });
+        };
+
+        const addDatabase = (database, depth) => {
+            const key = InstanceTree.dbKey(database);
+            const state = server && server.states ? server.states[database] : null;
+            if (!push({ key, kind: 'db', depth, database, state, open: expanded.has(key) })) return;
+            const entry = objects.get(database);
+            if (Array.isArray(entry)) addNodes(TREE_NODES.INSTANCE_DATABASE_FOLDERS, database, entry, depth + 1);
+            else pending(key, depth + 1, entry);
+        };
+
+        if (!push({ key: 'srv', kind: 'server', depth: 0, database: null, server, open: expanded.has('srv') })) return rows;
+        const all = databases || [];
+        if (push({ key: 'fld:databases', kind: 'folder', id: 'databases', depth: 1, database: null, label: 'Databases', open: expanded.has('fld:databases') })) {
+            const system = all.filter(isSystemDatabaseName);
+            if (system.length && push({ key: 'fld:system', kind: 'folder', id: 'system', depth: 2, database: null, label: 'System Databases', open: expanded.has('fld:system') })) {
+                system.forEach(database => addDatabase(database, 3));
+            }
+            all.filter(name => !isSystemDatabaseName(name)).forEach(database => addDatabase(database, 2));
+            if (all.length === 0) note('fld:databases', 2, 'No databases.');
         }
+        addNodes(TREE_NODES.INSTANCE_SERVER_FOLDERS, null, [], 1);
         return rows;
     }
 
@@ -170,7 +224,8 @@ class InstanceTree {
         this.view.hidden = !active;
         // Files only apply to the files, the totals too.
         if (active) {
-            if (this.databases === null) this.load();
+            // Before the connection there is nothing to ask: reset() loads once it is there.
+            if (this.databases === null) { if (appState.isConnected) this.load(); }
             else this.render();
         } else if (window.queryFileManager) {
             window.queryFileManager.loadFilesTree();
@@ -186,6 +241,7 @@ class InstanceTree {
     refresh() {
         const open = [...this.objects.keys()];
         this.objects = new Map();
+        this.parts = new Map();
         this.databases = null;
         this.load();
         this._reopen = open.filter(db => this.expanded.has(InstanceTree.dbKey(db)));
@@ -193,21 +249,25 @@ class InstanceTree {
 
     refreshDatabase(database) {
         this.objects.set(database, { loading: true });
+        const prefix = `obj:${database}:`;
+        for (const key of [...this.parts.keys()]) if (key.startsWith(prefix)) this.parts.delete(key);
         this.render();
         vscode.postMessage({ command: 'getInstanceObjects', database });
     }
 
-    // Collapse everything; again: open the databases that are already read
-    // (opening all of them would read every database of the instance).
+    // Back to the server and its databases; again: open the databases that are
+    // already read (opening all of them would read every one of the instance).
     toggleCollapseAll() {
-        const anyOpen = this.expanded.size > 0;
-        this.expanded = new Set();
+        const first = InstanceTree.firstExpanded();
+        const anyOpen = [...this.expanded].some(key => !first.has(key));
+        this.expanded = first;
         if (!anyOpen) for (const [db, entry] of this.objects) if (Array.isArray(entry)) this.expanded.add(InstanceTree.dbKey(db));
         this.render();
     }
 
     onDatabases(message) {
         this.databases = message.databases || [];
+        this.server = message.server || null;
         if (message.message) this.tree.innerHTML = `<p class="placeholder-text">${this._escape(message.message)}</p>`;
         else this.render();
         for (const db of this._reopen || []) {
@@ -218,12 +278,28 @@ class InstanceTree {
 
     onObjects(message) {
         this.objects.set(message.database, message.objects || []);
+        // The objects that were open are read again with their database.
+        for (const object of this.objects.get(message.database)) {
+            if (this.expanded.has(InstanceTree.objectKey(message.database, object))) this._loadParts(message.database, object);
+        }
         this.render();
         if (window.tableDesigner) window.tableDesigner.onInstanceObjects(message.database);
     }
 
     onObjectsError(message) {
         this.objects.set(message.database, { error: message.message });
+        this.render();
+    }
+
+    _loadParts(database, object) {
+        const key = InstanceTree.objectKey(database, object);
+        this.parts.set(key, { loading: true });
+        vscode.postMessage({ command: 'getInstanceParts', database, schema: object.schema_name, name: object.object_name, objectType: object.object_type });
+    }
+
+    onParts(message) {
+        const key = InstanceTree.objectKey(message.database, { qualified_name: `${message.schema}.${message.name}` });
+        this.parts.set(key, message.message ? { error: message.message } : message.parts || []);
         this.render();
     }
 
@@ -271,10 +347,9 @@ class InstanceTree {
         if (shown && (message.elsewhere || shown === message.database)) vscode.postMessage({ command: 'getObjects', database: shown });
     }
 
-    _ensureLoaded(key) {
-        if (!key.startsWith('db:')) return;
-        const database = key.slice(3);
-        if (!this.objects.has(database)) this.refreshDatabase(database);
+    _ensureLoaded(node) {
+        if (node.kind === 'db' && !this.objects.has(node.database)) this.refreshDatabase(node.database);
+        if (node.kind === 'object' && !Array.isArray(this.parts.get(node.key))) this._loadParts(node.database, node.object);
     }
 
     toggle(key) {
@@ -282,7 +357,8 @@ class InstanceTree {
         if (this.expanded.has(key)) this.expanded.delete(key);
         else {
             this.expanded.add(key);
-            this._ensureLoaded(key);
+            const node = this._nodes.get(key);
+            if (node) this._ensureLoaded(node);
         }
         this.render();
     }
@@ -292,6 +368,11 @@ class InstanceTree {
         this.tree.querySelectorAll('.instance-row.selected').forEach(r => r.classList.remove('selected'));
         const row = this._rowEl(key);
         if (row) row.classList.add('selected');
+        this._updateNewQuery();
+    }
+
+    _node(row) {
+        return this._nodes.get(row.dataset.key) || null;
     }
 
     _rowEl(key) {
@@ -307,8 +388,18 @@ class InstanceTree {
     render() {
         if (this._search) { this._renderSearch(); return; }
         if (this.databases === null) return;
-        const rows = InstanceTree.rows({ databases: this.databases, objects: this.objects, expanded: this.expanded, filter: this.filter });
-        this._renderRows(rows, this.filter ? 'Nothing matches the filter.' : 'No databases.');
+        this._renderRows(InstanceTree.rows({
+            databases: this.databases, objects: this.objects, expanded: this.expanded, parts: this.parts, server: this.server,
+            hides: node => this._isMissing(node)
+        }), 'No databases.');
+    }
+
+    // Not on this server: the Agent and what the catalogue marks so, on Azure SQL Database.
+    _isMissing(target) {
+        if (!this.server || this.server.engineEdition !== INSTANCE_AZURE_SQL_DATABASE) return false;
+        if (target.agent) return true;
+        const action = window.managementManager && window.managementManager.actions.get(target.action);
+        return !!(action && action.notOnAzureSql);
     }
 
     _renderSearch() {
@@ -323,6 +414,7 @@ class InstanceTree {
     _renderRows(rows, emptyText) {
         const focused = this.tree.contains(document.activeElement) ? document.activeElement.dataset && document.activeElement.dataset.key : null;
         this.tree.textContent = '';
+        this._nodes = new Map(rows.map(row => [row.key, row]));
         if (rows.length === 0) {
             const p = document.createElement('p');
             p.className = 'placeholder-text';
@@ -352,37 +444,50 @@ class InstanceTree {
         el.className = 'instance-row' + (row.key === this.selected ? ' selected' : '');
         el.dataset.key = row.key;
         el.dataset.kind = row.kind;
-        el.dataset.database = row.database;
+        if (row.database) el.dataset.database = row.database;
         el.tabIndex = -1;
         el.setAttribute('role', 'treeitem');
-        if (row.kind !== 'object') el.setAttribute('aria-expanded', String(!!row.open));
+        // `open` is only there for a row that has something under it.
+        const opens = typeof row.open === 'boolean';
+        if (opens) el.setAttribute('aria-expanded', String(row.open));
 
         const chevron = document.createElement('i');
-        chevron.className = row.kind === 'object' ? 'codicon codicon-chevron-right instance-chevron leaf' : `codicon codicon-chevron-${row.open ? 'down' : 'right'} instance-chevron`;
+        chevron.className = `codicon codicon-chevron-${row.open ? 'down' : 'right'} instance-chevron${opens ? '' : ' leaf'}`;
         el.appendChild(chevron);
 
+        const { type, html } = InstanceTree.iconOf(row);
         const icon = document.createElement('span');
         icon.className = 'instance-icon';
-        icon.dataset.icon = row.kind === 'db' ? 'Database' : row.kind === 'group' ? 'Folder' : row.object.object_type;
-        icon.innerHTML = row.kind === 'db' ? swObjectIcon('Database') : row.kind === 'group' ? '<i class="codicon codicon-folder"></i>' : swObjectIcon(row.object.object_type);
+        icon.dataset.icon = type;
+        icon.innerHTML = html;
         el.appendChild(icon);
 
         const name = document.createElement('span');
         name.className = 'instance-name';
-        if (row.kind === 'db') name.textContent = row.database;
-        else if (row.kind === 'group') { name.textContent = row.label; el.dataset.type = row.type; }
-        else {
-            name.textContent = row.object.qualified_name || row.object.name;
+        name.textContent = InstanceTree.nameOf(row);
+        el.appendChild(name);
+
+        const detail = InstanceTree.detailOf(row);
+        if (detail) {
+            const span = document.createElement('span');
+            span.className = 'instance-detail';
+            span.textContent = detail;
+            el.appendChild(span);
+            el.title = `${name.textContent} (${detail})`;
+        }
+        if (row.kind === 'item') {
+            if (row.item.title) el.title = `${row.item.name}: ${row.item.title}`;
+            ObjectDrag.attach(el, () => row.item.name);
+        } else if (row.kind === 'object') {
             ObjectDrag.attach(el, () => ObjectDrag.forEditor(row.database, row.object.schema_name, row.object.object_name || row.object.name));
             el.dataset.name = row.object.qualified_name;
             el.dataset.schema = row.object.schema_name;
             el.dataset.object = row.object.object_name;
             el.dataset.type = row.object.object_type;
             el.title = `${row.object.object_type} ${row.database}.${row.object.qualified_name}`;
-        }
-        el.appendChild(name);
+        } else if (row.kind === 'group') el.dataset.type = row.type;
 
-        if (row.kind === 'group') {
+        if (row.kind === 'group' || row.kind === 'part') {
             const count = document.createElement('span');
             count.className = 'instance-count';
             count.textContent = `(${row.count})`;
@@ -398,17 +503,90 @@ class InstanceTree {
         return el;
     }
 
+    static nameOf(row) {
+        switch (row.kind) {
+            case 'server': return (row.server && row.server.name) || 'Server';
+            case 'db': return row.database;
+            case 'object': return row.object.qualified_name || row.object.name;
+            case 'item': return row.item.name;
+            default: return row.label;
+        }
+    }
+
+    static detailOf(row) {
+        if (row.kind === 'server') return row.server && row.server.version ? `SQL Server ${row.server.version}${row.server.login ? ` - ${row.server.login}` : ''}` : '';
+        if (row.kind === 'db') return row.state || '';
+        return row.kind === 'item' ? row.item.detail : '';
+    }
+
+    static iconOf(row) {
+        const codicon = name => `<i class="codicon codicon-${name}"></i>`;
+        const folder = { type: 'Folder', html: codicon(row.open ? 'folder-opened' : 'folder') };
+        switch (row.kind) {
+            case 'server': return { type: 'Server', html: codicon('server') };
+            case 'db': return { type: 'Database', html: swObjectIcon('Database') };
+            case 'object': return { type: row.object.object_type, html: swObjectIcon(row.object.object_type) };
+            case 'door': return { type: 'Door', html: codicon(row.icon) };
+            case 'item': {
+                const own = { primaryKey: 'key', key: 'key', foreignKey: 'fk', index: 'index', trigger: 'trigger' }[row.item.icon];
+                if (own) return { type: row.item.icon === 'primaryKey' ? 'PrimaryKey' : row.item.icon === 'trigger' ? 'Trigger' : 'Part', html: swIcon(own) };
+                return { type: 'Part', html: codicon({ parameter: 'symbol-parameter', constraint: 'symbol-ruler' }[row.item.icon] || 'symbol-field') };
+            }
+            default: return folder;
+        }
+    }
+
     // === Actions ============================================================
 
     _objectOf(row) {
-        const list = this.objects.get(row.dataset.database);
-        const fromTree = Array.isArray(list) ? list.find(o => o.qualified_name === row.dataset.name) : null;
-        if (fromTree) return fromTree;
-        // The row's database may never have been expanded in the browse tree -
-        // a search hit already carries its own object, fall back to it.
-        if (!this._search || !this._search.results) return null;
-        const hit = this._search.results.find(r => r.database === row.dataset.database && r.object.qualified_name === row.dataset.name);
-        return hit ? hit.object : null;
+        const node = this._node(row);
+        return (node && node.object) || null;
+    }
+
+    // === New Query ==========================================================
+
+    // The database of the picked row, or the one of the query on screen.
+    _queryDatabase() {
+        const node = this.selected ? this._nodes.get(this.selected) : null;
+        if (node && node.database) return node.database;
+        return (window.queryManager && window.queryManager.targetDatabase()) || '';
+    }
+
+    _updateNewQuery() {
+        const database = this._queryDatabase();
+        this.newQueryDatabase.textContent = database;
+        this.newQueryBtn.title = database ? `Open a new query on ${database}` : 'Open a new query';
+    }
+
+    newQuery(database, text = '') {
+        if (window.queryFileManager) window.queryFileManager.newQueryOn(database, text);
+    }
+
+    selectTopRows(database, object) {
+        const bracket = name => `[${String(name).replace(/]/g, ']]')}]`;
+        this.newQuery(database, `SELECT TOP (1000) *\nFROM ${bracket(object.schema_name || 'dbo')}.${bracket(object.object_name)};`);
+        if (window.queryManager) window.queryManager.runQuery();
+    }
+
+    // === The doors ==========================================================
+
+    // A report runs at once; a form opens filled in, and waits for the user.
+    openTarget(target, database) {
+        if (target.action) {
+            if (window.managementManager) window.managementManager.openAction(target.action, target.values, database || undefined);
+            return;
+        }
+        const manager = window.agentManager;
+        if (!manager || !manager.actions.has(target.agent)) return;
+        manager.overviewAsked = true;
+        window.tabManager.switchTab('agent');
+        const action = manager.actions.get(target.agent);
+        if (action.kind === 'script' && !action.editor) manager.fillAction(target.agent, target.values);
+        else manager.openAction(target.agent, target.values);
+    }
+
+    _targetItems(targets, database) {
+        return targets.filter(target => !this._isMissing(target)).map(target => ({ label: target.label, onClick: () => this.openTarget(target, database) }));
     }
 
     // An object that is picked brings the explorer to its database.
@@ -469,37 +647,89 @@ class InstanceTree {
     }
 
     openMenu(row, at) {
-        if (!window.explorerManager) return;
-        const database = row.dataset.database;
-        const items = [];
-        if (row.dataset.kind === 'object') {
-            const object = this._objectOf(row);
-            if (!object) return;
-            const post = (command, extra) => vscode.postMessage(Object.assign({ command, database, objectName: object.qualified_name, objectType: object.object_type }, extra));
-            const act = command => vscode.postMessage({ command, database, schema: object.schema_name, name: object.object_name, objectType: object.object_type });
-            if (this.isDataObject(object)) {
-                items.push({ label: 'Open in Data Browser', onClick: () => this.openInDataBrowser(database, object) });
+        const node = this._node(row);
+        if (!window.explorerManager || !node) return;
+        window.explorerManager._openPopupMenu(row, this._menuOf(node, row, at), { at });
+    }
+
+    _menuOf(node, row, at) {
+        const database = node.database;
+        const newQuery = { label: 'New Query', title: database ? `Open a new query on ${database}` : 'Open a new query', onClick: () => this.newQuery(database || this._queryDatabase()) };
+        const copy = text => ({ label: 'Copy name', onClick: () => navigator.clipboard.writeText(text).catch(() => {}) });
+        const open = (label, action, extra) => Object.assign({ label, onClick: () => this.openTarget({ action }, database) }, extra);
+        const refresh = { label: 'Refresh', separatorBefore: true, onClick: () => (database ? this.refreshDatabase(database) : this.refresh()) };
+
+        switch (node.kind) {
+            case 'server': return [
+                newQuery,
+                open('Activity Monitor', 'S21', { separatorBefore: true }),
+                { label: 'Reports', submenu: this._targetItems(TREE_NODES.INSTANCE_SERVER_REPORTS, null) },
+                refresh,
+                open('Properties', 'S1')
+            ].filter(item => item.label !== 'Activity Monitor' || !this._isMissing({ action: 'S21' }));
+            case 'db': return [
+                newQuery,
+                { label: 'New Table…', onClick: () => window.tableDesigner.openNew(database) },
+                { label: 'Tasks', separatorBefore: true, submenu: this._targetItems(TREE_NODES.INSTANCE_DATABASE_TASKS, database) },
+                { label: 'Reports', submenu: this._targetItems(TREE_NODES.INSTANCE_DATABASE_REPORTS, database) },
+                open('Rename…', 'B17', { separatorBefore: true }),
+                open('Delete…', 'B19'),
+                refresh,
+                open('Properties', 'B1'),
+                copy(database)
+            ];
+            case 'folder': {
+                const items = node.id === 'databases'
+                    ? this._targetItems([{ label: 'New Database…', action: 'B37' }, { label: 'Attach…', action: 'B15' }, { label: 'Restore Database…', action: 'B7' }], null)
+                    : [];
+                return [...items, newQuery, refresh];
             }
-            items.push({ label: 'Show details', onClick: () => this.showDetails(row) });
-            if (object.object_type === 'Table') items.push({ label: 'Design…', title: 'Change its columns, keys, indexes and constraints: a script is written', onClick: () => window.tableDesigner.openTable(database, object.schema_name || 'dbo', object.object_name) });
-            window.explorerManager._getScriptOptions(object.object_type).forEach((opt, i) => items.push({
-                label: `Script as ${opt.label}`,
-                separatorBefore: i === 0,
-                onClick: () => post('generateInstanceScript', { scriptType: opt.type })
-            }));
-            items.push(...window.explorerManager.managementItems(row, at, object.object_type, object.qualified_name, database));
-            items.push({ label: 'Rename…', separatorBefore: true, onClick: () => act('renameInstanceObject') });
-            items.push({ label: 'Delete…', onClick: () => act('dropInstanceObject') });
-            items.push({ label: 'Copy name', separatorBefore: true, onClick: () => navigator.clipboard.writeText(object.qualified_name).catch(() => {}) });
-        } else {
-            if (row.dataset.kind === 'db' || row.dataset.type === 'Table') items.push({ label: 'New table…', onClick: () => window.tableDesigner.openNew(database) });
-            items.push({ label: 'Refresh', onClick: () => this.refreshDatabase(database) });
-            if (row.dataset.kind === 'db') {
-                items.push(...window.explorerManager.managementItems(row, at, 'Database', database, database));
-                items.push({ label: 'Copy name', onClick: () => navigator.clipboard.writeText(database).catch(() => {}) });
+            case 'group': {
+                const template = TREE_NODES.INSTANCE_TEMPLATES[node.type];
+                const create = template
+                    ? { label: template.label, onClick: () => this.newQuery(database, template.sql) }
+                    : { label: 'New Table…', onClick: () => window.tableDesigner.openNew(database) };
+                return [create, newQuery, refresh];
             }
+            case 'door': return [
+                { label: 'Open', onClick: () => this.openTarget(node.target, database) },
+                ...this._targetItems(node.menu, database),
+                Object.assign({}, newQuery, { separatorBefore: true })
+            ];
+            case 'object': return this._objectMenu(node, row, at, newQuery, copy);
+            case 'part': return [newQuery, refresh];
+            default: return [copy(node.item.name), newQuery];
         }
-        window.explorerManager._openPopupMenu(row, items, { at });
+    }
+
+    _objectMenu(node, row, at, newQuery, copy) {
+        const { database, object } = node;
+        const type = object.object_type;
+        const script = scriptType => vscode.postMessage({ command: 'generateInstanceScript', database, objectName: object.qualified_name, objectType: type, scriptType });
+        const act = command => vscode.postMessage({ command, database, schema: object.schema_name, name: object.object_name, objectType: type });
+        const items = [newQuery];
+        if (this.isDataObject(object)) {
+            items.push({ label: 'Select Top 1000 Rows', separatorBefore: true, onClick: () => this.selectTopRows(database, object) });
+            items.push({ label: type === 'Table' ? 'Edit Rows' : 'View Rows', title: 'Open in the Data tab', onClick: () => this.openInDataBrowser(database, object) });
+        }
+        if (type === 'Table') items.push({ label: 'Design', title: 'Change its columns, keys, indexes and constraints: a script is written', onClick: () => window.tableDesigner.openTable(database, object.schema_name || 'dbo', object.object_name) });
+        else items.push({ label: 'Modify', title: 'Its definition as an ALTER, in a new query', separatorBefore: !this.isDataObject(object), onClick: () => script('alter') });
+        if (type === 'Procedure') items.push({ label: 'Execute Stored Procedure…', title: 'An EXEC with its parameters, in a new query', onClick: () => script('exec') });
+        items.push({
+            label: `Script ${TREE_NODES.INSTANCE_OBJECT_WORDS[type] || type} as`, separatorBefore: true,
+            submenu: (TREE_NODES.INSTANCE_SCRIPTS[type] || []).map(([scriptType, label]) => ({ label, onClick: () => script(scriptType) }))
+        });
+        items.push({ label: 'View Dependencies', title: 'Its structure, its dependency tree and graph, and its code, in the Explorer', onClick: () => this.showDetails(row) });
+        // The first actions of the Management tab, then the others: the ones this menu already has are left out.
+        const others = window.explorerManager.managementActionsOf(type, object.qualified_name, database).filter(item => !/^(Properties|Rename…|Script )/.test(item.label));
+        if (others.length) items.push({ label: 'Tasks', submenu: others });
+        items.push({ label: 'Rename…', separatorBefore: true, onClick: () => act('renameInstanceObject') });
+        items.push({ label: 'Delete…', onClick: () => act('dropInstanceObject') });
+        items.push({ label: 'Refresh', separatorBefore: true, onClick: () => { if (this._search) return; this._loadParts(database, object); this.render(); } });
+        const properties = window.explorerManager.managementActionsOf(type, object.qualified_name, database).find(item => item.label === 'Properties');
+        if (properties) items.push(properties);
+        items.push(copy(object.qualified_name));
+        return items;
     }
 
     _visibleRows() {
@@ -516,6 +746,7 @@ class InstanceTree {
         }
         const index = rows.indexOf(row);
         const open = row.getAttribute('aria-expanded') === 'true';
+        const opens = row.hasAttribute('aria-expanded');
         const isObject = row.dataset.kind === 'object';
         let target = null;
         switch (event.key) {
@@ -524,15 +755,17 @@ class InstanceTree {
             case 'Home': target = rows[0]; break;
             case 'End': target = rows[rows.length - 1]; break;
             case 'ArrowRight':
-                if (!isObject && !open) this.toggle(row.dataset.key);
+                if (opens && !open) this.toggle(row.dataset.key);
                 else target = rows[index + 1];
                 break;
             case 'ArrowLeft':
-                if (!isObject && open) this.toggle(row.dataset.key);
+                if (opens && open) this.toggle(row.dataset.key);
                 else target = this._parentRow(row, rows, index);
                 break;
             case 'Enter':
-                if (isObject) this.openRow(row); else this.toggle(row.dataset.key);
+                if (isObject) this.openRow(row);
+                else if (row.dataset.kind === 'door') this.openTarget(this._node(row).target, this._node(row).database);
+                else if (opens) this.toggle(row.dataset.key);
                 break;
             case 'ContextMenu':
             case 'F10': {

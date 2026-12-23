@@ -154,6 +154,17 @@ own (`webview/agentJobEditor.js`, whose script is `database/agentJobEditor.js`),
 schedule, `webview/agentSchedule.js`), and `layoutHtml` draws above the tables of a
 report (`webview/agentTimeline.js`).
 
+### The instance panel, the bridge from SSMS
+
+`webview/instanceTree.js` is the tree of the side panel, and `webview/instanceNodes.js`
+the names, the order and the menus it borrows from the Object Explorer of SSMS. The
+wording is SSMS's on purpose; the destination is ours: a "door" (a row with no
+children) opens a report or a form of the Management or Agent tab. A new
+server-level feature gets a door there, not a second screen. What is listed in the tree itself
+(databases, objects, and under them `database/instanceParts.js`) is only read when
+it is opened. A new query on a given database always goes through
+`QueryFileManager.newQueryOn`.
+
 ### The table designer
 
 `webview/tableDesigner.js` holds a draft and sends the whole of it

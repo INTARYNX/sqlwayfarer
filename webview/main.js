@@ -155,12 +155,11 @@ class MessageHandler {
                     if (this.codeViewManager) this.codeViewManager.onScriptGenerated(message.objectName, message.script);
                 } else if (this.queryManager) {
                     this.tabManager.switchTab('query');
-                    // From the instance tree, on a database that is not the one the editor runs on.
-                    const runsOn = this.queryManager.targetDatabase();
-                    const useLine = message.database && message.database !== runsOn ? `USE [${message.database.replace(/]/g, ']]')}]\nGO\n\n` : '';
-                    // A new tab: the query being edited is not overwritten.
-                    if (this.queryManager.openScriptInNewTab) this.queryManager.openScriptInNewTab(useLine + message.script);
-                    else this.queryManager.setQueryText(useLine + message.script);
+                    // A new tab: the query being edited is not overwritten. From the
+                    // instance tree, it runs on the database of the object.
+                    if (message.database && window.queryFileManager) window.queryFileManager.newQueryOn(message.database, message.script);
+                    else if (this.queryManager.openScriptInNewTab) this.queryManager.openScriptInNewTab(message.script);
+                    else this.queryManager.setQueryText(message.script);
                 }
                 break;
 
@@ -535,6 +534,10 @@ class MessageHandler {
                 if (window.instanceTree) window.instanceTree.onObjectsError(message);
                 break;
 
+            case 'instanceParts':
+                if (window.instanceTree) window.instanceTree.onParts(message);
+                break;
+
             case 'instanceSearched':
                 if (window.instanceTree) window.instanceTree.onSearched(message);
                 break;
@@ -772,6 +775,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;
+    queryFileManager.restorePanel();
 
     window.addEventListener('message', (event) => messageHandler.handleMessage(event));
 

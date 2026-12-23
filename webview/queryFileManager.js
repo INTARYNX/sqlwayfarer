@@ -19,6 +19,9 @@
 // opens under the "Query" tab button (same idea as the History/Snippets
 // dropdowns already in the toolbar), and the left-side panel for browsing
 // workspace .sql files (including subfolders) toggles via the folder icon.
+const SIDE_PANEL_KEY = 'sqlwayfarer.sidePanel';
+const SIDE_PANEL_MIN_WINDOW = 900;
+
 class QueryFileManager {
     constructor(queryManager) {
         this.queryManager = queryManager;
@@ -160,10 +163,10 @@ class QueryFileManager {
             if (tab && this._isDirty(tab, this.queryManager.getEditorContent())) this.persistDraftsNow();
         });
 
-        this.folderBtn.addEventListener('click', () => this.toggleFilesPanel());
+        this.folderBtn.addEventListener('click', () => { this.toggleFilesPanel(); this.rememberPanel(); });
         this.filesRefreshBtn.addEventListener('click', () => (window.instanceTree && window.instanceTree.active ? window.instanceTree.refresh() : this.loadFilesTree()));
         this.filesCollapseAllBtn.addEventListener('click', () => (window.instanceTree && window.instanceTree.active ? window.instanceTree.toggleCollapseAll() : this.toggleCollapseAllDirs()));
-        this.filesHideBtn.addEventListener('click', () => this._setFilesPanel(false));
+        this.filesHideBtn.addEventListener('click', () => { this._setFilesPanel(false); this.rememberPanel(); });
         this.filesFilterInput.addEventListener('input', () => this._onFilterChanged());
         this.filesContentBtn.addEventListener('click', () => {
             this._contentSearch = !this._contentSearch;
@@ -379,6 +382,29 @@ class QueryFileManager {
         this.onEditorInput();
     }
 
+    // A new tab on this database, opened from the instance tree. When it cannot
+    // be picked (it is not in the list of the toolbar), the text says it itself.
+    newQueryOn(database, text = '') {
+        if (window.tabManager && appState.activeTab !== 'query') window.tabManager.switchTab('query');
+        this.addDraftTab();
+        if (database) this._pickDatabase(database);
+        const elsewhere = database && this.queryManager.targetDatabase() !== database;
+        const content = `${elsewhere ? `USE [${database.replace(/]/g, ']]')}]\nGO\n\n` : ''}${text}`;
+        if (content) {
+            this.queryManager.loadEditorContent(content);
+            this.onEditorInput();
+        }
+        this.input.focus();
+    }
+
+    _pickDatabase(database) {
+        const source = window.schemaSourceManager;
+        // The queries run on another connection than the Explorer: its own list is the one to use.
+        if (source && source.active) {
+            if (source.queryDatabases.includes(database)) source.onQueryDatabaseChosen(database);
+        } else if ([...this.databaseSelect.options].some(option => option.value === database)) this.applyQueryDatabase(database);
+    }
+
     closeTab(id) {
         const tab = this.tabs.find(t => t.id === id);
         if (!tab) return;
@@ -448,20 +474,43 @@ class QueryFileManager {
     // tab was a silent no-op: switch to the Query tab and force the panel
     // open instead, rather than only ever toggling it.
     toggleFilesPanel() {
-        const panelTab = appState.activeTab === 'query' || appState.activeTab === 'dataBrowser';
-        if (!panelTab) {
+        if (!SIDE_PANEL_TABS.includes(appState.activeTab)) {
             if (window.tabManager) window.tabManager.switchTab('query');
             this._setFilesPanel(true);
-            this.loadFilesTree();
+            this._loadPanel();
             return;
         }
 
         const willShow = !this.filesPanel.classList.contains('visible');
         this._setFilesPanel(willShow);
         if (willShow) {
-            if (appState.activeTab === 'dataBrowser' && window.instanceTree) window.instanceTree.setActive(true);
-            else this.loadFilesTree();
+            if (appState.activeTab !== 'query' && window.instanceTree) window.instanceTree.setActive(true);
+            else this._loadPanel();
         }
+    }
+
+    // What the panel shows: the view it was left on.
+    _loadPanel() {
+        if (window.instanceTree && window.instanceTree.active) window.instanceTree.setActive(true);
+        else this.loadFilesTree();
+    }
+
+    // The panel opens on the instance the first time, like the Object Explorer of
+    // SSMS, then the way it was left. A narrow window starts without it.
+    restorePanel() {
+        let kept = null;
+        try { kept = window.localStorage.getItem(SIDE_PANEL_KEY); } catch { /* storage not available */ }
+        const files = /files$/.test(kept || '');
+        if (!files && window.instanceTree) window.instanceTree.setActive(true);
+        if (/^closed/.test(kept || '') || window.innerWidth < SIDE_PANEL_MIN_WINDOW) return;
+        this._setFilesPanel(true);
+        if (files) this.loadFilesTree();
+    }
+
+    rememberPanel() {
+        const visible = this.filesPanel.classList.contains('visible');
+        const view = window.instanceTree && window.instanceTree.active ? 'instance' : 'files';
+        try { window.localStorage.setItem(SIDE_PANEL_KEY, visible ? view : `closed-${view}`); } catch { /* not kept */ }
     }
 
     // The Data Browser shares this same side panel: show it on the Instance
@@ -632,7 +681,7 @@ class QueryFileManager {
 
         const MIN_WIDTH = 150;
         const COLLAPSE_BELOW = 100;
-        const DEFAULT_WIDTH = 260;
+        const DEFAULT_WIDTH = 300;
         const STORAGE_KEY = 'sqlwayfarer.sqlFilesPanelWidth';
 
         const readStoredWidth = () => {

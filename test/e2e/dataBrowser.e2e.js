@@ -581,7 +581,7 @@ suite('e2e: the Data Browser tab', function () {
 		// From the tree: design a table, or make one. An unreadable table says why.
 		await clearSent(p);
 		await p.click('#instanceTree .instance-row[data-name="dbo.Parent"]', { button: 'right' });
-		await p.getByText('Design…', { exact: true }).click();
+		await p.getByRole('menuitem', { name: 'Design' }).click();
 		const treeOpen = await waitSent(p, 'dataBrowserDesignerOpen');
 		check(treeOpen.schema === 'dbo' && treeOpen.name === 'Parent' && treeOpen.database === 'Demo', 'the tree opens the designer on its table');
 		await post(p, { command: 'dataBrowserError', action: 'designerLoad', requestId: treeOpen.requestId, message: 'No permission.' });
@@ -589,7 +589,7 @@ suite('e2e: the Data Browser tab', function () {
 		await p.click('#dbDesignerClose');
 		check(await p.locator('#dbDesignerModal').isHidden(), 'nothing to keep: it closes at once');
 		await p.click('#instanceTree .instance-row[data-kind="db"]', { button: 'right' });
-		await p.getByText('New table…', { exact: true }).click();
+		await p.getByText('New Table…', { exact: true }).click();
 		check((await p.textContent('#dbDesignerTitle')) === 'New table' && (await p.textContent('#dbDesignerDatabase')) === 'Demo', 'the tree starts a new table in its database');
 
 		assert.deepStrictEqual(p.errors, []);
@@ -714,14 +714,14 @@ suite('e2e: the Data Browser tab', function () {
 		await post(p, { command: 'sqlFileOpened', path: 'C:/x/a.sql', name: 'a.sql', content: 'SELECT 1', encoding: 'utf8', eol: 'lf' });
 		check(await p.evaluate(() => document.getElementById('queryTab').classList.contains('active')), 'opening a file leads to the Query tab');
 
-		// "Show details" of a table means the details, even from the Data tab.
+		// "View Dependencies" of a table means the Explorer, even from the Data tab.
 		await p.click('[data-tab="dataBrowser"]');
 		await post(p, { command: 'instanceDatabases', databases: ['Demo'] });
 		await p.evaluate(() => { window.instanceTree.expanded.add('db:Demo'); window.instanceTree.expanded.add('grp:Demo:Table'); });
 		await post(p, { command: 'instanceObjects', database: 'Demo', objects: INSTANCE_OBJECTS });
 		await p.click('#instanceTree .instance-row[data-name="dbo.Orders"]', { button: 'right' });
-		await p.click('.script-menu-item:has-text("Show details")');
-		check(await p.evaluate(() => document.getElementById('explorerTab').classList.contains('active')), 'Show details leads to the Explorer');
+		await p.click('.script-menu-item:has-text("View Dependencies")');
+		check(await p.evaluate(() => document.getElementById('explorerTab').classList.contains('active')), 'View Dependencies leads to the Explorer');
 
 		assert.deepStrictEqual(p.errors, []);
 		check.done();

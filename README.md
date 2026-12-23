@@ -22,6 +22,8 @@ This is the tool its author wanted while maintaining a legacy database: hundreds
 
 ## What it does
 
+Coming from SSMS? The **Instance** panel on the left is laid out like its Object Explorer: the server, its databases, Tables, Views, Programmability, Security, SQL Server Agent. **New Query** is at the top and in every right click, next to Select Top 1000 Rows, Script Table as, Modify, Tasks and Reports. What differs is where it leads: each entry opens the tab below that deals with it.
+
 Six tabs. One rule everywhere: a button that writes never writes - it produces a script you read, and you run it yourself.
 
 - **Query.** Several tabs and `.sql` files, one connection per tab like SSMS (a `BEGIN TRAN` stays open), estimated and actual execution plans, two plans compared side by side, `.sqlplan` files saved and opened, autocompletion, snippets (SQL Prompt files can be imported), formatting, session settings, CSV and JSON export. The graph of the tables a query reads, how they are joined and what its `EXEC`s reach. The result grid freezes and hides columns, tells you what a selection adds up to, and opens the cell under the cursor.

@@ -650,6 +650,7 @@ class SqlWayfarerPanel {
             case 'cancelApplyDataCompare':        this._dataCompare.handleCancelApply(); break;
             case 'getInstanceDatabases':         await this._instance.handleGetInstanceDatabases(); break;
             case 'getInstanceObjects':           await this._instance.handleGetInstanceObjects(message.database); break;
+            case 'getInstanceParts':             await this._instance.handleGetInstanceParts(message.database, message.schema, message.name, message.objectType); break;
             case 'searchInstanceObjects':        await this._instance.handleSearchInstanceObjects(message.query, message.regex, message.inCode, message.id); break;
             case 'renameInstanceObject':         await this._instance.handleRename(message.database, message.schema, message.name, message.objectType); break;
             case 'dropInstanceObject':           await this._instance.handleDrop(message.database, message.schema, message.name, message.objectType); break;
@@ -812,6 +813,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{FILE_TREE_URI}}',            u('webview', 'fileTree.js'));
         html = html.replace('{{OBJECT_DRAG_URI}}',          u('webview', 'objectDrag.js'));
         html = html.replace('{{QUERY_FILE_MANAGER_URI}}',   u('webview', 'queryFileManager.js'));
+        html = html.replace('{{INSTANCE_NODES_URI}}',       u('webview', 'instanceNodes.js'));
         html = html.replace('{{INSTANCE_TREE_URI}}',        u('webview', 'instanceTree.js'));
         html = html.replace('{{LINE_DIFF_URI}}',            u('webview', 'lineDiff.js'));
         html = html.replace('{{COMPARE_MANAGER_URI}}',      u('webview', 'compareManager.js'));

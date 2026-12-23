@@ -1,6 +1,7 @@
 const assert = require('assert');
 const ConnectionManager = require('../database/ConnectionManager');
 const DatabaseService = require('../database/DatabaseService');
+const ScriptGeneratorService = require('../database/ScriptGeneratorService');
 const { QuerySession } = require('../database/QuerySession');
 const InstanceHandlers = require('../panels/handlers/InstanceHandlers');
 const { getDependents } = require('../database/instanceActions');
@@ -77,6 +78,61 @@ suite('live SQL Server: instance tree actions', function () {
 		await handlers.handleGetInstanceObjects(DB);
 		const names = posts[1].objects.map(o => `${o.object_type}:${o.qualified_name}`).sort();
 		assert.deepStrictEqual(names, ['Table:dbo.Victim', 'View:dbo.vUses']);
+	});
+
+	test('the server is described, and an offline database says so', async () => {
+		await manager.executeQuery(`ALTER DATABASE [${DB}] SET OFFLINE WITH ROLLBACK IMMEDIATE`);
+		try {
+			await handlers.handleGetInstanceDatabases();
+		} finally {
+			await manager.executeQuery(`ALTER DATABASE [${DB}] SET ONLINE`);
+		}
+		const { server } = posts[0];
+		assert.ok(server.name && server.login && /^\d+\./.test(server.version), JSON.stringify(server));
+		assert.ok(server.engineEdition > 0);
+		assert.strictEqual(server.states[DB], 'offline');
+	});
+
+	test('what is under a table, a view, a procedure and a function', async () => {
+		await manager.executeQuery(`USE [${DB}];
+			EXEC('CREATE SCHEMA a');
+			EXEC('CREATE TABLE a.b (id int IDENTITY PRIMARY KEY, code nvarchar(20) NOT NULL CONSTRAINT UQ_code UNIQUE, amount decimal(9,2) NULL CONSTRAINT DF_amount DEFAULT (0),
+				twice AS amount * 2, victim int NULL CONSTRAINT FK_victim REFERENCES dbo.Victim(id), CONSTRAINT CK_amount CHECK (amount >= 0))');
+			EXEC('CREATE INDEX IX_amount ON a.b (amount) WHERE amount > 0');
+			EXEC('CREATE TRIGGER a.trg ON a.b AFTER INSERT AS RETURN');
+			EXEC('CREATE PROCEDURE a.p @one int, @two nvarchar(10) OUTPUT AS RETURN');
+			EXEC('CREATE FUNCTION a.f (@x int) RETURNS bigint AS BEGIN RETURN @x END');
+			EXEC('CREATE FUNCTION a.t (@x int) RETURNS TABLE AS RETURN (SELECT @x AS y)')`);
+		try {
+			const read = async (schema, name, type) => {
+				posts.length = 0;
+				await handlers.handleGetInstanceParts(DB, schema, name, type);
+				assert.strictEqual(posts[0].message, undefined);
+				return Object.fromEntries(posts[0].parts.map(part => [part.label, part.items.map(item => `${item.name}: ${item.detail}`)]));
+			};
+			const table = await read('a', 'b', 'Table');
+			assert.deepStrictEqual(table.Columns, ['id: PK, int, identity, not null', 'code: nvarchar(20), not null', 'amount: decimal(9,2), null', 'twice: computed, decimal(11,2), null', 'victim: FK, int, null']);
+			assert.deepStrictEqual(table.Keys.slice(1), ['UQ_code: unique', 'FK_victim: → dbo.Victim']);
+			assert.ok(table.Keys[0].endsWith(': primary key'));
+			assert.deepStrictEqual(table.Constraints, ['CK_amount: check', 'DF_amount: default']);
+			assert.deepStrictEqual(table.Triggers, ['trg: after']);
+			assert.deepStrictEqual(table.Indexes.slice(1), ['IX_amount: nonclustered, filtered', 'UQ_code: unique, nonclustered']);
+			assert.deepStrictEqual(await read('dbo', 'vUses', 'View'), { Columns: ['id: int, not null'], Triggers: [], Indexes: [] });
+			assert.deepStrictEqual(await read('a', 'p', 'Procedure'), { Parameters: ['@one: int', '@two: nvarchar(10), output'] });
+			assert.deepStrictEqual(await read('a', 'f', 'Function'), { Parameters: ['Returns: bigint', '@x: int'] });
+			assert.deepStrictEqual(await read('a', 't', 'Function'), { Parameters: ['@x: int'], Columns: ['y: int, null'] });
+
+			// "Modify", "DROP To" and "DELETE To" give scripts the server accepts.
+			const scripts = new ScriptGeneratorService(manager, new DatabaseService(manager));
+			for (const [name, type, script] of [['a.p', 'Procedure', 'alter'], ['a.f', 'Function', 'alter'], ['dbo.vUses', 'View', 'alter'], ['a.b', 'Table', 'delete']]) {
+				await (await session.get()).createRequest().batch(`USE [${DB}]`);
+				await (await session.get()).createRequest().batch(await scripts.generateScript(DB, name, type, script));
+			}
+			await (await session.get()).createRequest().batch(await scripts.generateScript(DB, 'a.p', 'Procedure', 'drop'));
+			assert.strictEqual(await exists('a.p'), false);
+		} finally {
+			await manager.executeQuery(`USE [${DB}]; DROP PROCEDURE IF EXISTS a.p; DROP FUNCTION IF EXISTS a.f; DROP FUNCTION IF EXISTS a.t; DROP TABLE IF EXISTS a.b; DROP SCHEMA a`);
+		}
 	});
 
 	test('the objects that refer to one are found', async () => {

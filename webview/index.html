@@ -184,12 +184,12 @@
 
         <!-- Tab Content -->
         <div class="tab-container side-panel-allowed">
-            <!-- Side panel shared by the Query and Data tabs: workspace .sql files and the databases of the instance (toggled by the folder icon in the tab bar) -->
+            <!-- Side panel shared by the Query, Data, Management and Agent tabs: workspace .sql files and the databases of the instance (toggled by the folder icon in the tab bar) -->
             <div id="sqlFilesPanel" class="sql-files-panel">
                 <div class="sql-files-panel-header">
-                    <span class="sql-files-panel-title panel-tabs" role="tablist" aria-label="Files or instance">
+                    <span class="sql-files-panel-title panel-tabs" role="tablist" aria-label="Instance or files">
+                        <button id="panelTabInstance" class="panel-tab" role="tab" aria-selected="false" aria-controls="instanceView" title="The server this tab is connected to: its databases, their objects, security, jobs (the Object Explorer of SSMS)"><i class="codicon codicon-server"></i><span class="panel-tab-label">Instance</span></button>
                         <button id="panelTabFiles" class="panel-tab active" role="tab" aria-selected="true" aria-controls="sqlFilesView" title="The .sql files of the workspace"><i class="codicon codicon-folder-opened"></i><span class="panel-tab-label">Files</span><span id="sqlFilesTotal" class="sql-files-total"></span></button>
-                        <button id="panelTabInstance" class="panel-tab" role="tab" aria-selected="false" aria-controls="instanceView" title="The databases and objects of the instance this tab is connected to"><i class="codicon codicon-server"></i><span class="panel-tab-label">Instance</span></button>
                     </span>
                     <span class="sql-files-panel-actions">
                         <button id="sqlFilesCollapseAllBtn" class="icon-btn" title="Collapse all (click again to expand them)"><i class="codicon codicon-collapse-all"></i></button>
@@ -208,6 +208,7 @@
                     </div>
                 </div>
                 <div id="instanceView" class="panel-view" role="tabpanel" aria-labelledby="panelTabInstance" hidden>
+                    <button id="instanceNewQueryBtn" class="instance-new-query" title="Open a new query"><i class="codicon codicon-new-file"></i><span>New Query</span><span id="instanceNewQueryDatabase" class="instance-new-query-database"></span></button>
                     <div class="sql-files-search">
                         <input type="text" id="instanceFilterInput" class="sql-files-filter" placeholder="Filter databases and objects…" spellcheck="false">
                         <button id="instanceContentBtn" class="icon-btn" aria-pressed="false" title="Search in the definitions of the objects (views, procedures, functions), instead of their names"><i class="codicon codicon-search"></i></button>
@@ -1148,6 +1149,7 @@
     <script src="{{FILE_TREE_URI}}"></script>
     <script src="{{OBJECT_DRAG_URI}}"></script>
     <script src="{{QUERY_FILE_MANAGER_URI}}"></script>
+    <script src="{{INSTANCE_NODES_URI}}"></script>
     <script src="{{INSTANCE_TREE_URI}}"></script>
     <script src="{{LINE_DIFF_URI}}"></script>
     <script src="{{COMPARE_MANAGER_URI}}"></script>

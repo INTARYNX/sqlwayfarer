@@ -8,6 +8,9 @@
 'use strict';
 
 // Tab manager
+// The Explorer and Compare tabs have a list of their own instead.
+const SIDE_PANEL_TABS = ['query', 'dataBrowser', 'management', 'agent'];
+
 class TabManager {
     constructor() {
         this.tabButtons = document.querySelectorAll('[data-tab]');
@@ -79,11 +82,11 @@ class TabManager {
         }
     }
 
-    // The side panel belongs to the Query and Data tabs. It is one shared panel
+    // The side panel stays beside every tab its tree leads to. It is one shared panel
     // (workspace files and instance tree), not a copy per tab.
     updateSidePanelAccess(tabName) {
         if (this.tabContainer) {
-            this.tabContainer.classList.toggle('side-panel-allowed', tabName === 'query' || tabName === 'dataBrowser');
+            this.tabContainer.classList.toggle('side-panel-allowed', SIDE_PANEL_TABS.includes(tabName));
         }
     }
 

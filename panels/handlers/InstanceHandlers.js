@@ -2,6 +2,7 @@
 
 const { isActionableType, buildDrop, buildRename, validateNewName, getDependents } = require('../../database/instanceActions');
 const { searchPattern } = require('../../database/textSearch');
+const { readParts, readServer } = require('../../database/instanceParts');
 
 const MAX_LISTED = 12;
 
@@ -24,7 +25,10 @@ class InstanceHandlers {
 
     async handleGetInstanceDatabases() {
         try {
-            this._post({ command: 'instanceDatabases', databases: await this._databaseService.getDatabases() });
+            const databases = await this._databaseService.getDatabases();
+            // The root of the tree is worth a name, not a failure: without it the databases still show.
+            const server = await readServer(this._connectionManager).catch(() => null);
+            this._post({ command: 'instanceDatabases', databases, server });
         } catch (error) {
             this._post({ command: 'instanceDatabases', databases: [], message: error.message });
         }
@@ -36,6 +40,16 @@ class InstanceHandlers {
             this._post({ command: 'instanceObjects', database, objects });
         } catch (error) {
             this._post({ command: 'instanceObjectsError', database, message: error.message });
+        }
+    }
+
+    // The columns, keys, indexes... of one object, when it is opened in the tree.
+    async handleGetInstanceParts(database, schema, name, objectType) {
+        const about = { command: 'instanceParts', database, schema, name };
+        try {
+            this._post(Object.assign(about, { parts: await readParts(this._connectionManager, database, schema, name, objectType) }));
+        } catch (error) {
+            this._post(Object.assign(about, { message: error.message }));
         }
     }
 

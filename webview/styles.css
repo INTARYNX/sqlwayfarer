@@ -221,9 +221,14 @@ h4:has(> .codicon),
     min-height: 0;
 }
 
-/* The Query and Data tabs share the side panel and run edge to edge under the toolbar. */
+/* The tabs with the side panel run edge to edge under the toolbar. */
 .tab-container.side-panel-allowed {
     margin: -16px -20px 0;
+}
+
+.side-panel-allowed > #managementTab,
+.side-panel-allowed > #agentTab {
+    padding: 16px 20px 0;
 }
 
 .tab-nav {
@@ -903,6 +908,22 @@ label {
     cursor: pointer;
     width: 100%;
     margin: 0;
+}
+
+/* Opens another menu beside it. */
+.script-menu-item.has-submenu {
+    display: flex;
+    justify-content: space-between;
+    gap: 18px;
+}
+
+.script-menu-item.has-submenu::after {
+    content: '\25B8';
+}
+
+.script-menu-item.has-submenu[aria-expanded="true"] {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
 }
 
 .script-menu-separator {
@@ -2199,7 +2220,7 @@ body.vscode-high-contrast .qp-tt-header {
     left: 0;
     /* At least as wide as the Query tab with its cross and its arrow. */
     min-width: max(240px, 100%);
-    max-width: 360px;
+    max-width: 460px;
     z-index: 50;
     background: var(--vscode-dropdown-background, var(--vscode-editor-background));
     border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border));
@@ -2316,7 +2337,7 @@ body.vscode-high-contrast .qp-tt-header {
 .sql-files-panel {
     display: none;
     flex-direction: column;
-    width: 260px;
+    width: 300px;
     min-width: 150px;
     flex-shrink: 0;
     border-right: 1px solid var(--vscode-input-border);
@@ -2328,7 +2349,7 @@ body.vscode-high-contrast .qp-tt-header {
     display: flex;
 }
 
-/* The panel belongs to the Query and Data tabs only: other tabs keep their full width. */
+/* The Explorer and Compare tabs keep their full width: they have a list of their own. */
 .tab-container:not(.side-panel-allowed) .sql-files-panel,
 .tab-container:not(.side-panel-allowed) .sql-files-splitter {
     display: none;
@@ -2401,15 +2422,24 @@ body.vscode-high-contrast .qp-tt-header {
     }
 }
 
-@container (max-width: 240px) {
-    .panel-tab-label {
-        display: none;
-    }
-
-    /* Tight header: the two tabs and the three actions fit side by side. */
+@container (max-width: 285px) {
     .sql-files-panel-header {
         gap: 2px;
         padding: 6px 4px;
+    }
+
+    .sql-files-panel-actions {
+        gap: 0;
+    }
+
+    .sql-files-panel-actions .icon-btn {
+        padding: 5px 6px;
+    }
+}
+
+@container (max-width: 240px) {
+    .panel-tab-label {
+        display: none;
     }
 
     .panel-tab {
@@ -2419,14 +2449,6 @@ body.vscode-high-contrast .qp-tt-header {
 
     .sql-files-panel-title {
         flex-shrink: 0;
-    }
-
-    .sql-files-panel-actions {
-        gap: 0;
-    }
-
-    .sql-files-panel-actions .icon-btn {
-        padding: 5px 6px;
     }
 }
 
@@ -4629,12 +4651,47 @@ table.fp-cols .fp-center { text-align: center; }
 }
 
 /* === INSTANCE TREE === */
+/* The first thing people look for: a real button, with the database it opens on. */
+.instance-new-query {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 8px 0;
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--vscode-button-foreground);
+    background: var(--vscode-button-background);
+    border: 1px solid transparent;
+    border-radius: 3px;
+    cursor: pointer;
+    white-space: nowrap;
+    flex: none;
+}
+
+.instance-new-query:hover {
+    background: var(--vscode-button-hoverBackground);
+}
+
+.instance-new-query:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 2px;
+}
+
+.instance-new-query-database {
+    margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+}
+
 .instance-row {
     display: flex;
     align-items: center;
     gap: 5px;
     box-sizing: border-box;
-    padding: 3px 8px 3px calc(6px + var(--depth, 0) * 14px);
+    padding: 3px 8px 3px calc(6px + var(--depth, 0) * 12px);
     font-size: 12px;
     cursor: pointer;
     min-width: 0;
@@ -4669,6 +4726,20 @@ table.fp-cols .fp-center { text-align: center; }
     text-overflow: ellipsis;
 }
 
+.instance-row .instance-detail {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.instance-row.selected .instance-detail,
+.instance-row:focus-visible .instance-detail {
+    color: inherit;
+}
+
 .instance-row .instance-count {
     flex: 0 0 auto;
     font-size: 11px;
@@ -4684,6 +4755,10 @@ table.fp-cols .fp-center { text-align: center; }
 }
 .instance-icon[data-icon="Database"],
 .instance-icon[data-icon="Folder"] { color: #dcb67a; }
+.instance-icon[data-icon="PrimaryKey"] { color: #d7a72c; }
+.instance-icon[data-icon="Server"] { color: #519aba; }
+.instance-icon[data-icon="Door"],
+.instance-icon[data-icon="Part"] { color: var(--vscode-descriptionForeground); }
 .instance-icon[data-icon="Table"] { color: #519aba; }
 .instance-icon[data-icon="View"] { color: #b180d7; }
 .instance-icon[data-icon="Procedure"] { color: #89d185; }
@@ -4692,7 +4767,7 @@ table.fp-cols .fp-center { text-align: center; }
 .instance-icon .sw-icon { opacity: 1; }
 
 .instance-note {
-    padding: 3px 8px 3px calc(26px + var(--depth, 0) * 14px);
+    padding: 3px 8px 3px calc(26px + var(--depth, 0) * 12px);
     font-size: 11px;
     color: var(--vscode-descriptionForeground);
 }
@@ -5784,6 +5859,20 @@ table.fp-cols .fp-center { text-align: center; }
 
 @media (max-width: 860px) {
     .management-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(180px, 42%) 1fr;
+    }
+}
+
+/* The side panel takes its share: the catalogue gives up width before the report does. */
+@media (min-width: 861px) and (max-width: 1500px) {
+    .sql-files-panel.visible ~ .tab-content .management-body {
+        grid-template-columns: minmax(250px, 28%) 1fr;
+    }
+}
+
+@media (max-width: 1150px) {
+    .sql-files-panel.visible ~ .tab-content .management-body {
         grid-template-columns: 1fr;
         grid-template-rows: minmax(180px, 42%) 1fr;
     }

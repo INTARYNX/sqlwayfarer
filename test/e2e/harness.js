@@ -70,7 +70,9 @@ function tmpPath(name) {
 }
 
 // A page with the stubbed API; errors of the page are collected in page.errors.
-async function openPage(browser, htmlName, providerFile, theme, viewport = { width: 1100, height: 760 }) {
+// The side panel starts closed, on the files, unless `sidePanel` says otherwise
+// (null: the very first opening).
+async function openPage(browser, htmlName, providerFile, theme, viewport = { width: 1100, height: 760 }, { sidePanel = 'closed-files' } = {}) {
 	const page = await browser.newPage({ viewport });
 	page.errors = [];
 	page.on('pageerror', e => page.errors.push(e.message));
@@ -84,6 +86,10 @@ async function openPage(browser, htmlName, providerFile, theme, viewport = { wid
 			setState: s => { window.__state = s; }
 		});
 	});
+	await page.addInitScript(kept => {
+		if (kept === null) window.localStorage.removeItem('sqlwayfarer.sidePanel');
+		else window.localStorage.setItem('sqlwayfarer.sidePanel', kept);
+	}, sidePanel);
 	await page.goto(buildPage(htmlName, providerFile, theme));
 	return page;
 }
