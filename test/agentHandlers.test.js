@@ -546,6 +546,7 @@ suite('Agent jobs overview', () => {
 		assert.strictEqual(backup.state, 'Idle');
 		assert.strictEqual(backup.last_run, '2026-12-17 02:00:00');
 		assert.strictEqual(backup.last_duration, '00:01:30');
+		assert.strictEqual(report.sections[0].rows.find(row => row.job_name === 'Cleanup').last_duration, null, 'a job that never ran has no duration');
 		assert.strictEqual(backup.next_run, '2026-12-18 02:00:00');
 		assert.strictEqual(rebuild.state, 'Running');
 		assert.strictEqual(rebuild.last_outcome, 'Succeeded');

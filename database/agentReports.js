@@ -42,6 +42,8 @@ function compactDateTime(date, time) {
 }
 
 function compactDuration(value) {
+    // A job that never ran has no duration, not a duration of zero.
+    if (value === null || value === undefined) return null;
     const number = Number(value);
     if (!Number.isFinite(number) || number < 0) return null;
     const digits = String(Math.trunc(number)).padStart(6, '0');
@@ -403,7 +405,7 @@ class AgentReports {
                     state: Number(row.running) === 1 ? 'Running' : 'Idle',
                     last_outcome: row.last_run_date ? outcomeLabel(row.last_run_outcome) : 'Never run',
                     last_run: compactDateTime(row.last_run_date, row.last_run_time),
-                    last_duration: compactDuration(row.last_run_duration),
+                    last_duration: row.last_run_date ? compactDuration(row.last_run_duration) : null,
                     next_run: compactDateTime(row.next_run_date, row.next_run_time),
                     failures_24h: Number(row.failures_24h) || 0,
                     category_name: row.category_name,
@@ -472,7 +474,7 @@ class AgentReports {
                     local_server: row.local_server,
                     last_run: compactDateTime(row.last_run_date, row.last_run_time),
                     last_outcome: outcomeLabel(row.last_run_outcome),
-                    last_duration: compactDuration(row.last_run_duration),
+                    last_duration: row.last_run_date ? compactDuration(row.last_run_duration) : null,
                     last_outcome_message: row.last_outcome_message
                 }));
                 const alerts = rawAlerts.map(row => ({
@@ -680,7 +682,7 @@ class AgentReports {
                     stopped: row.stopped,
                     last_run: compactDateTime(row.last_run_date, row.last_run_time),
                     last_outcome: row.last_run_date ? outcomeLabel(row.last_run_outcome) : null,
-                    last_duration: compactDuration(row.last_run_duration),
+                    last_duration: row.last_run_date ? compactDuration(row.last_run_duration) : null,
                     next_run: compactDateTime(row.next_run_date, row.next_run_time)
                 }));
                 const rawActivity = await this.rows(null, 'EXEC msdb.dbo.sp_help_jobactivity');
