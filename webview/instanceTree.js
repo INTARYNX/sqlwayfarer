@@ -8,10 +8,17 @@ const TREE_NODES = (typeof module !== 'undefined' && module.exports)
     ? require('./instanceNodes')
     : { INSTANCE_SERVER_FOLDERS, INSTANCE_DATABASE_FOLDERS, INSTANCE_DATABASE_TASKS, INSTANCE_DATABASE_REPORTS, INSTANCE_SERVER_REPORTS, INSTANCE_SCRIPTS, INSTANCE_TEMPLATES, INSTANCE_OBJECT_WORDS };
 
+const TREE_FILTER = (typeof module !== 'undefined' && module.exports) ? require('./instanceFilter').InstanceFilter : InstanceFilter;
+
 const INSTANCE_SYSTEM_DATABASES = ['master', 'tempdb', 'model', 'msdb'];
 const INSTANCE_AZURE_SQL_DATABASE = 5;
 const INSTANCE_FILTER_HINT = 'Filter databases and objects…';
+const INSTANCE_FILTER_MAX_ROWS = 200;       // of one folder, while filtering: thousands are no answer
 const isSystemDatabaseName = name => INSTANCE_SYSTEM_DATABASES.includes(String(name).toLowerCase());
+
+// Found in the definitions, but with no folder of their own in the tree: the triggers.
+const INSTANCE_OTHER_GROUP = { group: 'Other', label: 'Triggers and others' };
+const INSTANCE_GROUPED_TYPES = ['Table', 'View', 'Procedure', 'Function'];
 
 class InstanceTree {
     constructor() {
@@ -20,6 +27,10 @@ class InstanceTree {
         this.filterInput = document.getElementById('instanceFilterInput');
         this.contentBtn = document.getElementById('instanceContentBtn');
         this.regexBtn = document.getElementById('instanceRegexBtn');
+        this.clearBtn = document.getElementById('instanceClearBtn');
+        this.searching = document.getElementById('instanceSearching');
+        this.filterDialog = new InstanceFilterDialog();
+        this._serverFilters = new Map(); // server name -> its filters: a reconnection keeps them
         this.tabFiles = document.getElementById('panelTabFiles');
         this.tabInstance = document.getElementById('panelTabInstance');
         this.filesView = document.getElementById('sqlFilesView');
@@ -38,6 +49,15 @@ class InstanceTree {
         // The button names the database of the row that is picked, or the one of the query on screen.
         document.getElementById('databaseSelect').addEventListener('change', () => this._updateNewQuery());
         this.filterInput.addEventListener('input', () => this._onFilterChanged());
+        this.filterInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && this.filterInput.value) this.clearFilter();
+            else if (e.key === 'ArrowDown' || e.key === 'Enter') {
+                const row = this.tree.querySelector('.instance-row[data-kind="object"]') || this.tree.querySelector('.instance-row');
+                if (row) { this.select(row.dataset.key); row.focus(); }
+            } else return;
+            e.preventDefault();
+        });
+        this.clearBtn.addEventListener('click', () => this.clearFilter());
         this.contentBtn.addEventListener('click', () => {
             this.contentSearch = !this.contentSearch;
             this.contentBtn.setAttribute('aria-pressed', String(this.contentSearch));
@@ -58,6 +78,7 @@ class InstanceTree {
             this.select(row.dataset.key);
             const node = this._node(row);
             if (!node) return;
+            if (e.target.closest('.instance-filter-btn')) { this.openFilter(node); return; }
             // An object opens on its chevron: a click on its name picks it.
             if (node.kind === 'object' && !e.target.closest('.instance-chevron')) this.activateObject(row);
             else if (node.kind === 'door') { if (e.detail < 2) this.openTarget(node.target, node.database); }
@@ -85,13 +106,15 @@ class InstanceTree {
         this.objects = new Map();   // database -> objects | { loading } | { error }
         this.expanded = InstanceTree.firstExpanded();
         this.selected = null;
-        this.filter = '';
+        this.filters = new Map();   // key of a folder -> its filter (instanceFilter.js)
+        this._busy = new Set();     // the databases read again, and 'srv' for their list
+        this._reveal = null;        // the row to scroll to once it is there
         this.contentSearch = false;
         this.regexSearch = false;
         clearTimeout(this._searchTimer);
         this._searchId = 0;
         this._searchTimer = null;
-        this._search = null;        // null: none; { searching } | { error } | { results, truncated }
+        this._search = null;        // null: the box is empty; see _onFilterChanged
     }
 
     // A new connection: what was listed belongs to the previous one.
@@ -99,6 +122,9 @@ class InstanceTree {
         this._reset();
         this.filterInput.value = '';
         this.filterInput.placeholder = INSTANCE_FILTER_HINT;
+        this.clearBtn.hidden = true;
+        this.searching.hidden = true;
+        this.filterDialog.close();
         this.contentBtn.setAttribute('aria-pressed', 'false');
         this.regexBtn.setAttribute('aria-pressed', 'false');
         this.regexBtn.disabled = true;
@@ -117,9 +143,14 @@ class InstanceTree {
     static firstExpanded() { return new Set(['srv', 'fld:databases']); }
 
     // What the tree shows, as a flat list. `hides(door)` leaves out what this
-    // server does not have (the Agent on Azure SQL Database).
-    static rows({ databases, objects, expanded, parts = new Map(), server = null, hides = () => false }) {
+    // server does not have (the Agent on Azure SQL Database). `filters`: the
+    // folders that have one (key -> filter). `search`, while the box is filled:
+    // { match(name), hits: database -> [{ object, count, line }], closed }. What
+    // holds a match is then open unless the user closed it (`closed`), apart
+    // from `expanded`, which is the tree to come back to.
+    static rows({ databases, objects, expanded, parts = new Map(), server = null, hides = () => false, filters = new Map(), search = null }) {
         const rows = [];
+        const holder = (key, searching) => (searching ? { open: !search.closed.has(key), bySearch: true } : { open: expanded.has(key) });
         const push = row => { rows.push(row); return row.open; };
         const note = (key, depth, text, state = {}) => rows.push(Object.assign({ key: `${key}:note`, kind: 'note', depth, text }, state));
         const pending = (key, depth, entry) => {
@@ -138,21 +169,32 @@ class InstanceTree {
             }
         };
 
-        const addGroup = (database, group, entry, depth) => {
-            const inGroup = entry.filter(object => object.object_type === group.group);
+        // found: the objects of the database, or the ones that match, as { object, count, line }.
+        const addGroup = (database, group, found, depth, searching) => {
+            const inGroup = found.filter(({ object }) => InstanceTree._isOf(group, object));
             const key = InstanceTree.groupKey(database, group.group);
-            const open = inGroup.length ? expanded.has(key) : undefined;
-            if (!push({ key, kind: 'group', depth, database, type: group.group, label: group.label, count: inGroup.length, open })) return;
-            for (const object of inGroup) {
+            const filter = filters.get(key) || null;
+            const shown = filter ? inGroup.filter(({ object }) => TREE_FILTER.matches(filter, object)) : inGroup;
+            const state = shown.length ? holder(key, searching) : { open: undefined };
+            if (!push({ key, kind: 'group', depth, database, type: group.group, label: group.label, count: shown.length, total: inGroup.length, filter, ...state })) return;
+            const listed = searching ? shown.slice(0, INSTANCE_FILTER_MAX_ROWS) : shown;
+            for (const { object, count, line } of listed) {
                 const objectKey = InstanceTree.objectKey(database, object);
-                if (push({ key: objectKey, kind: 'object', depth: depth + 1, database, object, open: expanded.has(objectKey) })) addParts(database, object, depth + 2);
+                if (push({ key: objectKey, kind: 'object', depth: depth + 1, database, object, count, line, open: expanded.has(objectKey) })) addParts(database, object, depth + 2);
             }
+            if (listed.length < shown.length) note(key, depth + 1, `${shown.length - listed.length} more: type more letters to narrow it.`);
         };
 
         // Folders and doors, of the server (no database) or of a database.
-        const addNodes = (nodes, database, entry, depth) => {
+        const addNodes = (nodes, database, found, depth, searching) => {
+            const named = node => database === null && search.match(node.label);
+            const holds = node => (node.group ? found.some(({ object }) => InstanceTree._isOf(node, object))
+                : node.children ? node.children.some(child => (child.group || !hides(child)) && holds(child)) : named(node));
             for (const node of nodes) {
-                if (node.group) { addGroup(database, node, entry, depth); continue; }
+                // A folder that is named itself comes with all it has.
+                const inside = searching && holds(node);
+                if (searching && !inside && !(node.children && named(node))) continue;
+                if (node.group) { addGroup(database, node, found, depth, searching); continue; }
                 const scope = database === null ? 'srv' : database;
                 if (!node.children) {
                     if (!hides(node)) rows.push({ key: `door:${scope}:${node.id}`, kind: 'door', depth, database, label: node.label, icon: node.icon, menu: node.menu, target: node });
@@ -161,55 +203,48 @@ class InstanceTree {
                 const children = node.children.filter(child => child.group || !hides(child));
                 if (children.length === 0) continue;
                 const key = `fld:${scope}:${node.id}`;
-                if (push({ key, kind: 'folder', depth, database, id: node.id, label: node.label, open: expanded.has(key) })) addNodes(children, database, entry, depth + 1);
+                if (push({ key, kind: 'folder', depth, database, id: node.id, label: node.label, ...holder(key, inside) })) addNodes(children, database, found, depth + 1, inside);
             }
         };
 
         const addDatabase = (database, depth) => {
             const key = InstanceTree.dbKey(database);
             const state = server && server.states ? server.states[database] : null;
-            if (!push({ key, kind: 'db', depth, database, state, open: expanded.has(key) })) return;
+            const hits = search ? search.hits.get(database) || [] : [];
+            // Named itself, with nothing that matches inside: a database like any other.
+            const searching = hits.length > 0;
+            if (!push({ key, kind: 'db', depth, database, state, ...holder(key, searching) })) return;
             const entry = objects.get(database);
-            if (Array.isArray(entry)) addNodes(TREE_NODES.INSTANCE_DATABASE_FOLDERS, database, entry, depth + 1);
+            if (searching) {
+                addNodes(TREE_NODES.INSTANCE_DATABASE_FOLDERS, database, hits, depth + 1, true);
+                if (hits.some(({ object }) => InstanceTree._isOf(INSTANCE_OTHER_GROUP, object))) addGroup(database, INSTANCE_OTHER_GROUP, hits, depth + 1, true);
+            } else if (Array.isArray(entry)) addNodes(TREE_NODES.INSTANCE_DATABASE_FOLDERS, database, entry.map(object => ({ object })), depth + 1, false);
             else pending(key, depth + 1, entry);
         };
 
-        if (!push({ key: 'srv', kind: 'server', depth: 0, database: null, server, open: expanded.has('srv') })) return rows;
-        const all = databases || [];
-        if (push({ key: 'fld:databases', kind: 'folder', id: 'databases', depth: 1, database: null, label: 'Databases', open: expanded.has('fld:databases') })) {
-            const system = all.filter(isSystemDatabaseName);
-            if (system.length && push({ key: 'fld:system', kind: 'folder', id: 'system', depth: 2, database: null, label: 'System Databases', open: expanded.has('fld:system') })) {
-                system.forEach(database => addDatabase(database, 3));
+        const kept = database => !search || search.match(database) || (search.hits.get(database) || []).length > 0;
+        const all = (databases || []).filter(kept);
+        const system = all.filter(isSystemDatabaseName);
+        const own = all.filter(name => !isSystemDatabaseName(name));
+        const filter = filters.get('fld:databases') || null;
+        const shown = filter ? own.filter(name => TREE_FILTER.matches(filter, { object_name: name })) : own;
+
+        if (!push({ key: 'srv', kind: 'server', depth: 0, database: null, server, ...holder('srv', !!search) })) return rows;
+        if (!search || all.length) {
+            if (push({ key: 'fld:databases', kind: 'folder', id: 'databases', depth: 1, database: null, label: 'Databases', filter, count: shown.length, total: own.length, ...holder('fld:databases', !!search) })) {
+                if (system.length && push({ key: 'fld:system', kind: 'folder', id: 'system', depth: 2, database: null, label: 'System Databases', ...holder('fld:system', !!search) })) {
+                    system.forEach(database => addDatabase(database, 3));
+                }
+                shown.forEach(database => addDatabase(database, 2));
+                if (all.length === 0) note('fld:databases', 2, 'No databases.');
             }
-            all.filter(name => !isSystemDatabaseName(name)).forEach(database => addDatabase(database, 2));
-            if (all.length === 0) note('fld:databases', 2, 'No databases.');
         }
-        addNodes(TREE_NODES.INSTANCE_SERVER_FOLDERS, null, [], 1);
-        return rows;
+        addNodes(TREE_NODES.INSTANCE_SERVER_FOLDERS, null, [], 1, !!search);
+        return search && rows.length === 1 ? [] : rows;
     }
 
-    // The instance-wide search's own rows: a flat list grouped by database,
-    // one level deeper for the objects - the Tables/Views/.../ grouping of
-    // the browse tree is skipped, a search result list is usually short
-    // enough not to need it. Shares its row shape with rows() ('db' and
-    // 'object' kinds) so the same _rowNode renders both.
-    static searchRows(results) {
-        const byDb = new Map();
-        for (const hit of results || []) {
-            if (!byDb.has(hit.database)) byDb.set(hit.database, []);
-            byDb.get(hit.database).push(hit);
-        }
-        const rows = [];
-        for (const database of [...byDb.keys()].sort((a, b) => a.localeCompare(b))) {
-            rows.push({ key: InstanceTree.dbKey(database), kind: 'db', depth: 0, database, open: true });
-            for (const hit of byDb.get(database)) {
-                rows.push({
-                    key: InstanceTree.objectKey(database, hit.object), kind: 'object', depth: 1,
-                    database, object: hit.object, count: hit.count, line: hit.line
-                });
-            }
-        }
-        return rows;
+    static _isOf(group, object) {
+        return group === INSTANCE_OTHER_GROUP ? !INSTANCE_GROUPED_TYPES.includes(object.object_type) : object.object_type === group.group;
     }
 
     // === View ===============================================================
@@ -237,20 +272,34 @@ class InstanceTree {
         vscode.postMessage({ command: 'getInstanceDatabases' });
     }
 
-    // The header's refresh: the databases, and every one that is open.
+    // The header's refresh: the databases, and every one that is open. What is
+    // on screen stays there until the answers are.
     refresh() {
-        const open = [...this.objects.keys()];
-        this.objects = new Map();
-        this.parts = new Map();
-        this.databases = null;
-        this.load();
-        this._reopen = open.filter(db => this.expanded.has(InstanceTree.dbKey(db)));
+        if (this.databases === null) { this.load(); return; }
+        this._reopen = [...this.objects.keys()].filter(db => this.expanded.has(InstanceTree.dbKey(db)));
+        for (const db of [...this.objects.keys()]) if (!this._reopen.includes(db)) this._forget(db);
+        this._busy.add('srv');
+        if (this._search) this._ask(0);
+        this.render();
+        vscode.postMessage({ command: 'getInstanceDatabases' });
+    }
+
+    _forget(database) {
+        this.objects.delete(database);
+        this._busy.delete(database);
+        this._forgetParts(database, () => true);
+    }
+
+    _forgetParts(database, which) {
+        const prefix = `obj:${database}:`;
+        for (const key of [...this.parts.keys()]) if (key.startsWith(prefix) && which(key)) this.parts.delete(key);
     }
 
     refreshDatabase(database) {
-        this.objects.set(database, { loading: true });
-        const prefix = `obj:${database}:`;
-        for (const key of [...this.parts.keys()]) if (key.startsWith(prefix)) this.parts.delete(key);
+        if (Array.isArray(this.objects.get(database))) this._busy.add(database);
+        else this.objects.set(database, { loading: true });
+        // The objects that are open are read again once the list is there.
+        this._forgetParts(database, key => !this.expanded.has(key));
         this.render();
         vscode.postMessage({ command: 'getInstanceObjects', database });
     }
@@ -258,6 +307,13 @@ class InstanceTree {
     // Back to the server and its databases; again: open the databases that are
     // already read (opening all of them would read every one of the instance).
     toggleCollapseAll() {
+        if (this._search) {
+            const { closed } = this._search;
+            if (closed.size) closed.clear();
+            else for (const node of this._nodes.values()) if (node.kind === 'db' && node.bySearch) closed.add(node.key);
+            this.render();
+            return;
+        }
         const first = InstanceTree.firstExpanded();
         const anyOpen = [...this.expanded].some(key => !first.has(key));
         this.expanded = first;
@@ -268,6 +324,11 @@ class InstanceTree {
     onDatabases(message) {
         this.databases = message.databases || [];
         this.server = message.server || null;
+        this._busy.delete('srv');
+        const name = (this.server && this.server.name) || '';
+        if (!this._serverFilters.has(name)) this._serverFilters.set(name, new Map());
+        this.filters = this._serverFilters.get(name);
+        for (const db of [...this.objects.keys()]) if (!this.databases.includes(db)) this._forget(db);
         if (message.message) this.tree.innerHTML = `<p class="placeholder-text">${this._escape(message.message)}</p>`;
         else this.render();
         for (const db of this._reopen || []) {
@@ -278,22 +339,25 @@ class InstanceTree {
 
     onObjects(message) {
         this.objects.set(message.database, message.objects || []);
+        this._busy.delete(message.database);
         // The objects that were open are read again with their database.
         for (const object of this.objects.get(message.database)) {
             if (this.expanded.has(InstanceTree.objectKey(message.database, object))) this._loadParts(message.database, object);
         }
         this.render();
+        this._scrollToRevealed();
         if (window.tableDesigner) window.tableDesigner.onInstanceObjects(message.database);
     }
 
     onObjectsError(message) {
         this.objects.set(message.database, { error: message.message });
+        this._busy.delete(message.database);
         this.render();
     }
 
     _loadParts(database, object) {
         const key = InstanceTree.objectKey(database, object);
-        this.parts.set(key, { loading: true });
+        if (!Array.isArray(this.parts.get(key))) this.parts.set(key, { loading: true });
         vscode.postMessage({ command: 'getInstanceParts', database, schema: object.schema_name, name: object.object_name, objectType: object.object_type });
     }
 
@@ -303,33 +367,93 @@ class InstanceTree {
         this.render();
     }
 
-    // The filter changed, or the way it searches: a non-empty query always
-    // reaches the whole instance (not just the databases already expanded)
-    // through the extension, after a short pause - modeled on
-    // QueryFileManager._onFilterChanged. An empty box goes back to the plain
-    // local filter of the browse tree, with no network call at all.
+    // === The filter box =====================================================
+
+    // The tree stays: it only keeps what matches, and what holds it. The
+    // databases that are read already are filtered here, at once; the extension
+    // looks into the others, after a short pause. In the definitions, it looks
+    // into all of them. Empty, the box gives the tree back as it was.
     _onFilterChanged() {
-        this.filter = this.filterInput.value.trim().toLowerCase();
         clearTimeout(this._searchTimer);
         this._searchId++;
-        this._search = null;
         const query = this.filterInput.value.trim();
-        if (query) {
-            this._search = { searching: true };
-            const id = this._searchId;
-            this._searchTimer = setTimeout(() => {
-                vscode.postMessage({ command: 'searchInstanceObjects', query, regex: this.regexSearch, inCode: this.contentSearch, id });
-            }, 300);
-        }
+        this.clearBtn.hidden = !this.filterInput.value;
+        if (!query) { this._endSearch(); return; }
+        // hits: what the extension found, by database, for this way of searching.
+        const same = this._search && this._search.inCode === this.contentSearch;
+        this._search = {
+            query, inCode: this.contentSearch, pending: true, error: null,
+            hits: same ? this._search.hits : new Map(), truncated: false,
+            closed: this._search ? this._search.closed : new Set(),
+            picked: this._search ? this._search.picked : null,
+            scroll: this._search ? this._search.scroll : this.tree.scrollTop
+        };
+        this._ask(300);
         this.render();
+        this.tree.scrollTop = 0;
+    }
+
+    _ask(delay) {
+        clearTimeout(this._searchTimer);
+        const id = ++this._searchId;
+        const { query, inCode } = this._search;
+        this._search.pending = true;
+        this._searchTimer = setTimeout(() => {
+            vscode.postMessage({ command: 'searchInstanceObjects', query, regex: inCode && this.regexSearch, inCode, id });
+        }, delay);
     }
 
     onSearched(message) {
         if (message.id !== this._searchId || !this._search) return;
-        this._search = message.error
-            ? { error: message.error }
-            : { results: message.results || [], truncated: !!message.truncated };
+        const hits = new Map();
+        for (const hit of message.results || []) {
+            if (!hits.has(hit.database)) hits.set(hit.database, []);
+            hits.get(hit.database).push(hit);
+        }
+        Object.assign(this._search, { hits, pending: false, error: message.error || null, truncated: !!message.truncated });
         this.render();
+    }
+
+    // The row that was picked is opened in the tree, else the tree is where it was.
+    _endSearch() {
+        const search = this._search;
+        this._search = null;
+        this.searching.hidden = true;
+        if (!search) return;
+        const { picked, scroll } = search;
+        if (picked) for (const key of picked.path) this.expanded.add(key);
+        this.render();
+        this.tree.scrollTop = scroll;
+        if (!picked) return;
+        this._reveal = picked.key;
+        // The database of a hit may never have been read.
+        if (picked.database && this.expanded.has(InstanceTree.dbKey(picked.database)) && !this.objects.has(picked.database)) this.refreshDatabase(picked.database);
+        else this._scrollToRevealed();
+    }
+
+    _scrollToRevealed() {
+        const row = this._reveal && this._rowEl(this._reveal);
+        if (!row) return;
+        this._reveal = null;
+        row.scrollIntoView({ block: 'nearest' });
+    }
+
+    // What rows() needs to know of the search.
+    _searchState() {
+        const { query, inCode, hits: found, closed } = this._search;
+        const text = query.toLowerCase();
+        const has = name => String(name).toLowerCase().includes(text);
+        const match = inCode ? () => false : has;
+        const names = this.databases || [...found.keys()].sort((a, b) => a.localeCompare(b));
+        const hits = new Map();
+        for (const database of names) {
+            const entry = this.objects.get(database);
+            const own = !inCode && Array.isArray(entry)
+                ? entry.map(object => ({ object }))
+                : found.get(database) || [];
+            hits.set(database, inCode ? own : own.filter(({ object }) => has(object.object_name) || (text.includes('.') && has(object.qualified_name))));
+        }
+        return { names, match, hits, closed };
     }
 
     // Rename or Delete went through, or a query changed the schema: what the
@@ -340,7 +464,10 @@ class InstanceTree {
             // Databases created or dropped, or another database changed: the
             // list and every database that is open are read again.
             if (message.elsewhere || !this.databases.includes(message.database)) this.refresh();
-            else if (this.objects.has(message.database)) this.refreshDatabase(message.database);
+            else {
+                if (this.objects.has(message.database)) this.refreshDatabase(message.database);
+                if (this._search) this._ask(0);
+            }
         }
         // The Explorer shows the same database: it follows.
         const shown = appState.currentDatabase;
@@ -353,12 +480,14 @@ class InstanceTree {
     }
 
     toggle(key) {
-        if (this._search) return; // a search result list is flat, nothing to collapse
-        if (this.expanded.has(key)) this.expanded.delete(key);
+        const shown = this._nodes.get(key);
+        if (shown && shown.bySearch) {
+            const { closed } = this._search;
+            if (!closed.delete(key)) closed.add(key);
+        } else if (this.expanded.has(key)) this.expanded.delete(key);
         else {
             this.expanded.add(key);
-            const node = this._nodes.get(key);
-            if (node) this._ensureLoaded(node);
+            if (shown) this._ensureLoaded(shown);
         }
         this.render();
     }
@@ -375,7 +504,24 @@ class InstanceTree {
         this.tree.querySelectorAll('.instance-row.selected').forEach(r => r.classList.remove('selected'));
         const row = this._rowEl(key);
         if (row) row.classList.add('selected');
+        const node = this._nodes.get(key);
+        if (this._search && node) this._search.picked = { key, database: node.database, path: this._pathOf(key) };
         this._updateNewQuery();
+    }
+
+    // The keys of the rows above, up to the server.
+    _pathOf(key) {
+        const nodes = [...this._nodes.values()];
+        const path = [];
+        let i = nodes.findIndex(node => node.key === key);
+        for (let depth = nodes[i].depth; i >= 0; i--) if (nodes[i].depth < depth) { path.push(nodes[i].key); depth = nodes[i].depth; }
+        return path;
+    }
+
+    clearFilter() {
+        this.filterInput.value = '';
+        this._onFilterChanged();
+        this.filterInput.focus();
     }
 
     _node(row) {
@@ -393,12 +539,17 @@ class InstanceTree {
     }
 
     render() {
-        if (this._search) { this._renderSearch(); return; }
-        if (this.databases === null) return;
-        this._renderRows(InstanceTree.rows({
-            databases: this.databases, objects: this.objects, expanded: this.expanded, parts: this.parts, server: this.server,
-            hides: node => this._isMissing(node)
-        }), 'No databases.');
+        const search = this._search;
+        this.searching.hidden = !(search && search.pending);
+        if (this.databases === null && !search) return;
+        if (search && search.error) { this._renderRows([], search.error); return; }
+        const state = search && this._searchState();
+        const rows = InstanceTree.rows({
+            databases: state ? state.names : this.databases, objects: this.objects, expanded: this.expanded, parts: this.parts, server: this.server,
+            hides: node => this._isMissing(node), filters: this.filters, search: state
+        });
+        if (search && search.truncated && rows.length) rows.push({ key: 'srv:note', kind: 'note', depth: 0, text: 'Too many matches, some are left out: type more letters to narrow it.' });
+        this._renderRows(rows, search && search.pending ? null : search ? 'No object matches this search.' : 'No databases.');
     }
 
     // Not on this server: the Agent and what the catalogue marks so, on Azure SQL Database.
@@ -409,30 +560,24 @@ class InstanceTree {
         return !!(action && action.notOnAzureSql);
     }
 
-    _renderSearch() {
-        if (this._search.searching) {
-            this.tree.innerHTML = '<p class="placeholder-text"><span class="panel-spinner"></span>Searching…</p>';
-            return;
-        }
-        if (this._search.error) { this._renderRows([], this._search.error); return; }
-        this._renderRows(InstanceTree.searchRows(this._search.results), 'No object matches this search.');
-    }
-
     _renderRows(rows, emptyText) {
         const focused = this.tree.contains(document.activeElement) ? document.activeElement.dataset && document.activeElement.dataset.key : null;
+        const scroll = this.tree.scrollTop;
         this.tree.textContent = '';
         this._nodes = new Map(rows.map(row => [row.key, row]));
         if (rows.length === 0) {
             const p = document.createElement('p');
             p.className = 'placeholder-text';
-            p.textContent = emptyText;
+            if (emptyText === null) p.innerHTML = '<span class="panel-spinner"></span>Searching…';
+            else p.textContent = emptyText;
             this.tree.appendChild(p);
             return;
         }
         const fragment = document.createDocumentFragment();
         for (const row of rows) fragment.appendChild(this._rowNode(row));
         this.tree.appendChild(fragment);
-        if (focused) { const el = this._rowEl(focused); if (el) el.focus(); }
+        if (focused) { const el = this._rowEl(focused); if (el) el.focus({ preventScroll: true }); }
+        this.tree.scrollTop = scroll;
     }
 
     _rowNode(row) {
@@ -471,7 +616,7 @@ class InstanceTree {
 
         const name = document.createElement('span');
         name.className = 'instance-name';
-        name.textContent = InstanceTree.nameOf(row);
+        this._writeName(name, row);
         el.appendChild(name);
 
         const detail = InstanceTree.detailOf(row);
@@ -494,10 +639,10 @@ class InstanceTree {
             el.title = `${row.object.object_type} ${row.database}.${row.object.qualified_name}`;
         } else if (row.kind === 'group') el.dataset.type = row.type;
 
-        if (row.kind === 'group' || row.kind === 'part') {
+        if (row.kind === 'group' || row.kind === 'part' || row.filter) {
             const count = document.createElement('span');
             count.className = 'instance-count';
-            count.textContent = `(${row.count})`;
+            count.textContent = row.filter ? `(${row.count} of ${row.total})` : `(${row.count})`;
             el.appendChild(count);
         } else if (row.kind === 'object' && typeof row.count === 'number') {
             // A content search's hit: how many times it matched, like the Files tab's own badge.
@@ -507,7 +652,71 @@ class InstanceTree {
             count.textContent = String(row.count);
             el.appendChild(count);
         }
+        if (this._busy.has(row.kind === 'db' ? row.database : row.key)) {
+            const spinner = document.createElement('span');
+            spinner.className = 'panel-spinner';
+            spinner.title = 'Reading it again…';
+            el.appendChild(spinner);
+        }
+        if (InstanceTree.canFilter(row)) {
+            const button = document.createElement('button');
+            button.className = `icon-btn instance-filter-btn${row.filter ? ' active' : ''}`;
+            button.tabIndex = -1;
+            button.title = row.filter ? `Filtered: ${TREE_FILTER.describe(row.filter)}. Click to change it.` : `Filter ${row.label}…`;
+            button.setAttribute('aria-label', button.title);
+            button.innerHTML = `<i class="codicon codicon-${row.filter ? 'filter-filled' : 'filter'}"></i>`;
+            el.appendChild(button);
+        }
         return el;
+    }
+
+    // What matches the box is marked in the names.
+    _writeName(el, row) {
+        const text = InstanceTree.nameOf(row);
+        const query = this._search && !this._search.inCode ? this._search.query : '';
+        const at = query && ['db', 'object', 'folder', 'door'].includes(row.kind) ? text.toLowerCase().lastIndexOf(query.toLowerCase()) : -1;
+        if (at < 0) { el.textContent = text; return; }
+        const mark = document.createElement('span');
+        mark.className = 'instance-match';
+        mark.textContent = text.slice(at, at + query.length);
+        el.append(text.slice(0, at), mark, text.slice(at + query.length));
+    }
+
+    // === The filter of a folder =============================================
+
+    static canFilter(row) {
+        return row.key === 'fld:databases' || (row.kind === 'group' && row.type !== INSTANCE_OTHER_GROUP.group);
+    }
+
+    openFilter(node) {
+        const databases = node.key === 'fld:databases';
+        const objects = databases
+            ? this.databases.filter(name => !isSystemDatabaseName(name)).map(name => ({ object_name: name }))
+            : this._objectsOf(node.database).filter(object => object.object_type === node.type);
+        this.filterDialog.open({
+            title: databases ? 'Filter the databases' : `Filter ${node.label} of ${node.database}`,
+            filter: this.filters.get(node.key), objects, fields: databases ? ['name'] : undefined,
+            onApply: filter => this.setFilter(node.key, filter)
+        });
+    }
+
+    // Not read yet when the folder comes from the filter box: what it found is all there is to count.
+    _objectsOf(database) {
+        const entry = this.objects.get(database);
+        if (Array.isArray(entry)) return entry;
+        return ((this._search && this._search.hits.get(database)) || []).map(hit => hit.object);
+    }
+
+    setFilter(key, filter) {
+        if (filter) { this.filters.set(key, filter); if (!this._search) this.expanded.add(key); }
+        else this.filters.delete(key);
+        this.render();
+    }
+
+    _filterMenu(node) {
+        const items = [{ label: 'Filter Settings…', onClick: () => this.openFilter(node) }];
+        if (node.filter) items.unshift({ label: 'Remove Filter', onClick: () => this.setFilter(node.key, null) });
+        return { label: 'Filter', submenu: items };
     }
 
     static nameOf(row) {
@@ -645,9 +854,9 @@ class InstanceTree {
         // A content-search hit: the match lives inside the code, so land on
         // the Code tab with it highlighted and the find panel open on it,
         // instead of leaving the user to go looking for it by eye.
-        if (this.contentSearch && this._search && this._search.results && window.codeViewManager) {
+        if (this._search && this._search.inCode && window.codeViewManager) {
             if (window.detailsTabManager) window.detailsTabManager.switchDetailsTab('code');
-            window.codeViewManager.setPendingHighlight(object.qualified_name, this.filterInput.value.trim());
+            window.codeViewManager.setPendingHighlight(object.qualified_name, this._search.query);
         }
 
         window.explorerManager.revealExternalObject(row.dataset.database, object.schema_name || 'dbo', object.object_name);
@@ -689,14 +898,15 @@ class InstanceTree {
                 const items = node.id === 'databases'
                     ? this._targetItems([{ label: 'New Database…', action: 'B37' }, { label: 'Attach…', action: 'B15' }, { label: 'Restore Database…', action: 'B7' }], null)
                     : [];
-                return [...items, newQuery, refresh];
+                return [...items, newQuery, ...(InstanceTree.canFilter(node) ? [this._filterMenu(node)] : []), refresh];
             }
             case 'group': {
+                if (!InstanceTree.canFilter(node)) return [newQuery, refresh];
                 const template = TREE_NODES.INSTANCE_TEMPLATES[node.type];
                 const create = template
                     ? { label: template.label, onClick: () => this.newQuery(database, template.sql) }
                     : { label: 'New Table…', onClick: () => window.tableDesigner.openNew(database) };
-                return [create, newQuery, refresh];
+                return [create, newQuery, this._filterMenu(node), refresh];
             }
             case 'door': return [
                 { label: 'Open', onClick: () => this.openTarget(node.target, database) },
@@ -732,7 +942,7 @@ class InstanceTree {
         if (others.length) items.push({ label: 'Tasks', submenu: others });
         items.push({ label: 'Rename…', separatorBefore: true, onClick: () => act('renameInstanceObject') });
         items.push({ label: 'Delete…', onClick: () => act('dropInstanceObject') });
-        items.push({ label: 'Refresh', separatorBefore: true, onClick: () => { if (this._search) return; this._loadParts(database, object); this.render(); } });
+        items.push({ label: 'Refresh', separatorBefore: true, onClick: () => { this._loadParts(database, object); this.render(); } });
         const properties = window.explorerManager.managementActionsOf(type, object.qualified_name, database).find(item => item.label === 'Properties');
         if (properties) items.push(properties);
         items.push(copy(object.qualified_name));

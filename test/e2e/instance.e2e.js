@@ -230,8 +230,8 @@ suite('e2e: the instance tree', function () {
 				{ database: 'AppDb', object: obj('Table', 'dbo', 'Orders') }
 			]
 		});
-		check(JSON.stringify(await rows()) === '["db:AppDb:AppDb","object:AppDb:dbo.Orders","db:Archive:Archive","object:Archive:dbo.OldOrders"]',
-			'both databases show, grouped, with no Tables/Views/... level (' + JSON.stringify(await rows()) + ')');
+		check(JSON.stringify(await rows()) === '["server:undefined:Server","folder:undefined:Databases","db:AppDb:AppDb","group:AppDb:Tables","object:AppDb:dbo.Orders","db:Archive:Archive","group:Archive:Tables","object:Archive:dbo.OldOrders"]',
+			'both databases show, open, in the tree itself (' + JSON.stringify(await rows()) + ')');
 		check((await p.locator('#instanceTree .sql-file-count').count()) === 0, 'a name hit carries no match-count badge');
 
 		// Switch to the content search.
@@ -275,8 +275,11 @@ suite('e2e: the instance tree', function () {
 		await p.evaluate(() => { window.__sent.length = 0; });
 		await p.fill('#instanceFilterInput', '');
 		await p.waitForTimeout(400);
-		check((await sent()).every(m => m.command === 'keyboardContext'), 'an empty box makes no network call at all');
-		check(JSON.stringify((await rows()).filter(r => r.startsWith('db:'))) === '["db:AppDb:AppDb","db:Archive:Archive"]', 'back to the closed browse tree (' + JSON.stringify(await rows()) + ')');
+		check(!(await sent()).some(m => m.command === 'searchInstanceObjects'), 'an empty box searches nothing');
+		check((await sent()).some(m => m.command === 'getInstanceObjects' && m.database === 'Archive'), 'the database of the object that was picked is read');
+		await post({ command: 'instanceObjects', database: 'Archive', objects: [obj('Procedure', 'dbo', 'usp_OldOrders'), obj('Procedure', 'dbo', 'usp_Other')] });
+		check((await rows()).join().includes('object:Archive:dbo.usp_OldOrders,object:Archive:dbo.usp_Other'), 'and the tree is open on it (' + JSON.stringify(await rows()) + ')');
+		check(await p.$eval('.instance-row.selected', e => e.dataset.name) === 'dbo.usp_OldOrders', 'still picked');
 
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		await p.close();
@@ -471,6 +474,99 @@ suite('e2e: the instance tree', function () {
 
 		await p.say({ command: 'instanceDatabases', databases: ['AppDb'], server: { name: 'x', version: '12.0', login: 'me', engineEdition: 5, states: {} } });
 		check(await p.locator('.instance-row[data-key="fld:srv:agent"]').count() === 0 && await p.locator('.instance-row[data-key="door:srv:logins"]').count() === 1, 'no Agent on Azure SQL Database');
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('the filter box keeps the tree: open folders, scroll and columns come back as they were', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		const names = () => p.$$eval('#instanceTree .instance-row', els => els.map(e => e.querySelector('.instance-name').textContent).join());
+		await p.click('.instance-row[data-key="db:AppDb"]');
+		const many = Array.from({ length: 60 }, (_, i) => obj('Table', 'dbo', `Item${i}`));
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: [...OBJECTS, ...many] });
+		await p.click('.instance-row[data-key="grp:AppDb:Table"]');
+		const before = await names();
+		await p.$eval('#instanceTree', e => { e.scrollTop = 300; });
+
+		await p.fill('#instanceFilterInput', 'order');
+		await p.waitForTimeout(50);
+		check(await names() === 'SRV1,Databases,AppDb,Tables,dbo.Orders,Views,Sales.vOrders', 'what is loaded is filtered at once, before any answer: ' + await names());
+		check(await p.isVisible('#instanceSearching'), 'a spinner: the other databases are searched');
+		check(await p.$$eval('.instance-match', els => els.map(e => e.textContent).join()) === 'Order,Order', 'the match is marked');
+		await p.waitForTimeout(350);
+		const asked = (await p.sent('searchInstanceObjects')).pop();
+		await p.say({ command: 'instanceSearched', id: asked.id, results: [{ database: 'Archive', object: obj('Table', 'dbo', 'OldOrders') }] });
+		check((await names()).endsWith('Archive,Tables,dbo.OldOrders') && !(await p.isVisible('#instanceSearching')), 'then the others: ' + await names());
+
+		// A refresh, or a change, does not lose it.
+		await p.click('#sqlFilesRefreshBtn');
+		check((await names()).includes('dbo.Orders') && await p.inputValue('#instanceFilterInput') === 'order', 'a refresh keeps the filter and the tree on screen');
+		await p.click('.instance-row[data-key="db:Archive"] .instance-chevron');
+		check(!(await names()).includes('dbo.OldOrders'), 'a database can be closed');
+
+		// An object that is found opens on its columns, like anywhere.
+		await p.click('.instance-row[data-name="dbo.Orders"] .instance-chevron');
+		check((await p.sent('getInstanceParts')).length === 1, 'its columns are asked');
+		await p.evaluate(() => { window.instanceTree.expanded.delete('obj:AppDb:dbo.Orders'); window.instanceTree._search.picked = null; });
+
+		await p.focus('#instanceFilterInput');
+		await p.keyboard.press('ArrowDown');
+		check(await p.evaluate(() => document.activeElement.dataset.name) === 'dbo.Orders', 'ArrowDown goes to the first object');
+		await p.evaluate(() => { window.instanceTree._search.picked = null; });
+		await p.focus('#instanceFilterInput');
+		await p.keyboard.press('Escape');
+		check(await names() === before, 'Escape gives the tree back');
+		check(await p.$eval('#instanceTree', e => e.scrollTop) === 300, 'where it was: ' + await p.$eval('#instanceTree', e => e.scrollTop));
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('the filter of a folder, like SSMS: funnel, right click, dialog, removal, reconnection', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		const objects = () => p.$$eval('#instanceTree .instance-row[data-kind="object"]', els => els.map(e => e.dataset.name).join());
+		const label = () => p.$eval('.instance-row[data-key="grp:AppDb:Table"]', e => e.textContent);
+		const list = [...OBJECTS, obj('Table', 'Sales', 'Invoices')];
+		await p.click('.instance-row[data-key="db:AppDb"]');
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: list });
+
+		await p.hover('.instance-row[data-key="grp:AppDb:Table"]');
+		await p.click('.instance-row[data-key="grp:AppDb:Table"] .instance-filter-btn');
+		check(await p.textContent('#instanceFilterTitle') === 'Filter Tables of AppDb', 'the funnel opens the dialog');
+		check(await objects() === '', 'and does not open the folder');
+		await p.fill('.instance-filter-dialog [data-value="schema"]', 'sales');
+		check(await p.textContent('.instance-filter-count') === '1 of 3', 'it counts while typing: ' + await p.textContent('.instance-filter-count'));
+		check(!(await p.isVisible('.instance-filter-dialog [data-to="created"]')), 'one date');
+		await p.selectOption('.instance-filter-dialog [data-op="created"]', 'between');
+		check(await p.isVisible('.instance-filter-dialog [data-to="created"]'), 'two for between');
+		await p.focus('.instance-filter-dialog [data-value="schema"]');
+		await p.keyboard.press('Enter');
+		check(await p.locator('.instance-filter-dialog').count() === 0 && await objects() === 'Sales.Invoices', 'Enter applies it: ' + await objects());
+		check(await label() === 'Tables(1 of 3)' && await p.isVisible('.instance-row[data-key="grp:AppDb:Table"] .instance-filter-btn.active'), 'the folder says so: ' + await label());
+
+		await p.say({ command: 'instanceChanged', database: 'AppDb' });
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: list });
+		check(await objects() === 'Sales.Invoices', 'a refresh keeps it');
+		await p.say({ command: 'connectionStatus', success: true, message: 'ok' });
+		await p.say({ command: 'instanceDatabases', databases: ['AppDb'], server: { name: 'SRV1', states: {} } });
+		await p.click('.instance-row[data-key="db:AppDb"]');
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: list });
+		check(await label() === 'Tables(1 of 3)', 'the same server again too');
+
+		await p.menu('grp:AppDb:Table', 'Filter', 'Filter Settings…');
+		check(await p.inputValue('.instance-filter-dialog [data-value="schema"]') === 'sales', 'the menu opens it as it is');
+		await p.keyboard.press('Escape');
+		await p.menu('grp:AppDb:Table', 'Filter', 'Remove Filter');
+		check(await label() === 'Tables(3)', 'removed');
+
+		await p.menu('fld:databases', 'Filter', 'Filter Settings…');
+		check(await p.locator('.instance-filter-dialog [data-op]').count() === 1, 'a database only has a name');
+		await p.fill('.instance-filter-dialog [data-value="name"]', 'zzz');
+		await p.click('.instance-filter-dialog .btn-primary');
+		check(await p.locator('.instance-row[data-kind="db"]').count() === 0 && (await p.textContent('.instance-row[data-key="fld:databases"]')).includes('0 of 1'), 'the databases are filtered');
 		check(p.errors.length === 0, p.errors.join(' | '));
 		await p.close();
 		check.done();

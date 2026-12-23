@@ -122,6 +122,13 @@ suite('DatabaseService.searchInstanceObjects', () => {
 		);
 	});
 
+	test('name mode: the schema counts once the dot is typed', async () => {
+		const service = makeInstanceService({ databases: ['A'], objectsByDb: { A: [objectRow('Orders')] } });
+		const found = async text => (await service.searchInstanceObjects(searchPattern(text, false), false)).results.length;
+
+		assert.deepStrictEqual([await found('dbo.ord'), await found('dbo')], [1, 0]);
+	});
+
 	test('content mode: the match count and the line of the first hit come from the definition', async () => {
 		const definition = 'CREATE PROCEDURE dbo.usp_Load\nAS\nSELECT * FROM Orders WHERE Orders.Id > 0';
 		const service = makeInstanceService({

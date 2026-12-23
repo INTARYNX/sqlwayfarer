@@ -8,7 +8,6 @@ const obj = (type, schema, name) => ({ object_type: type, schema_name: schema, o
 const OBJECTS = [obj('Table', 'dbo', 'Orders'), obj('Table', 'dbo', 'Customers'), obj('View', 'Sales', 'vOrders'), obj('Procedure', 'dbo', 'usp_Load')];
 const FIRST = ['srv', 'fld:databases'];
 const rows = ({ expanded = [], ...state } = {}) => InstanceTree.rows(Object.assign({ databases: ['A', 'B'], objects: new Map(), expanded: new Set([...FIRST, ...expanded]) }, state));
-const shape = list => list.map(r => `${r.kind}:${r.key}`);
 const under = (list, database) => list.filter(r => r.database === database);
 const loaded = new Map([['A', OBJECTS]]);
 
@@ -117,40 +116,105 @@ suite('the landmarks of the instance tree', () => {
 	});
 });
 
-suite('InstanceTree.searchRows', () => {
-	test('no hit: an empty list', () => {
-		assert.deepStrictEqual(InstanceTree.searchRows([]), []);
-		assert.deepStrictEqual(InstanceTree.searchRows(undefined), []);
+suite('InstanceTree.rows, while the filter box is filled', () => {
+	const search = (text, hits, closed = []) => ({ match: name => name.toLowerCase().includes(text), hits: new Map(Object.entries(hits)), closed: new Set(closed) });
+	const hit = (object, extra) => ({ object, ...extra });
+	const ORDERS = hit(OBJECTS[0]);
+	const names = list => list.map(r => InstanceTree.nameOf(r));
+
+	test('the tree keeps its shape, with what matches and what holds it, all open', () => {
+		const list = rows({ search: search('order', { A: [ORDERS, hit(OBJECTS[2])], B: [hit(obj('Procedure', 'dbo', 'usp_Order'))] }) });
+		assert.deepStrictEqual(names(list), ['Server', 'Databases', 'A', 'Tables', 'dbo.Orders', 'Views', 'Sales.vOrders', 'B', 'Programmability', 'Stored Procedures', 'dbo.usp_Order']);
+		assert.deepStrictEqual(list.filter(r => r.kind === 'object').map(r => r.depth), [4, 4, 5]);
 	});
 
-	test('grouped by database, in alphabetical order, each object one level under its database', () => {
-		const list = InstanceTree.searchRows([
-			{ database: 'B', object: obj('Table', 'dbo', 'Orders') },
-			{ database: 'A', object: obj('View', 'Sales', 'vOrders') },
-			{ database: 'A', object: obj('Table', 'dbo', 'Customers') }
-		]);
-		assert.deepStrictEqual(shape(list), ['db:db:A', 'object:obj:A:Sales.vOrders', 'object:obj:A:dbo.Customers', 'db:db:B', 'object:obj:B:dbo.Orders']);
-		assert.deepStrictEqual(list.filter(r => r.kind === 'object').map(r => r.depth), [1, 1, 1]);
+	test('what the user closes is closed, and the expanded rows of the tree do not count', () => {
+		const list = rows({ expanded: ['db:B'], search: search('order', { A: [ORDERS] }, ['db:A']) });
+		assert.deepStrictEqual(names(list), ['Server', 'Databases', 'A']);
+		assert.deepStrictEqual(names(rows({ search: search('order', { A: [ORDERS] }, ['srv']) })), ['Server'], 'the server too');
 	});
 
-	test('a content hit carries its match count and the line of the first one', () => {
-		const list = InstanceTree.searchRows([{ database: 'A', object: obj('Procedure', 'dbo', 'usp_Load'), count: 3, line: 7 }]);
-		const hit = list.find(r => r.kind === 'object');
-		assert.strictEqual(hit.count, 3);
-		assert.strictEqual(hit.line, 7);
+	test('a database that is named opens on all it holds', () => {
+		const databases = ['Sales', 'B'];
+		const closed = rows({ databases, search: search('sale', {}) });
+		assert.deepStrictEqual(names(closed), ['Server', 'Databases', 'Sales']);
+		assert.strictEqual(closed[2].open, false);
+		const open = rows({ databases, objects: new Map([['Sales', OBJECTS]]), expanded: ['db:Sales'], search: search('sale', {}) });
+		assert.ok(names(open).includes('Tables') && names(open).includes('Query Store'));
 	});
 
-	test('a name hit (no content search) carries no count', () => {
-		const list = InstanceTree.searchRows([{ database: 'A', object: obj('Table', 'dbo', 'Orders') }]);
-		assert.strictEqual(list.find(r => r.kind === 'object').count, undefined);
+	test('the folders of the server are found by their name, and the doors too', () => {
+		assert.deepStrictEqual(names(rows({ search: search('login', {}) })), ['Server', 'Security', 'Logins']);
+		const folder = rows({ search: search('always on', {}) });
+		assert.deepStrictEqual(names(folder), ['Server', 'Always On High Availability']);
+		assert.strictEqual(folder[1].open, false, 'it opens on everything');
+		assert.strictEqual(names(rows({ expanded: ['fld:srv:alwaysOn'], search: search('always on', {}) })).length, 5);
 	});
 
-	test('keys are unique even for the same object name in two databases', () => {
-		const list = InstanceTree.searchRows([
-			{ database: 'A', object: obj('Table', 'dbo', 'Orders') },
-			{ database: 'B', object: obj('Table', 'dbo', 'Orders') }
-		]);
-		const keys = list.map(r => r.key);
-		assert.strictEqual(new Set(keys).size, keys.length);
+	test('nothing: no row at all', () => {
+		assert.deepStrictEqual(rows({ search: search('zzz', { A: [] }) }), []);
+	});
+
+	test('a hit in the definitions carries its count and its line; a trigger has a folder', () => {
+		const list = rows({ search: search('~', { A: [hit(OBJECTS[3], { count: 3, line: 7 }), hit(obj('SQL_TRIGGER', 'dbo', 'trg'), { count: 1, line: 1 })] }) });
+		const [load, trigger] = list.filter(r => r.kind === 'object');
+		assert.deepStrictEqual([load.count, load.line, trigger.object.object_name], [3, 7, 'trg']);
+		assert.ok(names(list).includes('Triggers and others'));
+	});
+
+	test('a folder with hundreds of matches says how many are left out', () => {
+		const many = Array.from({ length: 250 }, (_, i) => hit(obj('Table', 'dbo', `Order${i}`)));
+		const list = rows({ search: search('order', { A: many }) });
+		assert.strictEqual(list.filter(r => r.kind === 'object').length, 200);
+		assert.strictEqual(list.find(r => r.kind === 'group').count, 250);
+		assert.match(list.find(r => r.kind === 'note').text, /^50 more/);
+	});
+});
+
+suite('the filter of a folder', () => {
+	const { InstanceFilter } = require('../webview/instanceFilter');
+	const dated = (name, schema, created, modified = created) => Object.assign(obj('Table', schema, name), { create_date: created, modify_date: modified });
+	const LIST = [dated('Orders', 'dbo', '2024-01-10T23:30:00.000Z'), dated('OrdersLog', 'Sales', '2025-06-01T08:00:00.000Z'), dated('tmp_Load', 'HR', new Date('2026-03-05T00:00:00.000Z'))];
+	const kept = filter => LIST.filter(o => InstanceFilter.matches(filter, o)).map(o => o.object_name).join();
+
+	test('names and schemas: contains, does not contain, starts with, equals, several values', () => {
+		assert.strictEqual(kept({ name: { op: 'contains', value: 'order' } }), 'Orders,OrdersLog');
+		assert.strictEqual(kept({ name: { op: 'excludes', value: 'log, tmp' } }), 'Orders');
+		assert.strictEqual(kept({ name: { op: 'starts', value: 'TMP' } }), 'tmp_Load');
+		assert.strictEqual(kept({ name: { op: 'equals', value: 'orders' } }), 'Orders');
+		assert.strictEqual(kept({ schema: { op: 'equals', value: 'sales, hr' } }), 'OrdersLog,tmp_Load');
+		assert.strictEqual(kept({ schema: { op: 'equals', value: 'sales, hr' }, name: { op: 'contains', value: 'log' } }), 'OrdersLog', 'every condition holds');
+	});
+
+	test('dates are days of the server', () => {
+		assert.strictEqual(kept({ created: { op: 'on', value: '2024-01-10' } }), 'Orders');
+		assert.strictEqual(kept({ created: { op: 'since', value: '2025-06-01' } }), 'OrdersLog,tmp_Load');
+		assert.strictEqual(kept({ created: { op: 'before', value: '2025-06-01' } }), 'Orders');
+		assert.strictEqual(kept({ modified: { op: 'between', value: '2025-01-01', to: '2025-12-31' } }), 'OrdersLog');
+		assert.strictEqual(kept({ modified: { op: 'between', value: '', to: '2025-12-31' } }), 'Orders,OrdersLog', 'an open end');
+		assert.strictEqual(InstanceFilter.matches({ created: { op: 'since', value: '2000-01-01' } }, obj('Table', 'dbo', 'x')), false, 'a date nobody knows');
+	});
+
+	test('empty conditions are dropped, and it is told in words', () => {
+		assert.strictEqual(InstanceFilter.clean({ name: { op: 'contains', value: ' , ' }, created: { op: 'on', value: '' } }), null);
+		const filter = InstanceFilter.clean({ schema: { op: 'equals', value: 'Sales' }, name: { op: 'excludes', value: 'tmp' }, created: { op: 'between', value: '2024-01-01', to: '' } });
+		assert.strictEqual(InstanceFilter.describe(filter), 'name does not contain tmp and schema equals Sales and creation date between 2024-01-01 and …');
+	});
+
+	test('a filtered folder says how many it hides, in the tree and while searching', () => {
+		const filters = new Map([['grp:A:Table', { schema: { op: 'equals', value: 'Sales' } }]]);
+		const objects = new Map([['A', LIST]]);
+		const group = rows({ expanded: ['db:A', 'grp:A:Table'], objects, filters }).find(r => r.type === 'Table');
+		assert.deepStrictEqual([group.count, group.total], [1, 3]);
+		const found = rows({ objects, filters, search: { match: () => false, hits: new Map([['A', [{ object: LIST[0] }]]]), closed: new Set() } }).find(r => r.type === 'Table');
+		assert.deepStrictEqual([found.count, found.total, found.open], [0, 1, undefined], 'a match it hides is not silently missing');
+	});
+
+	test('the databases are filtered by name, not the system ones', () => {
+		const filters = new Map([['fld:databases', { name: { op: 'starts', value: 'a' } }]]);
+		const list = rows({ databases: ['master', 'A', 'B'], filters });
+		assert.deepStrictEqual(list.filter(r => r.kind === 'db' || r.id === 'system').map(r => InstanceTree.nameOf(r)), ['System Databases', 'A']);
+		const folder = list.find(r => r.key === 'fld:databases');
+		assert.deepStrictEqual([folder.count, folder.total], [1, 2]);
 	});
 });

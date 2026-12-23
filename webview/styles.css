@@ -4872,6 +4872,48 @@ table.fp-cols .fp-center { text-align: center; }
 .instance-icon[data-icon="Trigger"] { color: #d18616; }
 .instance-icon .sw-icon { opacity: 1; }
 
+.instance-match {
+    color: var(--vscode-list-highlightForeground);
+    font-weight: 600;
+}
+.instance-row.selected .instance-match,
+.instance-row:focus-visible .instance-match { color: var(--vscode-list-focusHighlightForeground, inherit); }
+
+.instance-row > .panel-spinner { flex: none; margin: 0; }
+
+/* The funnel of a folder: under the mouse, or lit while it has a filter. */
+.instance-filter-btn {
+    display: none;
+    flex: none;
+    margin: -2px 0 -2px auto;
+    padding: 1px 3px;
+    color: inherit;
+}
+.instance-row:hover .instance-filter-btn,
+.instance-row.selected .instance-filter-btn,
+.instance-row:focus .instance-filter-btn,
+.instance-filter-btn.active { display: inline-flex; }
+.instance-filter-btn .codicon { font-size: 13px; }
+.instance-row:not(.selected) .instance-filter-btn.active { color: var(--vscode-textLink-foreground); }
+
+.sql-files-search > .panel-spinner { flex: none; margin: 0 4px; }
+.sql-files-search > .panel-spinner[hidden],
+.sql-files-search > .icon-btn[hidden] { display: none; }
+
+.modal-dialog.instance-filter-dialog { max-width: 560px; }
+.instance-filter-grid {
+    display: grid;
+    grid-template-columns: max-content max-content minmax(0, 1fr);
+    align-items: center;
+    gap: 8px 10px;
+}
+.instance-filter-grid select,
+.instance-filter-grid input { width: 100%; min-width: 0; margin: 0; box-sizing: border-box; }
+.instance-filter-values { display: flex; align-items: center; gap: 6px; }
+.instance-filter-values [hidden] { display: none; }
+.modal-body p.instance-filter-hint { margin: 12px 0 0; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.instance-filter-count { margin-right: auto; align-self: center; font-size: 12px; }
+
 .instance-note {
     padding: 3px 8px 3px calc(26px + var(--depth, 0) * 12px);
     font-size: 11px;

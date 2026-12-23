@@ -839,6 +839,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{OBJECT_DRAG_URI}}',          u('webview', 'objectDrag.js'));
         html = html.replace('{{QUERY_FILE_MANAGER_URI}}',   u('webview', 'queryFileManager.js'));
         html = html.replace('{{INSTANCE_NODES_URI}}',       u('webview', 'instanceNodes.js'));
+        html = html.replace('{{INSTANCE_FILTER_URI}}',      u('webview', 'instanceFilter.js'));
         html = html.replace('{{INSTANCE_TREE_URI}}',        u('webview', 'instanceTree.js'));
         html = html.replace('{{LINE_DIFF_URI}}',            u('webview', 'lineDiff.js'));
         html = html.replace('{{COMPARE_MANAGER_URI}}',      u('webview', 'compareManager.js'));

@@ -165,6 +165,12 @@ server-level feature gets a door there, not a second screen. What is listed in t
 it is opened. A new query on a given database always goes through
 `QueryFileManager.newQueryOn`.
 
+The filter box never replaces the tree: `InstanceTree.rows` gets a `search` and keeps
+the rows that match and what holds them. What is open meanwhile is kept apart
+(`search.closed`), so that emptying the box gives the tree back. The filter of a folder
+(`webview/instanceFilter.js`, the "Filter Settings" of SSMS) applies to both, and a
+filtered folder always says how many it hides.
+
 The lists under the Query and Explorer tabs are one component,
 `webview/openTabsMenu.js`: a change made for one is made for both.
 

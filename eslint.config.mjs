@@ -66,6 +66,8 @@ export default [{
             SnippetManager: "readonly",
             QueryFileManager: "readonly",
             InstanceTree: "readonly",
+            InstanceFilter: "readonly",
+            InstanceFilterDialog: "readonly",
             INSTANCE_SERVER_FOLDERS: "readonly",
             INSTANCE_DATABASE_FOLDERS: "readonly",
             INSTANCE_DATABASE_TASKS: "readonly",

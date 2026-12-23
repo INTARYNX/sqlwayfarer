@@ -211,6 +211,8 @@
                     <button id="instanceNewQueryBtn" class="instance-new-query" title="Open a new query"><i class="codicon codicon-new-file"></i><span>New Query</span><span id="instanceNewQueryDatabase" class="instance-new-query-database"></span></button>
                     <div class="sql-files-search">
                         <input type="text" id="instanceFilterInput" class="sql-files-filter" placeholder="Filter databases and objects…" spellcheck="false">
+                        <span id="instanceSearching" class="panel-spinner" title="Searching the databases that are not open" hidden></span>
+                        <button id="instanceClearBtn" class="icon-btn" title="Clear the filter: the tree comes back as it was" hidden><i class="codicon codicon-close"></i></button>
                         <button id="instanceContentBtn" class="icon-btn" aria-pressed="false" title="Search in the definitions of the objects (views, procedures, functions), instead of their names"><i class="codicon codicon-search"></i></button>
                         <button id="instanceRegexBtn" class="icon-btn" aria-pressed="false" disabled title="Regular expression (searching in the definitions)"><i class="codicon codicon-regex"></i></button>
                     </div>
@@ -1153,6 +1155,7 @@
     <script src="{{OBJECT_DRAG_URI}}"></script>
     <script src="{{QUERY_FILE_MANAGER_URI}}"></script>
     <script src="{{INSTANCE_NODES_URI}}"></script>
+    <script src="{{INSTANCE_FILTER_URI}}"></script>
     <script src="{{INSTANCE_TREE_URI}}"></script>
     <script src="{{LINE_DIFF_URI}}"></script>
     <script src="{{COMPARE_MANAGER_URI}}"></script>

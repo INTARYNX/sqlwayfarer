@@ -196,7 +196,9 @@ class DatabaseService {
     async _searchNamesOf(database, pattern) {
         const objects = await this.getObjects(database);
         return objects
-            .filter(o => findMatches(o.object_name, pattern).count > 0)
+            .filter(o => findMatches(o.object_name, pattern).count > 0
+                // "sales.ord": the schema counts when the dot is typed.
+                || [...o.qualified_name.matchAll(pattern)].some(match => match[0].includes('.')))
             .map(o => ({ database, object: o }));
     }
 
@@ -212,6 +214,8 @@ class DatabaseService {
                     WHEN o.type IN ('FN', 'IF', 'TF') THEN 'Function'
                     ELSE o.type_desc
                 END as object_type,
+                o.create_date,
+                o.modify_date,
                 m.definition
             FROM sys.objects o
             INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
@@ -228,7 +232,9 @@ class DatabaseService {
                     object_name: row.object_name,
                     schema_name: row.schema_name,
                     qualified_name: row.qualified_name,
-                    object_type: row.object_type
+                    object_type: row.object_type,
+                    create_date: row.create_date,
+                    modify_date: row.modify_date
                 },
                 count,
                 line

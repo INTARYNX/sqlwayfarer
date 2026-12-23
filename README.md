@@ -22,7 +22,7 @@ This is the tool its author wanted while maintaining a legacy database: hundreds
 
 ## What it does
 
-Coming from SSMS? The **Instance** panel on the left is laid out like its Object Explorer: the server, its databases, Tables, Views, Programmability, Security, SQL Server Agent. **New Query** is at the top and in every right click, next to Select Top 1000 Rows, Script Table as, Modify, Tasks and Reports. What differs is where it leads: each entry opens the tab below that deals with it.
+Coming from SSMS? The **Instance** panel on the left is laid out like its Object Explorer: the server, its databases, Tables, Views, Programmability, Security, SQL Server Agent. The box at the top filters the whole instance without losing your place, and each folder has its own filter (name, schema, dates). **New Query** is at the top and in every right click, next to Select Top 1000 Rows, Script Table as, Modify, Tasks and Reports. What differs is where it leads: each entry opens the tab below that deals with it.
 
 The keys are those of SSMS too, while a SQL Wayfarer tab has the focus: F5 or Ctrl+E runs, Ctrl+L and Ctrl+M give the plans, Ctrl+N a new query, Ctrl+R hides the results, Ctrl+K Ctrl+C comments, F8 goes to the Instance panel, Alt+F1 runs `sp_help` on the selected object, and Ctrl+3 to Ctrl+0 run the queries you choose (`sqlwayfarer.keyboard.queryShortcuts`). Change any of them in the Keyboard Shortcuts of VS Code, or go back to the keys of VS Code with `sqlwayfarer.keyboard.profile`. The keyboard icon under the results lists the ones in use.
 
