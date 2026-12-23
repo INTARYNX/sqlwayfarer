@@ -137,7 +137,7 @@ The icon font of the page (`webview/codicons/codicon.ttf`) is the Codicons of Mi
 | undici-types | 8.9.0 | MIT | extension |
 | viz.js | 2.1.2 | MIT | page |
 | w3c-keyname | 2.2.8 | MIT | page |
-| webpack | 5.112.2 | MIT | build runtime |
+| webpack | 5.113.0 | MIT | build runtime |
 | wsl-utils | 1.0.1 | MIT | extension |
 | yazl | 3.3.1 | MIT | extension |
 
@@ -4451,7 +4451,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### webpack 5.112.2
+### webpack 5.113.0
 
 License: MIT - https://github.com/webpack/webpack
 

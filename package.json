@@ -516,25 +516,37 @@
     "@types/node": "20.x",
     "@types/vscode": "^1.100.0",
     "@vscode/codicons": "^0.0.45",
-    "@vscode/test-cli": "^0.0.10",
-    "@vscode/test-electron": "^2.5.2",
-    "@vscode/vsce": "^4.1.0",
+    "@vscode/test-cli": "^0.0.16",
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
     "codemirror": "^6.0.2",
     "cytoscape": "^3.34.0",
     "cytoscape-dagre": "^4.0.0",
     "elkjs": "0.12.1",
-    "eslint": "^9.25.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "html-query-plan": "2.6.1",
-    "playwright": "^1.63.0",
+    "playwright": "~1.64.1",
     "sql-formatter": "^15.9.0",
     "typescript": "^5.1.6",
     "viz.js": "2.1.2",
-    "webpack": "^5.107.2",
-    "webpack-cli": "^5.1.4"
+    "webpack": "5.113.0",
+    "webpack-cli": "^7.3.3"
   },
   "overrides": {
     "tedious": "^20.6.0",
     "semver": "^7.8.6",
-    "serialize-javascript": "^7.1.4"
+    "serialize-javascript": "^7.1.4",
+    "@vscode/test-cli": {
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.22"
+    },
+    "test-exclude": {
+      "glob": "^14.0.6",
+      "minimatch": "^6.2.3"
+    },
+    "@vscode/vsce": {
+      "minimatch": "^11.0.22"
+    }
   }
 }
