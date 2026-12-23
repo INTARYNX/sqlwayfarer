@@ -4,6 +4,18 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.40] - 2026-12-23
+
+### Changed
+
+- **Table footprint stands beside the name of the object** in the Explorer, instead of being at the end of its actions.
+- **The Call block leaves the Explorer.** The script to run a procedure or a function is still in the "..." menu.
+- **The Query tab keeps one width**, whatever the name of the query, the tab on screen and the size of the window. In a narrow window the actions go to a second line.
+
+### Fixed
+
+- **"Cannot resolve the collation conflict" when opening an object** of a database whose collation is not the one of the server. The same error is fixed in a few reports and forms of the Management tab.
+
 ## [0.99.39] - 2026-12-23
 
 ### Added
