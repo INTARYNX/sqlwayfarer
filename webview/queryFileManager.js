@@ -132,16 +132,22 @@ class QueryFileManager {
             e.stopPropagation();
             this.closeTab(this.activeTabId);
         });
-        this.tabsDropdown.addEventListener('click', (e) => {
-            const closeBtn = e.target.closest('[data-qtab-close]');
-            if (closeBtn) { e.stopPropagation(); this.closeTab(Number(closeBtn.dataset.qtabClose)); return; }
-            const addBtn = e.target.closest('[data-qtab-add]');
-            if (addBtn) { this.addDraftTab(); this.closeTabsDropdown(); return; }
-            const item = e.target.closest('.query-tabs-dropdown-item');
-            if (item) { this.switchTab(Number(item.dataset.qtabId)); this.closeTabsDropdown(); }
+        this.tabsMenu = new OpenTabsMenu(this.tabsDropdown, this.queryTabsBtn, {
+            newLabel: 'New Query',
+            findLabel: 'Find an open query…',
+            newDatabase: () => this.queryManager.targetDatabase(),
+            list: () => this._describeTabs(),
+            clean: () => {
+                const count = this._unchangedTabs().length;
+                return count ? { count, label: 'Close unchanged', title: 'Close the empty drafts and the files with nothing to save. A query that runs or holds a transaction stays.' } : null;
+            },
+            onNew: () => { this.addDraftTab(); this._showQueryTab(); },
+            onPick: id => { this.switchTab(id); this._showQueryTab(); },
+            onClose: id => this.closeTab(id),
+            onClean: () => this._unchangedTabs().forEach(tab => this._removeTab(tab.id))
         });
         document.addEventListener('click', (e) => {
-            if (!this.tabsDropdown.classList.contains('visible')) return;
+            if (!this.tabsMenu.isOpen) return;
             if (this.tabsDropdown.contains(e.target) || e.target === this.queryTabButton) return;
             // The "+" button opens the dropdown too - without this, the click
             // that opened it would immediately close it again.
@@ -241,30 +247,35 @@ class QueryFileManager {
 
     // What a tab is called: the file's name, or for a draft the start of what
     // is typed in it ("Query N" while it is empty).
-    _tabLabel(tab, content) {
+    _tabLabel(tab, content, length = 20) {
         if (tab.fileName) return tab.fileName;
         const firstLine = (content || '').split('\n').map(line => line.trim()).find(line => line !== '');
         if (!firstLine) return tab.draftLabel;
         const text = firstLine.replace(/\s+/g, ' ');
-        return text.length > 20 ? `${text.slice(0, 20)}…` : text;
+        return text.length > length ? `${text.slice(0, length)}…` : text;
     }
 
     // === Tabs dropdown ===
 
     toggleTabsDropdown() {
-        if (this.tabsDropdown.classList.contains('visible')) this.closeTabsDropdown();
+        if (this.tabsMenu.isOpen) this.closeTabsDropdown();
         else this.openTabsDropdown();
     }
 
     openTabsDropdown() {
         // One list at a time: the Explorer's closes.
         if (window.explorerManager) window.explorerManager.closeObjectTabsDropdown();
-        this.renderTabsDropdown();
-        this.tabsDropdown.classList.add('visible');
+        this.tabsMenu.open();
+    }
+
+    // A query picked from another tab is a query to work on.
+    _showQueryTab() {
+        if (appState.activeTab !== 'query' && window.tabManager) window.tabManager.switchTab('query');
+        this.input.focus();
     }
 
     closeTabsDropdown() {
-        this.tabsDropdown.classList.remove('visible');
+        this.tabsMenu.close();
     }
 
     // === Tab switching / lifecycle ===
@@ -299,7 +310,7 @@ class QueryFileManager {
     showTabMarks() {
         const elsewhere = this.tabs.some(t => t.id !== this.activeTabId && this._tabStatus(t.id) === 'transaction');
         this.queryTabsCount.classList.toggle('has-transaction', elsewhere);
-        if (this.tabsDropdown.classList.contains('visible')) this.renderTabsDropdown();
+        if (this.tabsMenu.isOpen) this.tabsMenu.render();
     }
 
     _tabStatus(id) {
@@ -1035,27 +1046,41 @@ class QueryFileManager {
         return !tab.fileName ? 'draft' : (this._isDirty(tab, content) ? 'modified' : 'saved');
     }
 
-    renderTabsDropdown() {
-        // The active query is the one in the Query tab (with its own cross): the list is the other ones.
-        const itemsHtml = this.tabs.filter(tab => tab.id !== this.activeTabId)
-            .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0))
-            .map(tab => {
-            const active = false;
-            const label = this._tabLabel(tab, tab.content);
-            const state = this._tabState(tab, tab.content);
-            const preview = QueryManager.truncate(tab.content || '(empty)', 180);
-            return `<div class="query-tabs-dropdown-item${active ? ' active' : ''}" `
-                + `data-qtab-id="${tab.id}" role="menuitemradio" title="${this.escapeHtml(preview)}">`
-                + `<span class="query-state-dot" data-query-state="${state}"></span>`
-                + `<span class="qtab-name">${this.escapeHtml(label)}</span>`
-                + (this._tabStatus(tab.id) ? `<span class="qtab-status ${this._tabStatus(tab.id)}">${this._tabStatus(tab.id)}</span>` : '')
-                + (tab.database ? `<span class="qtab-db" title="Database this query runs on">${this.escapeHtml(tab.database)}</span>` : '')
-                + `<span class="qtab-close" data-qtab-close="${tab.id}">×</span>`
-                + '</div>';
-        }).join('');
+    // What the list under the Query tab shows of each open query.
+    _describeTabs() {
+        return [...this.tabs].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0)).map(tab => {
+            const content = this._contentOf(tab);
+            // The name of a draft is its first line: the second one goes on from there.
+            const lines = content.split('\n').map(line => line.trim()).filter(Boolean);
+            return {
+                id: tab.id,
+                active: tab.id === this.activeTabId,
+                name: this._tabLabel(tab, content, 80),
+                marker: `<span class="query-state-dot" data-query-state="${this._tabState(tab, content)}"></span>`,
+                extract: QueryManager.truncate(tab.fileName ? QueryFileManager.folderOf(tab.filePath) : lines.slice(1).join(' '), 120),
+                plain: !!tab.fileName,
+                status: this._tabStatus(tab.id),
+                database: tab.database,
+                title: QueryManager.truncate(content || '(empty)', 400),
+                search: content
+            };
+        });
+    }
 
-        this.tabsDropdown.innerHTML = itemsHtml
-            + '<button type="button" class="query-tabs-dropdown-add" data-qtab-add="1"><i class="codicon codicon-add"></i> New draft query</button>';
+    // The text of the query on screen is in the editor, not on its tab yet.
+    _contentOf(tab) {
+        return (tab.id === this.activeTabId ? this.queryManager.getEditorContent() : tab.content) || '';
+    }
+
+    // "D:/work/app/load.sql" -> "work/app": the end is what tells two files apart.
+    static folderOf(filePath) {
+        return String(filePath || '').split(/[\\/]/).slice(0, -1).filter(Boolean).slice(-2).join('/');
+    }
+
+    // Nothing is lost by closing these.
+    _unchangedTabs() {
+        const holdsWork = id => typeof this.queryManager.tabHoldsWork === 'function' && this.queryManager.tabHoldsWork(id);
+        return this.tabs.filter(tab => tab.id !== this.activeTabId && !this._isDirty(tab, tab.content) && !holdsWork(tab.id));
     }
 
     escapeHtml(text) {

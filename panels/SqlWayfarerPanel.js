@@ -810,6 +810,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{QUERY_FORMATTING_URI}}', u('webview', 'queryFormatting.js'));
         html = html.replace('{{QUERY_SNIPPETS_HISTORY_URI}}', u('webview', 'querySnippetsHistory.js'));
         html = html.replace('{{QUERY_MANAGER_URI}}',        u('webview', 'queryManager.js'));
+        html = html.replace('{{OPEN_TABS_MENU_URI}}',       u('webview', 'openTabsMenu.js'));
         html = html.replace('{{FILE_TREE_URI}}',            u('webview', 'fileTree.js'));
         html = html.replace('{{OBJECT_DRAG_URI}}',          u('webview', 'objectDrag.js'));
         html = html.replace('{{QUERY_FILE_MANAGER_URI}}',   u('webview', 'queryFileManager.js'));

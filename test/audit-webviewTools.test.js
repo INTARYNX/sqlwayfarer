@@ -71,6 +71,7 @@ function setupPage(extra) {
 		selectedObject: null, activeDetailsTab: 'comments'
 	}, options.appState || {});
 	global.LineDiff = require('../webview/lineDiff');
+	global.OpenTabsMenu = require('../webview/openTabsMenu').OpenTabsMenu;
 	return sent;
 }
 

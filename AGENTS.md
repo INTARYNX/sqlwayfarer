@@ -165,6 +165,9 @@ server-level feature gets a door there, not a second screen. What is listed in t
 it is opened. A new query on a given database always goes through
 `QueryFileManager.newQueryOn`.
 
+The lists under the Query and Explorer tabs are one component,
+`webview/openTabsMenu.js`: a change made for one is made for both.
+
 ### The table designer
 
 `webview/tableDesigner.js` holds a draft and sends the whole of it

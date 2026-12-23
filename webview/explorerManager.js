@@ -75,15 +75,25 @@ class ExplorerManager {
             e.stopPropagation();
             this.closeObjectTab(this._activeObjectTabId);
         });
-        this.objectTabsDropdown.addEventListener('click', (e) => {
-            const close = e.target.closest('[data-qtab-close]');
-            if (close) { e.stopPropagation(); this.closeObjectTab(Number(close.dataset.qtabClose)); return; }
-            if (e.target.closest('[data-qtab-add]')) { this.addObjectTab(); this.closeObjectTabsDropdown(); return; }
-            const item = e.target.closest('.query-tabs-dropdown-item');
-            if (item) { this.activateObjectTab(Number(item.dataset.qtabId)); this.closeObjectTabsDropdown(); }
+        this.objectTabsMenu = new OpenTabsMenu(this.objectTabsDropdown, tabsBtn, {
+            newLabel: 'New tab',
+            findLabel: 'Find an open object…',
+            newDatabase: () => appState.currentDatabase,
+            list: () => this._describeObjectTabs(),
+            clean: () => {
+                const count = this._otherObjectTabs().length;
+                return count ? { count, label: 'Close the others', title: 'Close every object but the one on screen' } : null;
+            },
+            onNew: () => this.addObjectTab(),
+            onPick: id => {
+                if (window.tabManager && appState.activeTab !== 'explorer') window.tabManager.switchTab('explorer');
+                if (id !== this._activeObjectTabId) this.activateObjectTab(id);
+            },
+            onClose: id => this.closeObjectTab(id),
+            onClean: () => this._otherObjectTabs().forEach(tab => this.closeObjectTab(tab.id))
         });
         document.addEventListener('click', (e) => {
-            if (!this.objectTabsDropdown.classList.contains('visible')) return;
+            if (!this.objectTabsMenu.isOpen) return;
             if (this.objectTabsDropdown.contains(e.target) || tabsBtn.contains(e.target) || explorerTab.contains(e.target)) return;
             this.closeObjectTabsDropdown();
         });
@@ -95,17 +105,16 @@ class ExplorerManager {
     // reuses the active one. Showing a tab reads its object again.
 
     toggleObjectTabsDropdown() {
-        if (this.objectTabsDropdown.classList.contains('visible')) this.closeObjectTabsDropdown();
+        if (this.objectTabsMenu.isOpen) this.closeObjectTabsDropdown();
         else {
             // One list at a time: the Query's closes.
             if (window.queryFileManager) window.queryFileManager.closeTabsDropdown();
-            this.renderObjectTabsDropdown();
-            this.objectTabsDropdown.classList.add('visible');
+            this.objectTabsMenu.open();
         }
     }
 
     closeObjectTabsDropdown() {
-        this.objectTabsDropdown.classList.remove('visible');
+        this.objectTabsMenu.close();
     }
 
     _trackObjectTab(target, { newTab }) {
@@ -146,26 +155,32 @@ class ExplorerManager {
 
     renderObjectTabs() {
         const active = this._objectTabs.find(t => t.id === this._activeObjectTabId);
+        // The object on screen is the most recently used one: the list is in that order.
+        if (active) active.lastUsed = this._objectTabClock = (this._objectTabClock || 0) + 1;
         document.getElementById('explorerActiveTabLabel').textContent = active ? active.label : '';
         document.getElementById('explorerActiveClose').hidden = !active;
         const count = document.getElementById('explorerTabsCount');
         count.hidden = this._objectTabs.length < 2;
         count.textContent = String(this._objectTabs.length);
-        if (this.objectTabsDropdown.classList.contains('visible')) this.renderObjectTabsDropdown();
+        if (this.objectTabsMenu.isOpen) this.objectTabsMenu.render();
     }
 
-    // The list is the other tabs: the active one is on the Explorer tab, with its own cross.
-    renderObjectTabsDropdown() {
-        const items = this._objectTabs.filter(t => t.id !== this._activeObjectTabId).map(tab => {
-            const full = tab.empty ? 'An empty tab' : `${tab.database}.${tab.schema}.${tab.object}`;
-            return `<div class="query-tabs-dropdown-item" data-qtab-id="${tab.id}" role="menuitem" title="${this.escapeHtml(full)}">`
-                + `<span class="qtab-name">${this.escapeHtml(tab.label)}</span>`
-                + (!tab.empty && tab.database ? `<span class="qtab-db" title="Database of this object">${this.escapeHtml(tab.database)}</span>` : '')
-                + `<span class="qtab-close" data-qtab-close="${tab.id}">×</span>`
-                + '</div>';
-        }).join('');
-        this.objectTabsDropdown.innerHTML = items
-            + '<button type="button" class="query-tabs-dropdown-add" data-qtab-add="1"><i class="codicon codicon-add"></i> New tab</button>';
+    // What the list under the Explorer tab shows of each open object.
+    _describeObjectTabs() {
+        return [...this._objectTabs].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0)).map(tab => ({
+            id: tab.id,
+            active: tab.id === this._activeObjectTabId,
+            name: tab.empty ? 'New tab' : `${tab.schema}.${tab.object}`,
+            marker: `<span class="instance-icon" data-icon="${this.escapeHtml(tab.objectType || '')}">${swObjectIcon(tab.objectType, null)}</span>`,
+            extract: tab.empty ? 'Pick an object' : tab.objectType,
+            plain: true,
+            database: tab.database,
+            title: tab.empty ? 'An empty tab' : `${tab.database}.${tab.schema}.${tab.object}`
+        }));
+    }
+
+    _otherObjectTabs() {
+        return this._objectTabs.filter(tab => tab.id !== this._activeObjectTabId);
     }
 
     activateObjectTab(id) {

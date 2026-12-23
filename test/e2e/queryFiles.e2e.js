@@ -151,7 +151,7 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		check.done();
 	});
 
-	test('the list of the other queries starts with the one used last', async () => {
+	test('the list of the queries: the one on screen, then the one used last', async () => {
 		const check = checker();
 		const p = await openPage();
 		const names = () => p.evaluate(() => [...document.querySelectorAll('.query-tabs-dropdown-item .qtab-name')].map(n => n.textContent));
@@ -166,7 +166,7 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		await p.evaluate(() => window.queryFileManager.switchTab(window.queryFileManager.tabs[1].id));
 		await p.evaluate(() => window.queryFileManager.openTabsDropdown());
 		const list = await names();
-		check(JSON.stringify(list) === JSON.stringify(['select 3', 'select 1']), 'most recently used first (' + list + ')');
+		check(JSON.stringify(list) === JSON.stringify(['select 2', 'select 3', 'select 1']), 'most recently used first (' + list + ')');
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		await p.close();
 		check.done();
@@ -198,7 +198,7 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		await p.waitForTimeout(100);
 		await p.click('#queryTabsBtn');
 		const states = await p.evaluate(() => [...document.querySelectorAll('.query-tabs-dropdown-item .query-state-dot')].map(d => d.dataset.queryState));
-		check(JSON.stringify(states) === '["draft"]', 'a draft has its dot in the list (' + states + ')');
+		check(JSON.stringify(states) === '["draft","draft"]', 'a draft has its dot in the list (' + states + ')');
 		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 		await p.close();
 		check.done();
