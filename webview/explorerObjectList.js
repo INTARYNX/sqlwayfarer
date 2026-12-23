@@ -276,6 +276,9 @@ class ExplorerObjectListMethods {
         if (obj.object_type === 'Table' || obj.object_type === 'View') {
             items.push({ label: 'Select top 10 rows', onClick: () => this.handlePeekTop10(obj) });
         }
+        if (obj.object_type === 'Table') {
+            items.push({ label: 'Design…', title: 'Change its columns, keys, indexes and constraints: a script is written', onClick: () => window.tableDesigner.openTable(database, obj.schema_name || 'dbo', obj.object_name || obj.name) });
+        }
         this._getScriptOptions(obj.object_type).forEach((opt, i) => items.push({
             label: `Script: ${opt.label}`,
             separatorBefore: i === 0,

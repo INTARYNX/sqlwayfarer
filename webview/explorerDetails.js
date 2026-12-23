@@ -44,6 +44,7 @@ class ExplorerDetailsMethods {
 
         const html = [
             `<div class="section-header">Table: ${this.escapeHtml(tableName)}</div>`,
+            `<div class="details-actions"><button id="designTableBtn" class="viz-btn" title="Change its columns, keys, indexes and constraints: a script is written"><i class="codicon codicon-edit"></i> Design</button></div>`,
             this.buildStatsSection(stats),
             this.buildColumnsTable(columns),
             this.buildIndexesTable(indexes),
@@ -52,6 +53,10 @@ class ExplorerDetailsMethods {
         ].join('');
 
         this.elements.detailsContent.innerHTML = html;
+        document.getElementById('designTableBtn').addEventListener('click', () => {
+            const dot = tableName.indexOf('.');
+            window.tableDesigner.openTable(this._currentDetailsDatabase || appState.currentDatabase, dot > 0 ? tableName.slice(0, dot) : 'dbo', tableName.slice(dot + 1));
+        });
 
         // Update graph tab if it's active
         if (appState.activeDetailsTab === 'graph') {
