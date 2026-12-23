@@ -334,9 +334,9 @@ UNION ALL SELECT 'SERVER', name, credential_identity, CONVERT(varchar(19), modif
         sections: [
             { title: 'Audits', columns: 'name status written_to on_failure_desc filter audit_file_path', sql: `SELECT a.name, ISNULL(s.status_desc, 'STOPPED') AS status, a.type_desc AS written_to, a.on_failure_desc, a.predicate AS filter, s.audit_file_path
 FROM sys.server_audits a LEFT JOIN sys.dm_server_audit_status s ON s.audit_id = a.audit_id ORDER BY a.name` },
-            { title: 'What is written', columns: 'level specification audit is_on action on_object by_principal', sql: `SELECT 'SERVER' AS level, s.name AS specification, a.name AS audit, s.is_state_enabled AS is_on, d.audit_action_name AS action, NULL AS on_object, NULL AS by_principal
+            { title: 'What is written', columns: 'level specification audit is_on action on_object by_principal', sql: `SELECT 'SERVER' AS level, s.name COLLATE DATABASE_DEFAULT AS specification, a.name COLLATE DATABASE_DEFAULT AS audit, s.is_state_enabled AS is_on, d.audit_action_name COLLATE DATABASE_DEFAULT AS action, NULL AS on_object, NULL AS by_principal
 FROM sys.server_audit_specifications s LEFT JOIN sys.server_audits a ON a.audit_guid = s.audit_guid JOIN sys.server_audit_specification_details d ON d.server_specification_id = s.server_specification_id
-UNION ALL SELECT 'DATABASE', s.name, a.name, s.is_state_enabled, d.audit_action_name, CASE d.class WHEN 1 THEN OBJECT_SCHEMA_NAME(d.major_id) + '.' + OBJECT_NAME(d.major_id) WHEN 3 THEN 'SCHEMA::' + SCHEMA_NAME(d.major_id) END, USER_NAME(NULLIF(d.audited_principal_id, 0))
+UNION ALL SELECT 'DATABASE', s.name COLLATE DATABASE_DEFAULT, a.name COLLATE DATABASE_DEFAULT, s.is_state_enabled, d.audit_action_name COLLATE DATABASE_DEFAULT, CASE d.class WHEN 1 THEN OBJECT_SCHEMA_NAME(d.major_id) + '.' + OBJECT_NAME(d.major_id) WHEN 3 THEN 'SCHEMA::' + SCHEMA_NAME(d.major_id) END, USER_NAME(NULLIF(d.audited_principal_id, 0))
 FROM sys.database_audit_specifications s LEFT JOIN sys.server_audits a ON a.audit_guid = s.audit_guid JOIN sys.database_audit_specification_details d ON d.database_specification_id = s.database_specification_id ORDER BY 1 DESC, 2, 5` }
         ],
         note: sections => (sections[0].rows.length ? null : 'No audit on this server.')
