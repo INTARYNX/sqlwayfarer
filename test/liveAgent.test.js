@@ -237,6 +237,7 @@ suite('live SQL Server: the Agent tab', function () {
 
 	test('every action of the catalogue was driven', () => {
 		// These need a master server and an enlisted target server: their scripts are unit-tested.
-		tab.assertCovered(['report', 'script'], ['MSX4', 'MSX6', 'MSX8', 'MSX9']);
+		// JOB22, the job editor, has its own suite: test/liveAgentJobEditor.test.js.
+		tab.assertCovered(['report', 'script'], ['JOB22', 'MSX4', 'MSX6', 'MSX8', 'MSX9']);
 	});
 });

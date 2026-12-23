@@ -179,6 +179,9 @@ const AGENT_GROUPS = [
                 { name: 'serverName', label: 'Target server (blank = (local))', placeholder: '(local)' },
                 { name: 'targetGroup', label: 'Target group' },
                 { name: 'targetServers', label: 'Target servers (comma separated)', placeholder: 'SRV1, SRV2' }
+            ] },
+            { id: 'JOB22', label: 'Edit a whole job', kind: 'script', editor: true, priority: 'P1', description: 'A new job or an existing one on one screen: its properties, its steps in their order, its schedules. The script only holds what you changed.', params: [
+                { name: 'jobName', label: 'Job' }
             ] }
         ]
     },
@@ -392,8 +395,9 @@ const AGENT_GROUPS = [
                 { name: 'freqRecurrenceFactor', label: 'Every (weeks)' },
                 { name: 'freqSubdayType', label: 'In the day', required: true },
                 { name: 'freqSubdayInterval', label: 'Repeat every' },
+                { name: 'dayEnd', label: 'Until, each day', placeholder: '23:59:59' },
                 { name: 'activeStart', label: 'First day, and time in the day', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
-                { name: 'activeEnd', label: 'Last day, and end in the day', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'activeEnd', label: 'Last day', placeholder: 'yyyy-mm-dd hh:mm:ss' },
                 { name: 'ownerLoginName', label: 'Owner' }
             ] },
             { id: 'SCH3', label: 'Enable or disable a schedule', kind: 'script', priority: 'P2', description: 'sp_update_schedule @enabled = 1 or 0.', params: [
@@ -410,8 +414,9 @@ const AGENT_GROUPS = [
                 { name: 'freqRecurrenceFactor', label: 'Every (weeks)' },
                 { name: 'freqSubdayType', label: 'In the day', required: true },
                 { name: 'freqSubdayInterval', label: 'Repeat every' },
+                { name: 'dayEnd', label: 'Until, each day', placeholder: '23:59:59' },
                 { name: 'activeStart', label: 'First day, and time in the day', required: true, placeholder: 'yyyy-mm-dd hh:mm:ss' },
-                { name: 'activeEnd', label: 'Last day, and end in the day', placeholder: 'yyyy-mm-dd hh:mm:ss' },
+                { name: 'activeEnd', label: 'Last day', placeholder: 'yyyy-mm-dd hh:mm:ss' },
                 { name: 'ownerLoginName', label: 'Owner' }
             ] },
             { id: 'SCH5', label: 'Delete a schedule', kind: 'script', priority: 'P2', description: 'sp_delete_schedule; force delete detaches the schedule from the jobs that use it first.', params: [
@@ -546,6 +551,7 @@ function scheduleControls() {
             type: 'number', min: 1, max: 999, step: 1, value: '1', required: true, when: { param: 'freqSubdayType', equals: ['2', '4', '8'] },
             variants: { by: 'freqSubdayType', cases: { 2: { label: 'Every (seconds)' }, 4: { label: 'Every (minutes)' }, 8: { label: 'Every (hours)' } } }
         },
+        dayEnd: { when: { param: 'freqSubdayType', equals: ['2', '4', '8'] } },
         freqRelativeInterval: { type: 'select', value: '1', options: AGENT_RELATIVE_INTERVAL, when: { param: 'freqType', equals: ['32'] } },
         freqRecurrenceFactor: {
             type: 'number', min: 1, max: 999, step: 1, value: '1', when: { param: 'freqType', equals: ['8', '16', '32'] },
@@ -668,6 +674,8 @@ const AGENT_PARAM_CONTROLS = {
     'JOB21.serverName': { when: { param: 'operation', equals: ['ADD', 'DELETE'] } },
     'JOB21.targetGroup': { type: 'select', source: 'targetGroups', emptyLabel: '(any group)', when: { param: 'operation', equals: ['APPLY', 'REMOVE'] } },
     'JOB21.targetServers': { when: { param: 'operation', equals: ['APPLY', 'REMOVE'] } },
+
+    'JOB22.jobName': { type: 'select', source: 'jobs', emptyLabel: '(a new job)' },
 
     'JAM3.hours': { type: 'select', value: '24', options: [
         { value: '6', label: 'Last 6 hours' }, { value: '12', label: 'Last 12 hours' }, { value: '24', label: 'Last 24 hours' },
@@ -920,7 +928,33 @@ for (const group of AGENT_GROUPS) {
     }
 }
 
+// === The forms of the job editor ============================================
+// Parts of one screen (webview/agentJobEditor.js), not actions of the catalogue: their fields are
+// those of the actions that change one thing at a time.
+
+function editorParams(actionId, controls, left) {
+    const action = AGENT_GROUPS.flatMap(group => group.actions).find(item => item.id === actionId);
+    return action.params.filter(param => !left.includes(param.name)).map(param => Object.assign({}, param, controls[param.name]));
+}
+
+const AGENT_JOB_FORMS = [
+    { id: 'JOB22P', params: [
+        { name: 'jobName', label: 'Name', required: true, mask: 'identifier', placeholder: 'Nightly load' },
+        { name: 'enabled', label: 'Enabled', type: 'select', value: '1', options: AGENT_YES_NO },
+        { name: 'categoryName', label: 'Category', type: 'select', source: 'jobCategories', emptyLabel: '(default category)' },
+        { name: 'ownerLoginName', label: 'Owner', type: 'select', source: 'logins', emptyLabel: '(default: current login)' },
+        { name: 'description', label: 'Description', type: 'textarea', rows: 2 }
+    ] },
+    { id: 'JOB22N', params: editorParams('JOB16', {}, ['jobName']) },
+    { id: 'JOB22S', params: editorParams('JOB13', { command: { type: 'textarea', rows: 10, required: true } }, ['jobName']).map(param => {
+        if (param.name === 'databaseName') return Object.assign({}, param, { defaultToCurrentDatabase: false });
+        if (param.name !== 'onSuccessStepId' && param.name !== 'onFailStepId') return param;
+        return { name: param.name.replace('Id', ''), label: param.label, type: 'select', options: [], required: true, when: param.when };
+    }) },
+    { id: 'JOB22C', preview: 'schedule', params: editorParams('SCH2', {}, ['jobName']) }
+].map(form => Object.assign({ kind: 'script', category: 'jobs', label: '', serverLevel: true }, form));
+
 // Allow unit tests to require() this file; in the webview module is undefined.
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { AGENT_GROUPS, AGENT_CURRENT, AGENT_CATEGORIES, AGENT_PARAM_CONTROLS };
+    module.exports = { AGENT_GROUPS, AGENT_CURRENT, AGENT_CATEGORIES, AGENT_PARAM_CONTROLS, AGENT_JOB_FORMS };
 }

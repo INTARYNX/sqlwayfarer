@@ -5791,6 +5791,75 @@ table.fp-cols .fp-center { text-align: center; }
 
 /* === Overview of the Management tab ======================================= */
 
+/* === The job editor of the Agent tab === */
+.agent-overview-bar { display: flex; gap: 6px; margin-bottom: 8px; }
+
+.job-editor { display: flex; flex-direction: column; gap: 14px; max-width: 900px; }
+.job-editor-bar {
+    position: sticky;
+    top: -12px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: -12px;
+    padding: 12px 0 6px;
+    background: var(--vscode-editor-background);
+}
+.job-editor-bar .mgmt-run-btn { margin: 0; color: var(--vscode-button-foreground); background: var(--vscode-button-background); }
+.job-editor-bar .mgmt-run-btn:hover:not(:disabled) { background: var(--vscode-button-hoverBackground); }
+.job-editor-state { flex: 1 1 auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.job-editor-state.changed { color: var(--vscode-editorWarning-foreground, #cca700); }
+
+.job-editor h3, .job-editor summary { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.job-editor summary { display: list-item; cursor: pointer; }
+.job-editor h3 select { width: auto; max-width: 240px; height: 24px; margin: 0; padding: 0 6px; font-size: 12px; font-weight: normal; }
+.job-editor h3 > .mgmt-btn { margin-left: auto; }
+.job-editor h3 > select { margin-left: auto; }
+.job-editor h3 > select:not([hidden]) + .mgmt-btn { margin-left: 0; }
+.job-editor-start { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 11px; font-weight: normal; }
+.job-editor-start[hidden] { display: none; }
+
+.job-items { margin: 0; padding: 0; list-style: none; border: 1px solid var(--vscode-panel-border, transparent); border-radius: 3px; }
+.job-item + .job-item { border-top: 1px solid var(--vscode-panel-border, transparent); }
+.job-item.open { background: var(--vscode-list-hoverBackground); }
+.job-item-none { padding: 8px 10px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.job-item-line { display: flex; align-items: center; gap: 2px; padding-right: 6px; }
+
+.job-editor button.job-item-head, .job-editor button.job-item-head:hover:not(:disabled) {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 7px 10px;
+    font-size: 12px;
+    text-align: left;
+    color: inherit;
+    background: none;
+    border: 0;
+}
+.job-editor button.job-item-head:disabled { opacity: 1; cursor: default; }
+.job-item-number { flex: none; min-width: 16px; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+.job-item-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.job-item-name { font-weight: 600; overflow-wrap: anywhere; }
+.job-item-soft { font-size: 11px; color: var(--vscode-descriptionForeground); }
+.job-item-warn { font-size: 11px; color: var(--vscode-editorWarning-foreground, #cca700); }
+.job-item-warn .codicon { font-size: 12px; vertical-align: -2px; }
+
+.job-editor button.job-item-tool { flex: none; width: 24px; height: 24px; margin: 0; padding: 0; color: inherit; background: none; border: 0; }
+.job-editor button.job-item-tool:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+.job-editor button.job-item-tool:disabled { opacity: 0.3; }
+
+.mgmt-action.mgmt-form { padding: 0; cursor: default; background: none; border: 0; }
+/* The pane is wider than the catalogue: four fields on a line, a list takes two, a text the whole of it. */
+.mgmt-form .mgmt-params { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 0; }
+.mgmt-form .mgmt-param.wide { grid-column: span 2; }
+.mgmt-form .mgmt-param.wide:has(textarea, .mgmt-days) { grid-column: 1 / -1; }
+.job-item .mgmt-form { padding: 4px 10px 10px; }
+
 /* === The timeline of the Agent tab: one lane per job === */
 .timeline { position: relative; padding: 4px 0 16px; }
 

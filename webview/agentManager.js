@@ -29,6 +29,10 @@ const AGENT_TIMELINE = (typeof module !== 'undefined' && module.exports)
     ? require('./agentTimeline')
     : { timelineHtml, timelineHover, timelineLeave };
 
+const AGENT_JOB_EDITOR = (typeof module !== 'undefined' && module.exports)
+    ? require('./agentJobEditor').AgentJobEditor
+    : AgentJobEditor;
+
 // The report the tab opens on: every job, what needs a look first.
 const AGENT_OVERVIEW = 'JOB1';
 
@@ -79,6 +83,7 @@ function validateAgentParams(action, params) {
             }
             break;
 
+        case 'JOB22N':
         case 'JOB16': {
             const level = name => value(name) || '0';
             if (level('notifyLevelEmail') !== '0' && !value('notifyEmailOperatorName')) {
@@ -166,6 +171,7 @@ function validateAgentParams(action, params) {
         }
 
         case 'SCH2':
+        case 'JOB22C':
         case 'SCH4': {
             const checkNumber = (raw, name, label, min, max) => {
                 if (!/^-?\d+$/.test(raw)) return fail(label + ' must be a whole number.', [name]);
@@ -193,6 +199,9 @@ function validateAgentParams(action, params) {
             }
             if (!problem && (value('freqSubdayType') || '1') !== '1') {
                 problem = checkNumber(value('freqSubdayInterval'), 'freqSubdayInterval', 'Sub-day interval', 1, 999);
+            }
+            if (!problem && value('dayEnd') && !/^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value('dayEnd'))) {
+                problem = fail('Until, each day must be a time: hh:mm or hh:mm:ss.', ['dayEnd']);
             }
             if (problem) return problem;
             break;
@@ -270,6 +279,7 @@ function agentJobActions(row) {
         { id: 'JOB3', label: 'Steps', title: 'The steps of this job' },
         { id: 'JOB5', label: 'Schedules', title: 'The schedules of this job' },
         { id: 'JOB2', label: 'Details', title: 'The properties, targets and alerts of this job' },
+        { id: 'JOB22', label: 'Edit…', title: 'The properties, the steps and the schedules of this job on one screen' },
         { id: 'JOB10', label: 'Start…', title: 'Write the script that starts this job in a new query tab' }
     ];
     if (values.state === 'Running' || values.status === 'In progress') {
@@ -329,7 +339,32 @@ class AgentManager extends AgentBaseManager {
     }
 
     layoutHtml(report) {
-        return report.layout === 'timeline' ? AGENT_TIMELINE.timelineHtml(report) : '';
+        if (report.layout === 'timeline') return AGENT_TIMELINE.timelineHtml(report);
+        if (this.reportAction !== AGENT_OVERVIEW) return '';
+        return '<div class="agent-overview-bar"><button type="button" class="mgmt-btn" data-open-action="JAM3"><i class="codicon codicon-graph"></i> Timeline of the jobs</button>'
+            + '<button type="button" class="mgmt-btn" data-open-action="JOB22"><i class="codicon codicon-add"></i> New job…</button></div>';
+    }
+
+    openEditor(action, params) {
+        if (!this.jobEditor) this.jobEditor = new AGENT_JOB_EDITOR(this);
+        this.jobEditor.show(params.jobName);
+    }
+
+    onOptionsResult(message) {
+        super.onOptionsResult(message);
+        if (this.jobEditor) this.jobEditor.onOptions();
+    }
+
+    // The script of the job editor failed: what is on screen stays, to be put right.
+    onError(message) {
+        if (message.action === 'JOB22' && this.shownAction === 'JOB22') this.setNote(message.message, 'error');
+        else super.onError(message);
+    }
+
+    // The server is another one.
+    refreshOptions() {
+        super.refreshOptions();
+        if (this.jobEditor) this.jobEditor.forget();
     }
 
     // The job name of a job report leads to the history of the job, with the other
@@ -379,6 +414,11 @@ class AgentManager extends AgentBaseManager {
     }
 
     onBodyClick(event) {
+        const opener = event.target.closest('[data-open-action]');
+        if (opener) {
+            this.openAction(opener.dataset.openAction, opener.dataset.openAction === 'JOB22' ? { jobName: '' } : {});
+            return;
+        }
         const button = event.target.closest('[data-job-action]');
         if (!button) return;
         const extra = button.dataset.values ? JSON.parse(button.dataset.values) : {};

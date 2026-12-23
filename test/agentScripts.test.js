@@ -4,7 +4,8 @@ const { AGENT_GROUPS } = require('../webview/agentCatalog');
 const { resolveParam } = require('../webview/managementManager');
 
 const ACTIONS = AGENT_GROUPS.flatMap(group => group.actions);
-const SCRIPTS = ACTIONS.filter(action => action.kind === 'script');
+// The job editor has a builder of its own (test/agentJobEditor.test.js).
+const SCRIPTS = ACTIONS.filter(action => action.kind === 'script' && !action.editor);
 
 // Representative values for every parameter name of the Agent catalogue. The
 // server-fed selects reuse the same value whatever list they read from, which

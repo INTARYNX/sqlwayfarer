@@ -628,7 +628,7 @@ class ManagementManager {
         button.type = 'button';
         button.className = 'mgmt-run-btn';
         button.dataset.action = action.id;
-        button.textContent = { report: 'Run report', live: 'Start', script: 'Script' }[action.kind] || 'Script';
+        button.textContent = action.editor ? 'Open' : { report: 'Run report', live: 'Start', script: 'Script' }[action.kind] || 'Script';
         button.title = this.runTitle(action);
         form.appendChild(button);
         const error = document.createElement('div');
@@ -1456,7 +1456,7 @@ class ManagementManager {
         const row = this.rows.get(actionId);
         if (!row) return;
         // An error is never left inside a folded action.
-        if (this.expandedAction !== actionId) this.reveal(actionId);
+        if (this.expandedAction !== actionId && this.el.catalog.contains(row)) this.reveal(actionId);
         const message = typeof problem === 'string' ? problem : problem.message;
         const names = typeof problem === 'string' ? [] : (problem.names || []);
         const error = row.querySelector('.mgmt-action-error');
@@ -1663,6 +1663,10 @@ class ManagementManager {
             return;
         }
         this.clearActionError(actionId);
+        if (action.editor) {
+            this.openEditor(action, params);
+            return;
+        }
         if (action.kind === 'live') {
             if (this.monitor) this.monitor.start(action);
             return;
@@ -1679,6 +1683,34 @@ class ManagementManager {
             database: appState.currentDatabase || null,
             params
         });
+    }
+
+    // An action with a screen of its own, instead of a report.
+    openEditor() {}
+
+    // That screen takes the place of the report: no answer still on its way replaces it.
+    showPane(actionId, element) {
+        const action = this.actions.get(actionId);
+        this.requestId += 1;
+        this.setInFlight(false);
+        this.report = null;
+        this.shown = null;
+        this.shownAction = actionId;
+        this.updateBack();
+        this.el.title.textContent = `${action.id} — ${action.label}`;
+        this.resetReportActions();
+        if (this.el.autoRefresh) this.el.autoRefresh.closest('label').hidden = true;
+        this.setNote('');
+        this.el.body.replaceChildren(element);
+    }
+
+    // A form outside the catalogue, with the fields, the lists and the checks of the others.
+    createForm(action) {
+        this.createActionRow(action, { label: '' });
+        const row = this.rows.get(action.id);
+        row.querySelectorAll('.mgmt-action-head, .mgmt-action-desc, .mgmt-origin, .mgmt-run-btn').forEach(element => element.remove());
+        row.classList.add('mgmt-form', 'expanded');
+        return row;
     }
 
     // Asks for a report. A silent request keeps the rows on screen until the new ones are there.

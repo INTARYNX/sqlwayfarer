@@ -69,10 +69,11 @@ suite('live SQL Server: the next runs of a schedule', function () {
 		const different = [];
 		for (const job of planned) {
 			const row = SCHEDULES[Number(job.name.slice(P.length))];
-			const mine = scheduleText(nextRuns(row, Date.parse(job.now + 'Z'), 1)[0]).replace(/\D/g, '');
+			// The Agent planned it some seconds ago: a schedule every 30 seconds may be one run further here.
+			const mine = nextRuns(row, Date.parse(job.now + 'Z') - 1000, row.freq_subday_type === 2 ? 3 : 1).map(time => scheduleText(time).replace(/\D/g, ''));
 			const theirs = String(job.next_date) + String(job.next_time).padStart(6, '0');
 			// A run that has just passed is not planned again at once.
-			if (mine !== theirs && theirs > job.now.replace(/\D/g, '')) different.push(`${describeFrequency(row)}: ${mine} here, ${theirs} for the Agent`);
+			if (!mine.includes(theirs) && theirs > job.now.replace(/\D/g, '')) different.push(`${describeFrequency(row)}: ${mine[0]} here, ${theirs} for the Agent`);
 		}
 		assert.deepStrictEqual(different, []);
 	});

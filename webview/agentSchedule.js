@@ -166,13 +166,15 @@ function scheduleFromForm(values) {
     const start = digits(values.activeStart);
     const end = digits(values.activeEnd);
     if (start.length !== 14 || (end.length !== 0 && end.length !== 14)) return null;
+    // The time a schedule that repeats stops at each day: 18:00 or 18:00:00.
+    const dayEnd = digits(values.dayEnd) === '' ? '' : digits(values.dayEnd).padStart(4, '0').padEnd(6, '0');
     const type = Number(values.freqType) || 4;
     return {
         freq_type: type, freq_interval: Number(values.freqInterval) || 0,
         freq_subday_type: Number(values.freqSubdayType) || 1, freq_subday_interval: Number(values.freqSubdayInterval) || 0,
         freq_relative_interval: Number(values.freqRelativeInterval) || 1, freq_recurrence_factor: Number(values.freqRecurrenceFactor) || 1,
         active_start_date: Number(start.slice(0, 8)), active_start_time: Number(start.slice(8)),
-        active_end_date: end ? Number(end.slice(0, 8)) : 99991231, active_end_time: end ? Number(end.slice(8)) : 235959
+        active_end_date: end ? Number(end.slice(0, 8)) : 99991231, active_end_time: dayEnd !== '' ? Number(dayEnd) : (end ? Number(end.slice(8)) : 235959)
     };
 }
 

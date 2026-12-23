@@ -92,7 +92,7 @@ suite('e2e: the Agent tab', function () {
 			check((await p.locator('#agentTab .agent-notice').textContent()).includes('read-only'), theme + ': the notice says reports are read-only');
 			check((await p.locator('#agentTab .agent-notice').textContent()).includes('nothing is executed'), theme + ': the notice says nothing runs from here');
 			check((await p.locator('#agentCatalog .mgmt-group').count()) === 10, theme + ': ten groups of the inventory');
-			check((await p.locator('#agentCatalog .mgmt-action').count()) === 71, theme + ': 71 actions');
+			check((await p.locator('#agentCatalog .mgmt-action').count()) === 72, theme + ': 72 actions');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1] .mgmt-kind').textContent()) === 'Report', theme + ': SVC1 is a report');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC3] .mgmt-kind').textContent()) === 'Script', theme + ': SVC3 is a script');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1] .mgmt-kind').getAttribute('class')).includes('mgmt-kind-report'), theme + ': the report badge is coloured');
@@ -102,12 +102,12 @@ suite('e2e: the Agent tab', function () {
 			await p.fill('#agentFilter', 'proxy');
 			await p.waitForTimeout(80);
 			const filtered = await p.locator('#agentCatalog .mgmt-action:not([hidden])').count();
-			check(filtered > 0 && filtered < 71, theme + ': the filter narrows the catalogue (' + filtered + ')');
+			check(filtered > 0 && filtered < 72, theme + ': the filter narrows the catalogue (' + filtered + ')');
 			check((await p.locator('#agentTab .mgmt-action[data-action=PRX3]:visible').count()) === 1, theme + ': PRX3 matches "proxy"');
 			check((await p.locator('#agentTab .mgmt-action[data-action=SVC1]:visible').count()) === 0, theme + ': SVC1 is filtered out');
 			await p.fill('#agentFilter', '');
 			await p.waitForTimeout(80);
-			check((await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 71, theme + ': clearing the filter shows every action again');
+			check((await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 72, theme + ': clearing the filter shows every action again');
 
 			// Views: by object (default).
 			const titles = async () => JSON.stringify(await p.locator('#agentCatalog .mgmt-group:visible .mgmt-group-title > span:first-child').allTextContents());
@@ -123,7 +123,7 @@ suite('e2e: the Agent tab', function () {
 			check(await mode() === 'category' && await pressed('category') === 'true' && await pressed('object') === 'false', theme + ': by category: the button is pressed, the other released');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=security] .mgmt-action[data-action=PRX3]').count()) === 1, theme + ': by category: PRX3 is under Proxies & credentials');
 			check((await p.locator('#agentTab .mgmt-action[data-action=PRX3] .mgmt-origin').textContent()).includes('Proxies & Credentials'), theme + ': by category: an action says which object it belongs to');
-			check((await p.locator('#agentCatalog .mgmt-action').count()) === 71, theme + ': by category: every action is there once (71)');
+			check((await p.locator('#agentCatalog .mgmt-action').count()) === 72, theme + ': by category: every action is there once (72)');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=alerting] .mgmt-action[data-action=AL3]').count()) === 1, theme + ': by category: AL3 is under Alerts & notifications');
 
 			// By type, then the kind filter.
@@ -131,11 +131,11 @@ suite('e2e: the Agent tab', function () {
 			await p.waitForTimeout(100);
 			check(await titles() === JSON.stringify(['Reports', 'Scripts']), theme + ': by type: Reports and Scripts');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=report] .mgmt-action').count()) === 21, theme + ': by type: 21 reports');
-			check((await p.locator('#agentCatalog .mgmt-group[data-group=script] .mgmt-action').count()) === 50, theme + ': by type: 50 scripts');
+			check((await p.locator('#agentCatalog .mgmt-group[data-group=script] .mgmt-action').count()) === 51, theme + ': by type: 51 scripts');
 			check((await p.locator('#agentCatalog .mgmt-group[data-group=report] .mgmt-action[data-kind=script]').count()) === 0, theme + ': by type: no script under Reports');
 			await p.selectOption('#agentKindFilter', 'script');
 			await p.waitForTimeout(80);
-			check(await titles() === JSON.stringify(['Scripts']) && (await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 50, theme + ': Show: Scripts leaves the 50 scripts');
+			check(await titles() === JSON.stringify(['Scripts']) && (await p.locator('#agentCatalog .mgmt-action:not([hidden])').count()) === 51, theme + ': Show: Scripts leaves the 51 scripts');
 			check((await p.locator('#agentCatalog .mgmt-action[data-kind=report]:not([hidden])').count()) === 0, theme + ': Show: Scripts hides every report');
 			await p.selectOption('#agentKindFilter', 'report');
 			await p.waitForTimeout(80);
@@ -505,10 +505,10 @@ suite('e2e: the Agent tab', function () {
 			check((await p.locator('#agentReportBody .agent-job-name').first().textContent()) === 'Backup <full>', theme + ': a job name is shown as text, not as markup');
 			check(await p.isHidden('#agentBackBtn'), theme + ': no way back from the overview itself');
 			const rowActions = job => p.locator('#agentReportBody tr', { hasText: job }).locator('.agent-job-actions button').allTextContents();
-			check(JSON.stringify(await rowActions('Index rebuild')) === JSON.stringify(['Steps', 'Schedules', 'Details', 'Start…', 'Stop…', 'Disable…']), theme + ': a running job can be stopped');
-			check(JSON.stringify(await rowActions('Cleanup')) === JSON.stringify(['Steps', 'Schedules', 'Details', 'Start…', 'Enable…']), theme + ': a disabled job is offered Enable');
+			check(JSON.stringify(await rowActions('Index rebuild')) === JSON.stringify(['Steps', 'Schedules', 'Details', 'Edit…', 'Start…', 'Stop…', 'Disable…']), theme + ': a running job can be stopped');
+			check(JSON.stringify(await rowActions('Cleanup')) === JSON.stringify(['Steps', 'Schedules', 'Details', 'Edit…', 'Start…', 'Enable…']), theme + ': a disabled job is offered Enable');
 			const rowHeight = await p.locator('#agentReportBody tbody tr').first().evaluate(row => row.getBoundingClientRect().height);
-			check(rowHeight < 71, theme + ': a job row stays compact (' + Math.round(rowHeight) + 'px)');
+			check(rowHeight < 72, theme + ': a job row stays compact (' + Math.round(rowHeight) + 'px)');
 
 			// The name leads to the history, with the job put in the form of the action.
 			await clear();
@@ -549,4 +549,109 @@ suite('e2e: the Agent tab', function () {
 			check.done();
 		});
 	}
+
+	test('the job editor, the timeline and the days of a schedule', async () => {
+		const check = checker();
+		const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1280, height: 900 }));
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(80); };
+		const step = (id, name, onSuccessAction) => ({ originalId: id, stepName: name, subsystem: 'TSQL', databaseName: 'Demo', command: 'SELECT ' + id + ';', onSuccessAction, onSuccessStep: 0, onFailAction: '2', onFailStep: 0, retryAttempts: '0', retryInterval: '0', outputFile: '', proxyName: '' });
+		const definition = {
+			job: { jobName: 'Nightly load', enabled: '1', description: '', categoryName: 'Database Maintenance', ownerLoginName: 'sa', notifyLevelEventlog: '0', notifyLevelEmail: '0', notifyLevelPage: '0', notifyLevelNetsend: '0', deleteLevel: '0' },
+			startStepId: 1, steps: [step(1, 'Extract', '3'), step(2, 'Load', '3'), step(3, 'Check', '1')],
+			schedules: [{ scheduleId: 5, jobCount: 1, nextRun: null, values: { scheduleName: 'Nightly 02:00', enabled: '1', freqType: '8', freqInterval: '62', freqRecurrenceFactor: '1', freqSubdayType: '1', activeStart: '2026-01-01 02:00:00', activeEnd: '', ownerLoginName: 'sa' } }]
+		};
+		const answered = new Set();
+		// Every list that is asked for is answered, as the extension does.
+		const settle = async () => {
+			for (let turn = 0; turn < 6; turn++) {
+				const requests = await p.evaluate(() => window.__sent.filter(m => m.command === 'agentOptions'));
+				for (const request of requests.filter(m => !answered.has(m.requestId))) {
+					answered.add(request.requestId);
+					const results = {};
+					for (const item of request.requests) results[item.key] = item.kind === 'jobDefinition' ? { definition } : (item.kind === 'clock' ? { clock: Date.UTC(2026, 11, 23, 14) } : FIXTURES[item.kind] || { options: [] });
+					await post({ command: 'agentOptionsResult', requestId: request.requestId, database: request.database, results });
+				}
+				await p.waitForTimeout(40);
+			}
+		};
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Demo' });
+		await p.click('[data-tab=agent]');
+		await settle();
+
+		// The days of a schedule, and when it runs next.
+		await p.evaluate(() => window.agentManager.reveal('SCH2'));
+		await settle();
+		const form = '#agentTab .mgmt-action[data-action=SCH2] ';
+		await p.selectOption(form + '[data-param=freqType]', '8');
+		check(await p.isChecked(form + '[data-day="2"]') && !(await p.isChecked(form + '[data-day="64"]')), 'a weekly schedule starts with Monday');
+		await p.click(form + '[data-day="64"]');
+		check((await p.evaluate(() => window.agentManager.collectParams('SCH2').freqInterval)) === '66', 'the days checked are the number of msdb');
+		check(/Sat 2026-12-26/.test(await p.textContent(form + '.mgmt-preview')), 'the next date is written: ' + await p.textContent(form + '.mgmt-preview'));
+		await p.selectOption(form + '[data-param=freqType]', '4');
+		check((await p.evaluate(() => window.agentManager.collectParams('SCH2').freqInterval)) === '1', 'a daily one does not keep the days as a number');
+		check((await p.locator(form + '.mgmt-preview li').count()) === 5, 'five dates');
+
+		// The editor opens on what the server holds.
+		await p.evaluate(() => window.agentManager.openAction('JOB22', { jobName: 'Nightly load' }));
+		await settle();
+		const editor = '#agentReportBody .job-editor ';
+		const names = () => p.locator(editor + '[data-part=steps] .job-item-name').allTextContents();
+		check(JSON.stringify(await names()) === JSON.stringify(['Extract', 'Load', 'Check']), 'the steps are listed');
+		check((await p.textContent(editor + '.job-editor-state')).includes('As it is on the server'), 'nothing is changed yet');
+		check((await p.inputValue(editor + '[data-param=ownerLoginName]')) === 'sa', 'the owner is the one of the server');
+		await p.click(editor + '[data-part=steps] li:nth-child(3) [data-do=up]');
+		check(JSON.stringify(await names()) === JSON.stringify(['Extract', 'Check', 'Load']), 'a step moves up');
+		check(await p.evaluate(() => document.activeElement.dataset.do === 'up' && document.activeElement.closest('.job-item').querySelector('.job-item-name').textContent === 'Check'), 'and keeps the focus');
+		await p.click(editor + '[data-part=steps] li:nth-child(2) [data-do=open-step]');
+		await settle();
+		check((await p.inputValue(editor + '[data-action=JOB22S] [data-param=command]')) === 'SELECT 3;', 'its form is that of the step');
+		await p.fill(editor + '[data-action=JOB22S] [data-param=stepName]', 'Verify');
+		check((await names())[1] === 'Verify' && await p.evaluate(() => document.activeElement.dataset.param === 'stepName'), 'the line follows what is typed, the field keeps the focus');
+		await p.selectOption(editor + '[data-param=onFailAction]', '4');
+		await p.click(editor + '[data-do=script]');
+		check((await p.textContent(editor + '[data-action=JOB22S] .mgmt-action-error')).includes('required'), 'a step to go to must be chosen');
+		await p.selectOption(editor + '[data-param=onFailStep]', { label: '3 — Load' });
+		await p.click(editor + '[data-do=add-step]');
+		await settle();
+		await p.fill(editor + '[data-action=JOB22S] [data-param=command]', 'SELECT 4;');
+		check((await p.locator(editor + '.job-item-soft').nth(2).textContent()).includes('then step 4'), 'the step before it leads to the new one');
+		await p.click(editor + '[data-do=add-schedule]');
+		await settle();
+		check((await p.locator(editor + '[data-part=schedules] .job-item').count()) === 2, 'a schedule is added');
+		check(/Every day at 00:00:00/.test(await p.locator(editor + '[data-part=schedules] .job-item-soft').nth(1).textContent()), 'and says when it runs');
+
+		// A report on screen, then back: what was changed is still there.
+		await p.evaluate(() => window.agentManager.run('JOB1'));
+		await p.evaluate(() => window.agentManager.openAction('JOB22', { jobName: 'Nightly load' }));
+		await settle();
+		check((await names())[1] === 'Verify', 'the changes are not lost by looking at something else');
+		await p.evaluate(() => { window.__sent.length = 0; });
+		await p.click(editor + '[data-do=script]');
+		const request = await p.evaluate(() => window.__sent.find(m => m.command === 'agentScript'));
+		check(request && request.action === 'JOB22' && request.params.jobName === 'Nightly load', 'the script is asked for');
+		const design = request.params.design;
+		check(JSON.stringify(design.steps.map(item => [item.stepName, item.originalId, item.onSuccessAction])) === JSON.stringify([['Extract', 1, '3'], ['Verify', 3, '3'], ['Load', 2, '3'], ['Step 4', null, '1']]), 'with every step in its order: ' + JSON.stringify(design.steps.map(item => item.stepName)));
+		check(design.steps[1].onFailStep === 3 && design.schedules.length === 2 && design.schedules[0].scheduleId === 5, 'the step to go to by its number, and the schedules');
+		await post({ command: 'agentError', action: 'JOB22', message: 'Simulated.' });
+		check((await names()).length === 4 && (await p.textContent('#agentReportNote')).includes('Simulated.'), 'an error leaves the editor in place');
+
+		// The timeline.
+		await p.evaluate(() => window.agentManager.openAction('JAM3', {}));
+		const asked = await p.evaluate(() => window.__sent.filter(m => m.command === 'agentReport').pop());
+		const now = Date.UTC(2026, 11, 23, 14);
+		await post({ command: 'agentReportResult', action: 'JAM3', database: null, requestId: asked.requestId, report: {
+			layout: 'timeline', note: '', sql: 'SELECT 1;', rowLink: { kind: 'job', column: 'job_name' },
+			timeline: { now, from: now - 86400000, to: now + 28800000, lanes: [{ job: 'Nightly load', runs: [{ start: now - 7200000, end: now - 3600000, status: 'Failed', message: 'Disk full' }], planned: [{ time: now + 3600000, schedule: 'Nightly 02:00' }] }] },
+			sections: [{ title: 'Runs', columns: ['job_name', 'status'], rows: [{ job_name: 'Nightly load', status: 'Failed' }] }]
+		} });
+		check((await p.locator('.timeline-run').count()) === 1 && (await p.locator('.timeline-lane .timeline-planned').count()) === 1, 'a bar and a planned mark');
+		await p.hover('.timeline-run');
+		check((await p.textContent('.timeline-tip')).includes('Disk full') && await p.isVisible('.timeline-tip'), 'the message of a failed run is under the mouse');
+		await p.click('.timeline-run');
+		check((await p.evaluate(() => window.__sent.filter(m => m.command === 'agentReport').pop())).action === 'JOB4', 'a run leads to the history of its job');
+		check(p.errors.length === 0, 'no error in the page: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
 });

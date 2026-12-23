@@ -826,6 +826,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{AGENT_CATALOG_URI}}',          u('webview', 'agentCatalog.js'));
         html = html.replace('{{AGENT_SCHEDULE_URI}}',         u('webview', 'agentSchedule.js'));
         html = html.replace('{{AGENT_TIMELINE_URI}}',         u('webview', 'agentTimeline.js'));
+        html = html.replace('{{AGENT_JOB_EDITOR_URI}}',       u('webview', 'agentJobEditor.js'));
         html = html.replace('{{AGENT_MANAGER_URI}}',          u('webview', 'agentManager.js'));
         html = html.replace('{{DATA_BROWSER_MANAGER_URI}}',   u('webview', 'dataBrowserManager.js'));
         html = html.replace('{{GRAPH_EXPORT_URI}}',       u('webview', 'graphExport.js'));

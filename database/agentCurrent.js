@@ -17,6 +17,17 @@ function dateTime(date, time) {
     return `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)} ${hour.slice(0, 2)}:${hour.slice(2, 4)}:${hour.slice(4)}`;
 }
 
+// The fields of a schedule form, from its row in msdb.
+function scheduleValues(row) {
+    return {
+        enabled: flag(row.enabled), freqType: flag(row.freq_type), freqInterval: row.freq_interval, freqSubdayType: flag(row.freq_subday_type) === '0' ? '1' : flag(row.freq_subday_type), freqSubdayInterval: row.freq_subday_interval,
+        freqRelativeInterval: Number(row.freq_relative_interval) ? flag(row.freq_relative_interval) : undefined, freqRecurrenceFactor: Number(row.freq_recurrence_factor) || undefined,
+        activeStart: dateTime(row.active_start_date, row.active_start_time), activeEnd: dateTime(row.active_end_date, row.active_end_time), ownerLoginName: row.owner || row.owner_login_name,
+        // A schedule that repeats and has no last day still stops at a time, each day.
+        dayEnd: Number(row.freq_subday_type) > 1 && Number(row.active_end_time) !== 235959 ? dateTime(20000101, row.active_end_time).slice(11) : undefined
+    };
+}
+
 const enabled = (table, field, column = 'name') => async (reader, _database, p) => {
     const row = await first(reader, `SELECT enabled FROM msdb.dbo.${table} WHERE ${column} = @name`, { name: text(p[field]) });
     return row ? { enabled: flag(row.enabled) } : {};
@@ -87,12 +98,8 @@ LEFT JOIN msdb.dbo.sysjobs_view j ON j.job_id = a.job_id WHERE a.name = @name`, 
     SCH3: enabled('sysschedules_localserver_view', 'scheduleName'),
     async SCH4(reader, _database, p) {
         const row = await first(reader, 'SELECT s.*, SUSER_SNAME(s.owner_sid) AS owner FROM msdb.dbo.sysschedules_localserver_view s WHERE s.name = @name', { name: text(p.scheduleName) });
-        return !row ? {} : {
-            enabled: flag(row.enabled), freqType: flag(row.freq_type), freqInterval: row.freq_interval, freqSubdayType: flag(row.freq_subday_type) === '0' ? '1' : flag(row.freq_subday_type), freqSubdayInterval: row.freq_subday_interval,
-            freqRelativeInterval: Number(row.freq_relative_interval) ? flag(row.freq_relative_interval) : undefined, freqRecurrenceFactor: Number(row.freq_recurrence_factor) || undefined,
-            activeStart: dateTime(row.active_start_date, row.active_start_time), activeEnd: dateTime(row.active_end_date, row.active_end_time), ownerLoginName: row.owner
-        };
+        return row ? scheduleValues(row) : {};
     }
 };
 
-module.exports = { readers };
+module.exports = { readers, scheduleValues, dateTime };

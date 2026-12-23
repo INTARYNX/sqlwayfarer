@@ -1,6 +1,7 @@
 'use strict';
 
 const { buildAgentScript } = require('../../database/agentScripts');
+const { jobDefinition, buildJobScript } = require('../../database/agentJobEditor');
 const AgentReports = require('../../database/agentReports');
 const { ENGINE_SQL, describeEngine } = require('../../database/serverVersion');
 const { readers: CURRENT } = require('../../database/agentCurrent');
@@ -42,13 +43,13 @@ const JOB_STEPS_SQL = [
 ].join('\n');
 
 const JOB_SCHEDULES_SQL = [
-    'SELECT sch.name AS schedule_name, sch.enabled, sch.freq_type, sch.freq_interval,',
+    'SELECT sch.schedule_id, js.next_run_date, js.next_run_time, sch.name AS schedule_name, sch.enabled, sch.freq_type, sch.freq_interval,',
     '       sch.freq_subday_type, sch.freq_subday_interval, sch.freq_relative_interval,',
     '       sch.freq_recurrence_factor, sch.active_start_date, sch.active_end_date,',
     '       sch.active_start_time, sch.active_end_time,',
     '       SUSER_SNAME(sch.owner_sid) AS owner_login_name,',
-    '       (SELECT COUNT(*) FROM msdb.dbo.sysjobschedules js',
-    '        WHERE js.schedule_id = sch.schedule_id) AS job_count',
+    '       (SELECT COUNT(*) FROM msdb.dbo.sysjobschedules users',
+    '        WHERE users.schedule_id = sch.schedule_id) AS job_count',
     'FROM msdb.dbo.sysschedules_localserver_view sch',
     'JOIN msdb.dbo.sysjobschedules js ON js.schedule_id = sch.schedule_id',
     'JOIN msdb.dbo.sysjobs_view j ON j.job_id = js.job_id',
@@ -147,6 +148,9 @@ class AgentHandlers {
                 const rows = await this._rows(null, 'SELECT CONVERT(varchar(19), GETDATE(), 126) AS now');
                 return { clock: Date.parse(rows[0].now + 'Z') };
             }
+            // What the job editor starts from.
+            case 'jobDefinition':
+                return { definition: jobDefinition(await this._jobContext(jobName)) };
             case 'logins': {
                 const rows = await this._rows(null, `
                     SELECT name FROM sys.server_principals
@@ -245,6 +249,10 @@ class AgentHandlers {
             if (!jobName) throw new Error('Source job is required.');
             const context = await this._jobContext(jobName);
             return buildAgentScript(action, null, p, context);
+        }
+        if (action === 'JOB22') {
+            const original = text(p.jobName);
+            return buildJobScript(p.design || {}, original ? await this._jobContext(original) : null);
         }
         if (action === 'CRD1') {
             const name = text(p.credentialName);

@@ -157,6 +157,8 @@ function scheduleArgs(p, nameArg) {
     const start = parseAgentDatetime(required(p.activeStart, 'Active start'), 'Active start');
     const endRaw = text(p.activeEnd);
     const end = endRaw ? parseAgentDatetime(endRaw, 'Active end') : { date: 99991231, time: 235959 };
+    const dayEnd = text(p.dayEnd);
+    if (dayEnd) end.time = parseAgentDatetime('2000-01-01 ' + (/^\d:/.test(dayEnd) ? '0' : '') + dayEnd + (/^\d{1,2}:\d{2}$/.test(dayEnd) ? ':00' : ''), 'Until, each day').time;
     return [
         nameArg,
         arg('enabled', String(boolInt(p.enabled, 'Enabled', '1'))),
@@ -1018,6 +1020,17 @@ function appendPagerArgs(args, p) {
 }
 
 module.exports = {
+    arg,
+    procCall,
+    literal,
+    header,
+    localTarget,
+    scheduleArgs,
+    text,
+    required,
+    choice,
+    boolInt,
+    integer,
     buildAgentScript,
     parseAgentDatetime,
     scheduleWindow

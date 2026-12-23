@@ -91,6 +91,8 @@ export default [{
             timelineHtml: "readonly",
             timelineHover: "readonly",
             timelineLeave: "readonly",
+            AgentJobEditor: "readonly",
+            AGENT_JOB_FORMS: "readonly",
             AGENT_GROUPS: "readonly",
             AGENT_CATEGORIES: "readonly",
             RecentChanges: "readonly",

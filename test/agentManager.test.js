@@ -48,28 +48,28 @@ function optionValues(def) {
 }
 
 suite('Agent catalogue', () => {
-	test('holds every P1, P2 and P3 action of the inventory: 71 actions in 10 groups', () => {
-		assert.strictEqual(actions.length, 71);
+	test('holds every P1, P2 and P3 action of the inventory: 72 actions in 10 groups', () => {
+		assert.strictEqual(actions.length, 72);
 		const byPriority = actions.reduce((counts, action) => {
 			counts[action.priority] = (counts[action.priority] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byPriority, { P1: 12, P2: 35, P3: 24 });
+		assert.deepStrictEqual(byPriority, { P1: 13, P2: 35, P3: 24 });
 		assert.deepStrictEqual(AGENT_GROUPS.map(group => group.id),
 			['service', 'jobs', 'activity', 'operators', 'alerts', 'proxies', 'errorlog', 'categories', 'schedules', 'multiserver']);
-		assert.deepStrictEqual(AGENT_GROUPS.map(group => group.actions.length), [4, 21, 3, 6, 8, 10, 3, 2, 5, 9]);
+		assert.deepStrictEqual(AGENT_GROUPS.map(group => group.actions.length), [4, 22, 3, 6, 8, 10, 3, 2, 5, 9]);
 		const kinds = actions.reduce((counts, action) => {
 			counts[action.kind] = (counts[action.kind] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(kinds, { report: 21, script: 50 });
+		assert.deepStrictEqual(kinds, { report: 21, script: 51 });
 	});
 
 	test('the inventory ids are all present, from SVC1 to MSX9', () => {
 		const ids = new Set(actions.map(action => action.id));
 		const expected = [];
 		for (let n = 1; n <= 4; n += 1) expected.push('SVC' + n);
-		for (let n = 1; n <= 21; n += 1) expected.push('JOB' + n);
+		for (let n = 1; n <= 22; n += 1) expected.push('JOB' + n);
 		for (let n = 1; n <= 3; n += 1) expected.push('JAM' + n);
 		for (let n = 1; n <= 6; n += 1) expected.push('OP' + n);
 		for (let n = 1; n <= 8; n += 1) expected.push('AL' + n);
@@ -80,7 +80,7 @@ suite('Agent catalogue', () => {
 		for (let n = 1; n <= 5; n += 1) expected.push('SCH' + n);
 		for (let n = 1; n <= 9; n += 1) expected.push('MSX' + n);
 		for (const id of expected) assert.ok(ids.has(id), id);
-		assert.strictEqual(expected.length, 71);
+		assert.strictEqual(expected.length, 72);
 	});
 
 	test('every action has a unique id, a kind, a priority, a label, a description and a known category', () => {
@@ -102,11 +102,11 @@ suite('Agent catalogue', () => {
 			counts[action.category] = (counts[action.category] || 0) + 1;
 			return counts;
 		}, {});
-		assert.deepStrictEqual(byCategory, { service: 4, jobs: 26, monitoring: 8, alerting: 14, security: 10, multiserver: 9 });
+		assert.deepStrictEqual(byCategory, { service: 4, jobs: 27, monitoring: 8, alerting: 14, security: 10, multiserver: 9 });
 	});
 
 	test('every parameter has the control that matches its nature', () => {
-		assert.strictEqual(Object.keys(AGENT_PARAM_CONTROLS).length, 224);
+		assert.strictEqual(Object.keys(AGENT_PARAM_CONTROLS).length, 227);
 		for (const action of actions) {
 			for (const param of action.params || []) {
 				const label = action.id + '.' + param.name;
@@ -219,7 +219,7 @@ suite('Agent catalogue', () => {
 		assert.deepStrictEqual(byType.map(group => group.id), ['report', 'script']);
 		assert.deepStrictEqual(byType.map(group => group.label), ['Reports', 'Scripts']);
 		assert.strictEqual(byType[0].actions.length, 21);
-		assert.strictEqual(byType[1].actions.length, 50);
+		assert.strictEqual(byType[1].actions.length, 51);
 		for (const mode of ['object', 'category', 'type']) {
 			const groups = groupActions(mode, AGENT_GROUPS, AGENT_CATEGORIES);
 			assert.deepStrictEqual(groups.flatMap(group => group.actions).sort(), allIds, mode);
@@ -455,16 +455,16 @@ suite('Agent job links and badges', () => {
 			}
 		}
 		const open = agentJobActions({ enabled: 'Yes', state: 'Idle' });
-		assert.deepStrictEqual(open.map(action => action.id), ['JOB4', 'JOB3', 'JOB5', 'JOB2', 'JOB10', 'JOB9']);
+		assert.deepStrictEqual(open.map(action => action.id), ['JOB4', 'JOB3', 'JOB5', 'JOB2', 'JOB22', 'JOB10', 'JOB9']);
 		assert.strictEqual(open[0].label, 'History');
-		assert.deepStrictEqual(open[5], { id: 'JOB9', label: 'Disable…', title: open[5].title, values: { enabled: '0' } });
+		assert.deepStrictEqual(open[6], { id: 'JOB9', label: 'Disable…', title: open[6].title, values: { enabled: '0' } });
 		const disabled = agentJobActions({ enabled: 'No', state: 'Idle' });
 		assert.deepStrictEqual(disabled[disabled.length - 1].values, { enabled: '1' });
 		assert.strictEqual(disabled[disabled.length - 1].label, 'Enable…');
 		assert.ok(agentJobActions({ enabled: 'Yes', state: 'Running' }).some(action => action.id === 'JOB11'));
 		assert.ok(!open.some(action => action.id === 'JOB11'), 'Stop only for a running job');
-		assert.deepStrictEqual(agentJobActions({}).map(action => action.id), ['JOB4', 'JOB3', 'JOB5', 'JOB2', 'JOB10'], 'no Enable or Disable when the state is unknown');
-		const scripts = new Set(['JOB9', 'JOB10', 'JOB11']);
+		assert.deepStrictEqual(agentJobActions({}).map(action => action.id), ['JOB4', 'JOB3', 'JOB5', 'JOB2', 'JOB22', 'JOB10'], 'no Enable or Disable when the state is unknown');
+		const scripts = new Set(['JOB9', 'JOB10', 'JOB11', 'JOB22']);
 		for (const action of agentJobActions({ enabled: 'Yes', state: 'Running' })) {
 			assert.strictEqual(actionById.get(action.id).kind, scripts.has(action.id) ? 'script' : 'report', action.id);
 		}
@@ -479,7 +479,7 @@ suite('Agent job links and badges', () => {
 		assert.ok(html.includes('>Load &lt;&quot;A&quot;&gt; &amp; co</button>'));
 		assert.ok(!html.includes('<"A">'), 'no raw markup from a job name');
 		assert.ok(html.includes('data-job-action="JOB9"') && html.includes('data-values="{&quot;enabled&quot;:&quot;0&quot;}"'));
-		assert.strictEqual((html.match(/data-job-action=/g) || []).length, 6);
+		assert.strictEqual((html.match(/data-job-action=/g) || []).length, 7);
 		assert.ok(fake.cellHtml('job_name', '', {}).startsWith('<td>'), 'an empty name is a plain cell');
 		assert.ok(fake.cellHtml('category_name', 'Maintenance', {}).includes('Maintenance'));
 		fake.report = { rowLink: { kind: 'selectDatabase', column: 'job_name' } };

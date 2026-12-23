@@ -379,10 +379,12 @@ suite('Agent option lists', () => {
 
 suite('Agent scripts through the handlers', () => {
 	test('every script posts scriptGenerated with scriptType agent and never writes', async () => {
-		assert.strictEqual(SCRIPTS.length, 50);
+		assert.strictEqual(SCRIPTS.length, 51);
 		for (const action of SCRIPTS) {
 			const { handlers, last, connection } = setup();
-			await handlers.handleScript(action.id, null, paramsFor(action));
+			// The job editor sends its whole screen (see test/agentJobEditor.test.js).
+			const params = action.editor ? { jobName: '', design: { job: { jobName: 'New', enabled: '1' } } } : paramsFor(action);
+			await handlers.handleScript(action.id, null, params);
 			const message = last();
 			assert.strictEqual(message.command, 'scriptGenerated', action.id + ': ' + (message.message || ''));
 			assert.strictEqual(message.objectName, action.id, action.id);
