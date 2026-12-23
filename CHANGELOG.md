@@ -8,8 +8,8 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
 ### Added
 
-- **171 more actions in the Management tab: 297 in all**, 96 read-only reports, 200 scripts and the live monitor. As before, a script is written to a query tab, and nothing runs from the Management tab.
-  - **High availability:** the endpoint, the creation of an availability group, its replicas, databases, listener and read-only routing, joining, failover, suspend and resume, the failover readiness, log shipping, and replication.
+- **174 more actions in the Management tab: 300 in all**, 97 read-only reports, 202 scripts and the live monitor. As before, a script is written to a query tab, and nothing runs from the Management tab.
+  - **High availability:** what a server still needs before Always On, its activation (PowerShell or Linux: no T-SQL can do it), and the whole setup in one script, each step with the replica it runs on; the endpoint, the creation of an availability group, its replicas, databases, listener and read-only routing, joining, failover, suspend and resume, the failover readiness, log shipping, and replication.
   - **Server:** memory and tempdb, Resource Governor, Extended Events, Database Mail, linked server options, trace flags.
   - **Database:** creation, filegroups, snapshots, change data capture, backups to a URL or S3, restore of damaged pages.
   - **Tables and views:** compression and its estimate, partitions, temporal tables, constraints, sequences.
@@ -18,8 +18,12 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/).
   - **Maintenance:** log file fragmentation (VLF), stale statistics only, suspect pages, progress of the running operations, partial checks, heaps.
 - **More options on the scripts that were there.** A backup can be split over several files, encrypted, copy-only and verified. A permission can be given on columns, a schema, the database or the server. Rebuilds can be online, resumable or on one partition, and `CHECKDB`, the shrinks, the logins and the users have their usual variants.
 
+- **The forms start from the current settings.** Name a file, a login, an audit, an availability group, an Agent job or a server option, and the fields hold what the server has, marked "current". What you type is kept, until you choose another object.
+- **Browse shows the disks of the server** when it looks for an existing file or a folder, not those of your computer. A restore also proposes the last backups. When the account may not list the disks, your own computer is still there.
+
 ### Fixed
 
+- **Browse starts from the path that is typed**, and the end of a long path, the file name, stays in view.
 - **A log backup no longer overwrites the previous one.** The script used `INIT`: run twice on the same file, it erased the first log backup and broke the restore chain. It is now added to the file, and the proposed name holds the date and time. If you kept a script written by an earlier version, replace `INIT` with `NOINIT`.
 - **"Restore with file moves" moves every file of the backup**, not only the data and log files you name.
 - **"Script CREATE DATABASE" keeps the filegroups and the options**, and "Attach" takes the secondary files.
