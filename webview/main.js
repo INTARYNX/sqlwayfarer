@@ -37,6 +37,7 @@ class MessageHandler {
                 if (message.success && window.managementManager) window.managementManager.reset();
                 if (message.success && window.agentManager) window.agentManager.reset();
                 if (message.success && window.dataBrowserManager) window.dataBrowserManager.reset();
+                if (message.success && window.tableDesigner) window.tableDesigner.reset();
                 if (this.connectionStatus.onConnectionStatus(message)) {
                     // Land directly on Query after every successful connection -
                     // Explorer (and its indexing) is opt-in, see TabManager.
@@ -403,23 +404,29 @@ class MessageHandler {
                 break;
 
             case 'dataBrowserScriptOpened':
+                if (window.tableDesigner && window.tableDesigner.onScriptOpened(message)) break;
                 if (window.dataBrowserManager) window.dataBrowserManager.onScriptOpened(message);
                 break;
 
             case 'dataBrowserError':
+                if (/^designer/.test(message.action)) { if (window.tableDesigner) window.tableDesigner.onError(message); break; }
                 if (window.dataBrowserManager) window.dataBrowserManager.onError(message);
                 break;
 
             case 'dataBrowserDesignerTable':
-                if (window.dataBrowserManager) window.dataBrowserManager.onDesignerTable(message);
+                if (window.tableDesigner) window.tableDesigner.onTable(message);
                 break;
 
             case 'dataBrowserDesignerColumns':
-                if (window.dataBrowserManager) window.dataBrowserManager.onDesignerColumns(message);
+                if (window.tableDesigner) window.tableDesigner.onColumns(message);
+                break;
+
+            case 'dataBrowserDesignerCollations':
+                if (window.tableDesigner) window.tableDesigner.onCollations(message);
                 break;
 
             case 'dataBrowserDesignerPreview':
-                if (window.dataBrowserManager) window.dataBrowserManager.onDesignerPreview(message);
+                if (window.tableDesigner) window.tableDesigner.onPreview(message);
                 break;
 
             case 'dataBrowserImportReady':
@@ -729,6 +736,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const agentManager = new AgentManager();
     const exportQueue = new ExportQueue();
     const dataBrowserManager = new DataBrowserManager();
+    const tableDesigner = new TableDesigner();
 
     const messageHandler = new MessageHandler(
         connectionStatus,
@@ -760,6 +768,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.agentManager = agentManager;
     window.exportQueue = exportQueue;
     window.dataBrowserManager = dataBrowserManager;
+    window.tableDesigner = tableDesigner;
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;

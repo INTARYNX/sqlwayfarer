@@ -365,18 +365,18 @@ suite('e2e: the Data Browser tab', function () {
 		check(await p.isChecked('#dbDesignerColumns tr:first-child .db-des-pk'), 'it is the primary key');
 		check(await p.isDisabled('#dbDesignerColumns tr:first-child .db-des-null'), 'a primary key is NOT NULL');
 
-		// Validation errors from the extension are shown in the dialog.
-		await clearSent(p);
-		await p.click('#dbDesignerGenerate');
+		// An empty name is not an error yet; another mistake is said over the script.
 		const failedReq = await waitSent(p, 'dataBrowserDesignerScript');
-		check(failedReq.mode === 'create' && failedReq.design.name === '', 'the empty name is sent for validation');
+		check(failedReq.mode === 'create' && failedReq.design.name === '', 'the form is sent as soon as it opens');
 		await post(p, { command: 'dataBrowserError', action: 'designerScript', requestId: failedReq.requestId, message: 'Table name is required.' });
-		await p.waitForSelector('#dbDesignerError:not([hidden])');
-		check((await p.textContent('#dbDesignerError')).includes('Table name is required'), 'the validation error is shown');
-		check(await p.isDisabled('#dbDesignerGenerate') === false, 'Generate is enabled again after the error');
-
+		await p.waitForFunction(() => document.getElementById('dbDesignerState').textContent.includes('Name the table'));
+		check(await p.locator('#dbDesignerError').isHidden() && await p.isDisabled('#dbDesignerOpenQuery'), 'a form without a name asks for it');
+		await clearSent(p);
 		await p.fill('#dbDesignerName', 'Orders');
-		check(await p.locator('#dbDesignerError').isHidden(), 'editing clears the error');
+		const badReq = await waitSent(p, 'dataBrowserDesignerScript');
+		await post(p, { command: 'dataBrowserError', action: 'designerScript', requestId: badReq.requestId, message: '[Id] has an invalid type.' });
+		await p.waitForSelector('#dbDesignerError:not([hidden])');
+		check((await p.textContent('#dbDesignerError')).includes('invalid type') && await p.isDisabled('#dbDesignerOpenQuery'), 'a mistake is shown, and nothing can be opened');
 
 		// Columns: add CustomerId (NOT NULL) and Code nvarchar(20).
 		await p.click('#dbDesignerAddColumn');
@@ -390,10 +390,11 @@ suite('e2e: the Data Browser tab', function () {
 
 		// Index on two columns (composite), in the order they are added.
 		await p.click('#dbDesignerAddIndex');
-		const indexItem = p.locator('#dbDesignerIndexes .db-designer-item').first();
+		check((await p.locator('#dbDesignerIndexes .designer-primary').textContent()).includes('(Id)'), 'the primary key is the first of the keys and indexes');
+		const indexItem = p.locator('#dbDesignerIndexes .db-designer-item').last();
 		await indexItem.locator('.db-des-addcol').selectOption({ label: 'CustomerId' });
-		await p.locator('#dbDesignerIndexes .db-designer-item').first().locator('.db-des-addcol').selectOption({ label: 'Code' });
-		const indexChips = await p.locator('#dbDesignerIndexes .db-designer-item').first().locator('.db-des-chip').allTextContents();
+		await p.locator('#dbDesignerIndexes .db-designer-item').last().locator('.db-des-addcol').selectOption({ label: 'Code' });
+		const indexChips = await p.locator('#dbDesignerIndexes .db-designer-item').last().locator('.db-des-chip').allTextContents();
 		check(indexChips.length === 2 && indexChips[0].includes('CustomerId') && indexChips[1].includes('Code'), 'the composite index keeps both columns in order');
 
 		// Foreign key: local CustomerId -> dbo.Parent(Id), columns loaded on demand.
@@ -411,18 +412,48 @@ suite('e2e: the Data Browser tab', function () {
 		await p.locator('#dbDesignerForeignKeys .db-designer-item').first().locator('.db-des-fk-addref').selectOption({ label: 'Id (int)' });
 		await p.locator('#dbDesignerForeignKeys .db-designer-item').first().locator('.db-des-fk-ondelete').selectOption('CASCADE');
 
-		// Generate SQL: only the script is requested; Run is not offered.
+		// The index: descending, with included columns, a filter and its storage.
+		const indexForm = p.locator('#dbDesignerIndexes .db-designer-item').last();
+		await indexForm.locator('.designer-chip-order').last().click();
+		await indexForm.locator('.designer-chip-move').click();
+		await indexForm.locator('.designer-include').selectOption({ label: 'Id' });
+		await indexForm.locator('.db-des-index-kind').selectOption('unique');
+		await indexForm.locator('.designer-filter').fill('[CustomerId] > 0');
+		await indexForm.locator('.designer-fill').fill('80');
+		await indexForm.locator('.designer-compression').selectOption('PAGE');
+
+		// The line under a column, and a computed column.
+		await p.click('#dbDesignerColumns tr:nth-child(3) .db-des-more');
+		await p.fill('#dbDesignerColumns .designer-details [data-field=description]', 'The code');
 		await clearSent(p);
-		await p.click('#dbDesignerGenerate');
+		await p.focus('#dbDesignerColumns .designer-details [data-field=collation]');
+		const collationsReq = await waitSent(p, 'dataBrowserDesignerCollations');
+		await post(p, { command: 'dataBrowserDesignerCollations', requestId: collationsReq.requestId, collations: ['French_CI_AS'] });
+		await p.waitForFunction(() => document.querySelectorAll('#dbDesignerCollations option').length === 1);
+		await p.fill('#dbDesignerColumns .designer-details [data-field=collation]', 'French_CI_AS');
+		await p.click('#dbDesignerColumns tr:nth-child(3) .db-des-more');
+		check(await p.locator('#dbDesignerColumns .designer-details').count() === 0 && (await p.getAttribute('#dbDesignerColumns tr:nth-child(3) .db-des-more', 'title')).includes('collation French_CI_AS'), 'a closed line says what it holds');
+		await p.click('#dbDesignerAddColumn');
+		await p.fill('#dbDesignerColumns tr:nth-child(4) .db-des-name', 'Upper');
+		await p.selectOption('#dbDesignerColumns tr:nth-child(4) .db-des-type', '(computed)');
+		check(await p.isDisabled('#dbDesignerColumns tr:nth-child(4) .db-des-args'), 'a computed column has no size');
+
+		// The script follows the form; only the answer to the last question is shown.
+		await clearSent(p);
+		await p.fill('#dbDesignerColumns tr:nth-child(4) .db-des-default', 'UPPER([Code])');
 		const createReq = await waitSent(p, 'dataBrowserDesignerScript');
 		const createDesign = createReq.design;
 		check(createReq.database === 'Demo' && createReq.mode === 'create', 'the create script is requested for the current database');
 		check(createDesign.schema === 'dbo' && createDesign.name === 'Orders', 'the table schema and name are sent');
-		check(createDesign.columns.length === 3, 'three columns are sent');
+		check(createDesign.columns.length === 4, 'four columns are sent');
+		check(createDesign.columns[2].description === 'The code' && createDesign.columns[2].collation === 'French_CI_AS', 'the details of a column are sent');
+		check(createDesign.columns[3].computed === true && createDesign.columns[3].expression === 'UPPER([Code])', 'the computed column is sent with its expression');
+		check(JSON.stringify(createDesign.primaryKey.keys) === '[{"name":"Id","descending":false}]' && createDesign.primaryKey.clustered === true, 'the primary key is sent with its order and its kind');
 		check(createDesign.columns[0].name === 'Id' && createDesign.columns[0].type === 'int' && createDesign.columns[0].identity === true && createDesign.columns[0].primaryKey === true && createDesign.columns[0].nullable === false, 'the identity primary key is sent');
 		check(createDesign.columns[1].name === 'CustomerId' && createDesign.columns[1].nullable === false, 'CustomerId is NOT NULL');
 		check(createDesign.columns[2].name === 'Code' && createDesign.columns[2].type === 'nvarchar' && createDesign.columns[2].args === '20' && createDesign.columns[2].nullable === true, 'Code is nvarchar(20), nullable');
-		check(createDesign.indexes.length === 1 && createDesign.indexes[0].columns.join(',') === 'CustomerId,Code' && createDesign.indexes[0].unique === false, 'the composite index is sent');
+		const sentIndex = createDesign.indexes[0];
+		check(createDesign.indexes.length === 1 && sentIndex.keys.map(key => key.name + (key.descending ? ' DESC' : '')).join(',') === 'Code DESC,CustomerId' && sentIndex.unique === true && sentIndex.included.join() === 'Id' && sentIndex.filter === '[CustomerId] > 0' && sentIndex.fillFactor === '80' && sentIndex.compression === 'PAGE', 'the index is sent with everything in it: ' + JSON.stringify(sentIndex));
 		check(createDesign.foreignKeys.length === 1 && createDesign.foreignKeys[0].columns.join(',') === 'CustomerId' && createDesign.foreignKeys[0].refSchema === 'dbo' && createDesign.foreignKeys[0].refTable === 'Parent' && createDesign.foreignKeys[0].refColumns.join(',') === 'Id' && createDesign.foreignKeys[0].onDelete === 'CASCADE', 'the foreign key is sent');
 
 		const createScript = "-- SQL Wayfarer: new table dbo.Orders\n-- Database: Demo   Generated: 2026-12-18 10:00:00 UTC\n-- 3 statement(s)\n\nCREATE TABLE [dbo].[Orders] (\n    [Id] int IDENTITY(1,1) NOT NULL,\n    [CustomerId] int NOT NULL,\n    [Code] nvarchar(20) NULL,\n    CONSTRAINT [PK_Orders] PRIMARY KEY ([Id])\n);\n";
@@ -430,23 +461,20 @@ suite('e2e: the Data Browser tab', function () {
 			command: 'dataBrowserDesignerPreview', requestId: createReq.requestId, database: 'Demo', mode: 'create',
 			schema: 'dbo', name: 'Orders', script: createScript, steps: 3
 		});
-		await p.waitForSelector('#dbPreviewModal:not([hidden])');
-		check((await p.textContent('#dbPreviewTitle')) === 'SQL generated for new table dbo.Orders', 'the preview names the new table');
-		check((await p.textContent('#dbPreviewSql')).includes('CREATE TABLE [dbo].[Orders]'), 'the preview shows the CREATE TABLE script');
-		check((await p.textContent('#dbPreviewSummary')).includes('Only the SQL script is generated'), 'the preview says nothing runs');
-		check(await p.locator('#dbPreviewRun').count() === 0, 'there is no Run button for a schema script');
-		check((await p.textContent('#dbPreviewCancel')) === 'Close', 'the cancel button reads Close');
-		check(await p.locator('#dbDesignerModal').isVisible(), 'the designer stays behind the preview');
+		await p.waitForFunction(() => document.getElementById('dbDesignerState').textContent.startsWith('3 statements'));
+		check((await p.textContent('#dbDesignerSql')).includes('CREATE TABLE [dbo].[Orders]'), 'the script is beside the form');
+		check((await p.textContent('#dbDesignerState')).includes('Nothing is run from here'), 'the dialog says nothing runs');
+		await post(p, { command: 'dataBrowserDesignerPreview', requestId: createReq.requestId - 1, database: 'Demo', mode: 'create', schema: 'dbo', name: 'Orders', script: 'AN OLDER ONE', steps: 1 });
+		await p.waitForTimeout(80);
+		check(!(await p.textContent('#dbDesignerSql')).includes('AN OLDER ONE'), 'an answer that comes late is left out');
 
 		// Open the script in a query tab: the design is posted again, nothing runs.
 		await clearSent(p);
-		await p.click('#dbPreviewOpenQuery');
+		await p.click('#dbDesignerOpenQuery');
 		const createOpenReq = await waitSent(p, 'dataBrowserDesignerOpenQuery');
 		check(createOpenReq.mode === 'create' && createOpenReq.design.name === 'Orders' && createOpenReq.database === 'Demo', 'Open in query posts the design');
 		await post(p, { command: 'dataBrowserScriptOpened', requestId: createOpenReq.requestId, database: 'Demo', schema: 'dbo', name: 'Orders' });
-		await p.waitForFunction(() => document.getElementById('dbStatus').textContent.includes('opened in a new query tab'));
-		check(await p.locator('#dbPreviewModal').isHidden(), 'the preview closes when the query tab opens');
-		check(await p.locator('#dbDesignerModal').isHidden(), 'the designer closes when the query tab opens');
+		await p.waitForSelector('#dbDesignerModal', { state: 'hidden' });
 
 		// Alter an existing table: load its definition, edit columns and indexes.
 		await clearSent(p);
@@ -462,6 +490,7 @@ suite('e2e: the Data Browser tab', function () {
 		await clearSent(p);
 		await p.click('#dbDesignTable');
 		const designOpen = await waitSent(p, 'dataBrowserDesignerOpen');
+		check((await p.textContent('#dbDesignerLoading')).includes('Reading the table'), 'the dialog waits for the table');
 		check(designOpen.database === 'Demo' && designOpen.schema === 'dbo' && designOpen.name === 'People', 'opening the designer posts the table');
 		await post(p, {
 			command: 'dataBrowserDesignerTable', requestId: designOpen.requestId, database: 'Demo',
@@ -477,7 +506,7 @@ suite('e2e: the Data Browser tab', function () {
 				foreignKeys: []
 			}
 		});
-		await p.waitForSelector('#dbDesignerModal:not([hidden])');
+		await p.waitForSelector('#dbDesignerWork:not([hidden])');
 		check((await p.textContent('#dbDesignerTitle')) === 'Design dbo.People', 'the designer names the altered table');
 		check(await p.isDisabled('#dbDesignerSchema') && await p.isDisabled('#dbDesignerName'), 'schema and table name are fixed when altering');
 		check(await p.locator('#dbDesignerColumns tr').count() === 3, 'the existing columns are shown');
@@ -509,11 +538,10 @@ suite('e2e: the Data Browser tab', function () {
 
 		// New index on FullName + CreatedAt.
 		await p.click('#dbDesignerAddIndex');
-		await p.locator('#dbDesignerIndexes .db-designer-item:not(.db-designer-existing) .db-des-addcol').selectOption({ label: 'FullName' });
-		await p.locator('#dbDesignerIndexes .db-designer-item:not(.db-designer-existing) .db-des-addcol').selectOption({ label: 'CreatedAt' });
-
+		await p.locator('#dbDesignerIndexes .db-designer-item:not(.db-designer-existing):not(.designer-primary) .db-des-addcol').selectOption({ label: 'FullName' });
+		await p.waitForTimeout(350);
 		await clearSent(p);
-		await p.click('#dbDesignerGenerate');
+		await p.locator('#dbDesignerIndexes .db-designer-item:not(.db-designer-existing):not(.designer-primary) .db-des-addcol').selectOption({ label: 'CreatedAt' });
 		const alterReq = await waitSent(p, 'dataBrowserDesignerScript');
 		const alterDesign = alterReq.design;
 		check(alterReq.mode === 'alter' && alterReq.database === 'Demo', 'the alter script is requested');
@@ -524,21 +552,45 @@ suite('e2e: the Data Browser tab', function () {
 		const createdAt = alterDesign.columns.find(col => col.originalName === null);
 		check(createdAt && createdAt.name === 'CreatedAt' && createdAt.type === 'datetime2' && createdAt.args === '7' && createdAt.nullable === false && createdAt.default === 'GETDATE()', 'the new column is sent without an original name');
 		check(Array.isArray(alterDesign.dropIndexes) && alterDesign.dropIndexes.join(',') === 'IX_People_Name', 'the dropped index is sent');
-		check(alterDesign.indexes.length === 1 && alterDesign.indexes[0].columns.join(',') === 'FullName,CreatedAt', 'the new index uses the final column names');
+		check(alterDesign.indexes.length === 1 && alterDesign.indexes[0].keys.map(key => key.name).join(',') === 'FullName,CreatedAt', 'the new index uses the final column names');
 		check(alterDesign.columns.every(col => col.originalName !== undefined), 'every column carries its original name or null');
 
 		await post(p, {
 			command: 'dataBrowserDesignerPreview', requestId: alterReq.requestId, database: 'Demo', mode: 'alter',
 			schema: 'dbo', name: 'People', script: '-- SQL Wayfarer: alter table dbo.People\nALTER TABLE [dbo].[People] ADD [CreatedAt] datetime2(7) NOT NULL DEFAULT (GETDATE());\n', steps: 1
 		});
-		await p.waitForSelector('#dbPreviewModal:not([hidden])');
-		check((await p.textContent('#dbPreviewTitle')) === 'SQL generated for dbo.People', 'the alter preview names the table');
-		check(await p.locator('#dbPreviewRun').count() === 0, 'the alter preview offers no Run button');
-		await p.click('#dbPreviewClose');
-		check(await p.locator('#dbPreviewModal').isHidden(), 'closing the preview goes back to the designer');
-		check(await p.locator('#dbDesignerModal').isVisible(), 'the designer is still open');
+		await p.waitForFunction(() => document.getElementById('dbDesignerState').textContent.startsWith('1 statement,'));
+
+		// An existing index is changed in place: it goes with its name, the others do not.
+		await p.locator('#dbDesignerIndexes .db-designer-existing .db-des-drop').click();
+		await p.locator('#dbDesignerIndexes .db-designer-existing .db-des-edit').click();
+		await clearSent(p);
+		await p.locator('#dbDesignerIndexes .db-designer-existing .db-des-index-clustered').check();
+		const editReq = await waitSent(p, 'dataBrowserDesignerScript');
+		check(editReq.design.dropIndexes.length === 0 && editReq.design.indexes.length === 2 && editReq.design.indexes[0].originalName === 'IX_People_Name' && editReq.design.indexes[0].clustered === true && editReq.design.indexes[0].keys[0].name === 'FullName', 'the changed index is sent with the name it has');
+
+		// Closing with changes asks first.
+		await p.keyboard.press('Escape');
+		check(await p.locator('#dbDesignerModal').isVisible() && await p.locator('#dbDesignerLeave').isVisible(), 'closing with changes asks');
+		await p.click('#dbDesignerLeaveKeep');
+		check(await p.locator('#dbDesignerLeave').isHidden() && await p.locator('#dbDesignerModal').isVisible(), 'the form is kept');
 		await p.click('#dbDesignerCancel');
-		check(await p.locator('#dbDesignerModal').isHidden(), 'closing the designer hides it');
+		await p.click('#dbDesignerLeaveDiscard');
+		check(await p.locator('#dbDesignerModal').isHidden(), 'discarding the changes closes the dialog');
+
+		// From the tree: design a table, or make one. An unreadable table says why.
+		await clearSent(p);
+		await p.click('#instanceTree .instance-row[data-name="dbo.Parent"]', { button: 'right' });
+		await p.getByText('Design…', { exact: true }).click();
+		const treeOpen = await waitSent(p, 'dataBrowserDesignerOpen');
+		check(treeOpen.schema === 'dbo' && treeOpen.name === 'Parent' && treeOpen.database === 'Demo', 'the tree opens the designer on its table');
+		await post(p, { command: 'dataBrowserError', action: 'designerLoad', requestId: treeOpen.requestId, message: 'No permission.' });
+		await p.waitForFunction(() => document.getElementById('dbDesignerLoading').textContent === 'No permission.');
+		await p.click('#dbDesignerClose');
+		check(await p.locator('#dbDesignerModal').isHidden(), 'nothing to keep: it closes at once');
+		await p.click('#instanceTree .instance-row[data-kind="db"]', { button: 'right' });
+		await p.getByText('New table…', { exact: true }).click();
+		check((await p.textContent('#dbDesignerTitle')) === 'New table' && (await p.textContent('#dbDesignerDatabase')) === 'Demo', 'the tree starts a new table in its database');
 
 		assert.deepStrictEqual(p.errors, []);
 		check.done();

@@ -17,21 +17,6 @@ function dbEscape(value) {
 
 const DB_STRING_TYPES = new Set(['char', 'varchar', 'nchar', 'nvarchar', 'text', 'ntext', 'sysname']);
 
-// Table designer choices. They mirror database/tableDesigner.js; the
-// extension validates the design once more before it writes the script.
-const DB_DESIGNER_TYPES = [
-    'bigint', 'int', 'smallint', 'tinyint', 'bit', 'decimal', 'numeric', 'money', 'smallmoney',
-    'float', 'real', 'date', 'time', 'datetime', 'datetime2', 'smalldatetime', 'datetimeoffset',
-    'char', 'varchar', 'nchar', 'nvarchar', 'text', 'ntext', 'binary', 'varbinary', 'image',
-    'uniqueidentifier', 'xml'
-];
-const DB_DESIGNER_TYPE_DEFAULTS = {
-    char: '10', varchar: '50', nchar: '10', nvarchar: '50', binary: '16', varbinary: '50',
-    decimal: '18,2', numeric: '18,2', time: '7', datetime2: '7', datetimeoffset: '7'
-};
-const DB_DESIGNER_INTEGER_TYPES = new Set(['bigint', 'int', 'smallint', 'tinyint']);
-const DB_DESIGNER_ACTIONS = ['NO ACTION', 'CASCADE', 'SET NULL', 'SET DEFAULT'];
-
 // === Input masks ============================================================
 // A cell is kept to the shape its SQL type accepts while it is typed: digits
 // for an integer, yyyy-mm-dd for a date, 0x hex for binary. The mask guides
@@ -314,23 +299,6 @@ class DataBrowserManager {
             previewOpenQuery: byId('dbPreviewOpenQuery'),
             previewCancel: byId('dbPreviewCancel'),
             previewClose: byId('dbPreviewClose'),
-            designerModal: byId('dbDesignerModal'),
-            designerTitle: byId('dbDesignerTitle'),
-            designerSchema: byId('dbDesignerSchema'),
-            designerName: byId('dbDesignerName'),
-            designerModeLabel: byId('dbDesignerModeLabel'),
-            designerColumns: byId('dbDesignerColumns'),
-            designerAddColumn: byId('dbDesignerAddColumn'),
-            designerIndexes: byId('dbDesignerIndexes'),
-            designerAddIndex: byId('dbDesignerAddIndex'),
-            designerForeignKeys: byId('dbDesignerForeignKeys'),
-            designerAddFk: byId('dbDesignerAddFk'),
-            designerChecks: byId('dbDesignerChecks'),
-            designerAddCheck: byId('dbDesignerAddCheck'),
-            designerError: byId('dbDesignerError'),
-            designerCancel: byId('dbDesignerCancel'),
-            designerGenerate: byId('dbDesignerGenerate'),
-            designerClose: byId('dbDesignerClose'),
             importModal: byId('dbImportModal'),
             importTitle: byId('dbImportTitle'),
             importDelimiter: byId('dbImportDelimiter'),
@@ -363,14 +331,9 @@ class DataBrowserManager {
         this.editor = null;           // { input, rowId, colIndex, column }
         this.requestSeq = 0;
         this.pendingRequest = null;   // { kind, requestId, statusAfter? }
-        this.preview = null;          // { script, steps, summary } or { kind: 'designer', script, steps, mode, ... }
+        this.preview = null;          // { script, steps, summary }
         this.previewPayload = null;   // changes (or design) the preview was built from
         this.previewErrorText = '';
-        this.designer = null;         // table designer form state
-        this.designerLoadRequest = null;
-        this.designerRowKey = 1;
-        this.designerColumnRequests = new Map(); // requestId -> 'schema.table' of a referenced table
-        this.designerPendingKeys = new Set();
         this.importState = null;      // CSV/TXT import dialog: { database, schema, name, fileName, delimiter, hasHeader, headers, columnCount, rowCount, sample, mapping, error }
         this.searchTimer = null;
         this.statusTimer = null;
@@ -430,8 +393,8 @@ class DataBrowserManager {
     // === Event wiring =======================================================
 
     initEventListeners() {
-        this.el.newTable.addEventListener('click', () => this.openDesignerNew());
-        this.el.designTable.addEventListener('click', () => this.openDesignerExisting());
+        this.el.newTable.addEventListener('click', () => window.tableDesigner.openNew());
+        this.el.designTable.addEventListener('click', () => { if (this.table) window.tableDesigner.openTable(this.table.database || appState.currentDatabase, this.table.schema, this.table.name); });
         this.el.importCsv.addEventListener('click', () => this.pickImportFile());
 
         this.el.searchInput.addEventListener('input', () => this.onSearchInput());
@@ -467,27 +430,7 @@ class DataBrowserManager {
             if (event.key !== 'Escape') return;
             // A run or an opening request is not cancelled by closing the dialog.
             if (this.preview) { this.closePreview(); return; }
-            if (this.importState) { this.closeImport(); return; }
-            if (this.designer) this.closeDesigner();
-        });
-
-        // Designer dialog.
-        this.el.designerClose.addEventListener('click', () => this.closeDesigner());
-        this.el.designerCancel.addEventListener('click', () => this.closeDesigner());
-        this.el.designerGenerate.addEventListener('click', () => this.requestDesignerScript());
-        this.el.designerAddColumn.addEventListener('click', () => this.addDesignerColumn());
-        this.el.designerAddIndex.addEventListener('click', () => this.addDesignerIndex());
-        this.el.designerAddFk.addEventListener('click', () => this.addDesignerForeignKey());
-        this.el.designerAddCheck.addEventListener('click', () => this.addDesignerCheck());
-        this.el.designerSchema.addEventListener('input', () => {
-            if (!this.designer) return;
-            this.designer.schema = this.el.designerSchema.value;
-            this.clearDesignerError();
-        });
-        this.el.designerName.addEventListener('input', () => {
-            if (!this.designer) return;
-            this.designer.name = this.el.designerName.value;
-            this.clearDesignerError();
+            if (this.importState) this.closeImport();
         });
 
         // Import dialog.
@@ -664,7 +607,6 @@ class DataBrowserManager {
 
     onDatabaseChanged() {
         if (this.editor) this.commitEdit();
-        this.discardDesigner();
         this.discardImport();
         // Staged changes are not thrown away by picking another database: the
         // table stays, and everything it posts names its own database.
@@ -697,7 +639,6 @@ class DataBrowserManager {
 
     reset() {
         this.closeTable();
-        this.discardDesigner();
         this.setStatus('', '');
     }
 
@@ -709,7 +650,6 @@ class DataBrowserManager {
         const pendingCount = this.pendingCount();
         const busyKind = this.pendingRequest ? this.pendingRequest.kind : null;
         const working = this.tableLoading || busyKind === 'open' || busyKind === 'page' || busyKind === 'preview' || busyKind === 'script'
-            || busyKind === 'designerPreview' || busyKind === 'designerScript'
             || busyKind === 'importPick' || busyKind === 'importOptions' || busyKind === 'importScript' || busyKind === 'importOpen';
 
         this.el.tableTitle.textContent = meta ? `${meta.schema}.${meta.name}` : 'Pick a table or a view';
@@ -1344,13 +1284,7 @@ class DataBrowserManager {
         const visible = !!this.preview;
         this.el.previewModal.hidden = !visible;
         if (!visible) return;
-        if (this.preview.kind === 'designer') {
-            const target = `${this.preview.schema}.${this.preview.name}`;
-            this.el.previewTitle.textContent = this.preview.mode === 'create'
-                ? `SQL generated for new table ${target}`
-                : `SQL generated for ${target}`;
-            this.el.previewSummary.textContent = `${this.preview.steps} statement(s) in ${this.preview.database}. Only the SQL script is generated: nothing runs. Copy it or open it in a query tab.`;
-        } else if (this.preview.kind === 'import') {
+        if (this.preview.kind === 'import') {
             const target = `${this.preview.schema}.${this.preview.name}`;
             const summary = this.preview.summary || { updates: 0, inserts: 0, deletes: 0 };
             this.el.previewTitle.textContent = `SQL generated from ${this.preview.fileName || 'the file'}`;
@@ -1367,7 +1301,7 @@ class DataBrowserManager {
         this.el.previewError.hidden = !this.previewErrorText;
         this.el.previewError.textContent = this.previewErrorText || '';
         const busyKind = this.pendingRequest ? this.pendingRequest.kind : null;
-        const busy = busyKind === 'script' || busyKind === 'designerScript' || busyKind === 'importOpen';
+        const busy = busyKind === 'script' || busyKind === 'importOpen';
         this.el.previewCancel.textContent = 'Close';
         this.el.previewCancel.disabled = busy;
         this.el.previewClose.disabled = busy;
@@ -1379,7 +1313,7 @@ class DataBrowserManager {
     }
 
     closePreview() {
-        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'designerScript' || this.pendingRequest.kind === 'importOpen')) return;
+        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'importOpen')) return;
         this.preview = null;
         this.previewPayload = null;
         this.previewErrorText = '';
@@ -1389,24 +1323,7 @@ class DataBrowserManager {
 
     openPreviewInQuery() {
         if (!this.preview || !this.previewPayload) return;
-        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'designerScript' || this.pendingRequest.kind === 'importOpen')) return;
-        if (this.preview.kind === 'designer') {
-            if (!this.designer) return;
-            const requestId = ++this.requestSeq;
-            this.pendingRequest = { kind: 'designerScript', requestId };
-            this.previewErrorText = '';
-            this.renderPreview();
-            this.renderDesignerFooter();
-            this.setStatus('Opening the SQL in a query tab…', '');
-            vscode.postMessage({
-                command: 'dataBrowserDesignerOpenQuery',
-                database: this.preview.database,
-                mode: this.preview.mode,
-                design: this.previewPayload,
-                requestId
-            });
-            return;
-        }
+        if (this.pendingRequest && (this.pendingRequest.kind === 'script' || this.pendingRequest.kind === 'importOpen')) return;
         if (this.preview.kind === 'import') {
             const requestId = ++this.requestSeq;
             this.pendingRequest = { kind: 'importOpen', requestId };
@@ -1439,17 +1356,6 @@ class DataBrowserManager {
     }
 
     onScriptOpened(message) {
-        if (this.pendingRequest && this.pendingRequest.kind === 'designerScript' && this.pendingRequest.requestId === message.requestId) {
-            this.pendingRequest = null;
-            this.preview = null;
-            this.previewPayload = null;
-            this.previewErrorText = '';
-            this.el.previewModal.hidden = true;
-            this.discardDesigner();
-            this.renderToolbar();
-            this.setStatus('The SQL was opened in a new query tab: review it and run it there.', 'success');
-            return;
-        }
         if (this.pendingRequest && this.pendingRequest.kind === 'importOpen' && this.pendingRequest.requestId === message.requestId) {
             this.pendingRequest = null;
             this.preview = null;
@@ -1484,7 +1390,7 @@ class DataBrowserManager {
             this.setStatus('This table has no writable column to import into.', 'error');
             return;
         }
-        if (this.designer || this.importState) return;
+        if (this.importState) return;
         if (this.editor) this.commitEdit();
         const requestId = ++this.requestSeq;
         this.pendingRequest = { kind: 'importPick', requestId };
@@ -1750,822 +1656,6 @@ class DataBrowserManager {
         this.renderToolbar();
     }
 
-    // === Table designer: new/alter table, indexes, foreign keys =============
-    // Every action of the designer only generates a SQL script. The script is
-    // shown in the preview dialog with Copy SQL and Open in query tab; there is
-    // no Run button.
-
-    // The referenced tables offered by the foreign key editor come from the
-    // shared side panel's instance tree, which already lists the objects of
-    // the database the designer works on.
-    designerTables(database) {
-        const tree = window.instanceTree;
-        const objects = tree && tree.objects ? tree.objects.get(database) : null;
-        if (!Array.isArray(objects)) return [];
-        return objects
-            .filter(object => object.object_type === 'Table')
-            .map(object => ({ schema: object.schema_name || 'dbo', name: object.object_name }));
-    }
-
-    ensureDesignerTables(database) {
-        const tree = window.instanceTree;
-        if (!tree || !tree.objects) return;
-        if (!Array.isArray(tree.objects.get(database))) tree.refreshDatabase(database);
-    }
-
-    // The instance tree finished reading a database: the foreign key picker
-    // follows when it is the one the designer works on.
-    onInstanceObjects(database) {
-        if (this.designer && this.designer.database === database && this.designer.newForeignKeys.length > 0) {
-            this.renderDesignerForeignKeys();
-        }
-    }
-
-    openDesignerNew() {
-        const database = appState.currentDatabase || null;
-        if (!database) { this.setStatus('Select a database in the toolbar first.', 'error'); return; }
-        if (this.pendingCount() > 0) {
-            this.setStatus('Revert the pending changes before designing a table.', 'error');
-            return;
-        }
-        this.designer = {
-            mode: 'create',
-            database,
-            schema: 'dbo',
-            name: '',
-            original: null,
-            columns: [this.newDesignerColumn({ name: 'Id', type: 'int', args: '', nullable: false, identity: true, primaryKey: true })],
-            existingIndexes: [], dropIndexes: new Set(), newIndexes: [],
-            existingForeignKeys: [], dropForeignKeys: new Set(), newForeignKeys: [],
-            existingChecks: [], dropChecks: new Set(), newChecks: [],
-            targetColumns: new Map(),
-            targetErrors: new Map(),
-            generating: false,
-            error: ''
-        };
-        this.ensureDesignerTables(database);
-        this.renderDesigner();
-        this.el.designerModal.hidden = false;
-        this.el.designerName.focus();
-    }
-
-    openDesignerExisting() {
-        const meta = this.table;
-        if (!meta || meta.type !== 'table') return;
-        const database = meta.database || appState.currentDatabase || null;
-        if (!database) { this.setStatus('Select a database in the toolbar first.', 'error'); return; }
-        if (this.editor) this.commitEdit();
-        if (this.pendingCount() > 0) {
-            this.setStatus('Revert the pending changes before designing the table.', 'error');
-            return;
-        }
-        if (this.designerLoadRequest) return;
-        if (this.pendingRequest && (this.pendingRequest.kind === 'designerPreview' || this.pendingRequest.kind === 'designerScript')) return;
-        const requestId = ++this.requestSeq;
-        this.designerLoadRequest = { requestId };
-        this.setStatus('Reading the table definition…', '');
-        vscode.postMessage({ command: 'dataBrowserDesignerOpen', database, schema: meta.schema, name: meta.name, requestId });
-    }
-
-    onDesignerTable(message) {
-        if (!this.designerLoadRequest || this.designerLoadRequest.requestId !== message.requestId) return;
-        this.designerLoadRequest = null;
-        const original = message.original || {};
-        const pkLower = new Set(((original.primaryKey && original.primaryKey.columns) || []).map(name => String(name).toLowerCase()));
-        this.designer = {
-            mode: 'alter',
-            database: message.database,
-            schema: original.schema,
-            name: original.name,
-            original,
-            columns: (original.columns || []).map(col => this.newDesignerColumn({
-                originalName: col.name,
-                name: col.name,
-                type: col.type,
-                args: col.args || '',
-                nullable: !!col.nullable,
-                identity: !!col.identity,
-                primaryKey: pkLower.has(String(col.name).toLowerCase()),
-                default: col.defaultValue || '',
-                computed: !!col.computed
-            })),
-            existingIndexes: (original.indexes || []).map(ix => ({ name: ix.name, unique: !!ix.unique, columns: [...(ix.columns || [])], isConstraint: !!ix.isConstraint })),
-            dropIndexes: new Set(),
-            newIndexes: [],
-            existingForeignKeys: (original.foreignKeys || []).map(fk => ({
-                name: fk.name,
-                columns: [...(fk.columns || [])],
-                refSchema: fk.refSchema,
-                refTable: fk.refTable,
-                refColumns: [...(fk.refColumns || [])],
-                onDelete: fk.onDelete || 'NO ACTION',
-                onUpdate: fk.onUpdate || 'NO ACTION'
-            })),
-            dropForeignKeys: new Set(),
-            newForeignKeys: [],
-            existingChecks: (original.checks || []).map(check => ({ name: check.name, expression: check.expression || '' })),
-            dropChecks: new Set(),
-            newChecks: [],
-            targetColumns: new Map(),
-            targetErrors: new Map(),
-            generating: false,
-            error: ''
-        };
-        this.ensureDesignerTables(message.database);
-        this.renderDesigner();
-        this.el.designerModal.hidden = false;
-        this.setStatus('', '');
-    }
-
-    newDesignerColumn(overrides = {}) {
-        const column = {
-            key: 'c' + (this.designerRowKey++),
-            originalName: null,
-            name: '',
-            type: 'int',
-            args: '',
-            nullable: true,
-            identity: false,
-            primaryKey: false,
-            default: '',
-            computed: false,
-            ...overrides
-        };
-        if (column.identity || column.primaryKey) column.nullable = false;
-        return column;
-    }
-
-    closeDesigner() {
-        if (!this.designer) return;
-        if (this.pendingRequest && (this.pendingRequest.kind === 'designerPreview' || this.pendingRequest.kind === 'designerScript')) return;
-        this.discardDesigner();
-        this.setStatus('', '');
-    }
-
-    discardDesigner() {
-        this.designer = null;
-        this.designerLoadRequest = null;
-        this.designerPendingKeys.clear();
-        this.designerColumnRequests.clear();
-        if (this.el.designerModal) this.el.designerModal.hidden = true;
-        if (this.el.designerError) {
-            this.el.designerError.hidden = true;
-            this.el.designerError.textContent = '';
-        }
-        if (this.preview && this.preview.kind === 'designer') {
-            this.preview = null;
-            this.previewPayload = null;
-            this.previewErrorText = '';
-            this.el.previewModal.hidden = true;
-        }
-    }
-
-    clearDesignerError() {
-        if (!this.designer) return;
-        if (!this.designer.error) return;
-        this.designer.error = '';
-        this.renderDesignerError();
-    }
-
-    renderDesignerError() {
-        const message = this.designer && this.designer.error ? this.designer.error : '';
-        this.el.designerError.hidden = !message;
-        this.el.designerError.textContent = message;
-    }
-
-    renderDesigner() {
-        const d = this.designer;
-        if (!d) {
-            this.el.designerModal.hidden = true;
-            return;
-        }
-        this.el.designerTitle.textContent = d.mode === 'create' ? 'New table' : `Design ${d.schema}.${d.name}`;
-        this.el.designerSchema.value = d.schema;
-        this.el.designerSchema.disabled = d.mode === 'alter';
-        this.el.designerName.value = d.name;
-        this.el.designerName.disabled = d.mode === 'alter';
-        this.el.designerModeLabel.textContent = d.mode === 'create'
-            ? 'Generates a CREATE TABLE script only; nothing is run.'
-            : 'Generates the ALTER TABLE script only; nothing is run.';
-        this.el.designerModal.hidden = false;
-        this.renderDesignerError();
-        this.renderDesignerColumns();
-        this.renderDesignerIndexes();
-        this.renderDesignerForeignKeys();
-        this.renderDesignerChecks();
-        this.renderDesignerFooter();
-    }
-
-    renderDesignerFooter() {
-        const d = this.designer;
-        if (!d) return;
-        const busyKind = this.pendingRequest ? this.pendingRequest.kind : null;
-        const generating = !!d.generating || busyKind === 'designerPreview' || busyKind === 'designerScript';
-        this.el.designerGenerate.disabled = generating;
-        this.el.designerGenerate.innerHTML = generating
-            ? '<i class="codicon codicon-loading"></i> Generating…'
-            : '<i class="codicon codicon-code"></i> Generate SQL';
-        this.el.designerCancel.disabled = generating;
-        this.el.designerClose.disabled = generating;
-    }
-
-    renderDesignerColumns() {
-        const d = this.designer;
-        if (!d) return;
-        this.el.designerColumns.innerHTML = '';
-        d.columns.forEach(col => {
-            const isComputed = !!col.computed;
-            const isExisting = !!col.originalName;
-            const currentType = String(col.type || 'int');
-            const typeOptions = DB_DESIGNER_TYPES.slice();
-            if (!typeOptions.some(t => t.toLowerCase() === currentType.toLowerCase())) typeOptions.push(currentType);
-            const optionsHtml = typeOptions.map(t => `<option value="${dbEscape(t)}">${dbEscape(t)}</option>`).join('');
-            const tr = document.createElement('tr');
-            tr.dataset.key = col.key;
-            if (isComputed) tr.className = 'db-designer-computed';
-            tr.innerHTML = `
-                <td><input type="text" class="db-des-input db-des-name" placeholder="Column name" spellcheck="false" autocomplete="off"></td>
-                <td><select class="db-des-input db-des-type">${optionsHtml}</select></td>
-                <td><input type="text" class="db-des-input db-des-args" spellcheck="false" autocomplete="off" title="Length, precision/scale, or max"></td>
-                <td class="db-des-center"><input type="checkbox" class="db-des-null"></td>
-                <td class="db-des-center"><input type="checkbox" class="db-des-pk"></td>
-                <td class="db-des-center"><input type="checkbox" class="db-des-identity"></td>
-                <td><input type="text" class="db-des-input db-des-default" placeholder="0, GETDATE(), N'x'" spellcheck="false" autocomplete="off"></td>
-                <td class="db-des-center"><button type="button" class="db-icon-btn db-des-remove" title="Remove this column"><i class="codicon codicon-trash"></i></button></td>`;
-            this.el.designerColumns.appendChild(tr);
-
-            const nameInput = tr.querySelector('.db-des-name');
-            const typeSelect = tr.querySelector('.db-des-type');
-            const argsInput = tr.querySelector('.db-des-args');
-            const nullCheck = tr.querySelector('.db-des-null');
-            const pkCheck = tr.querySelector('.db-des-pk');
-            const identityCheck = tr.querySelector('.db-des-identity');
-            const defaultInput = tr.querySelector('.db-des-default');
-
-            nameInput.value = col.name;
-            const matchedType = [...typeSelect.options].find(option => option.value.toLowerCase() === currentType.toLowerCase());
-            if (matchedType) typeSelect.value = matchedType.value;
-            argsInput.value = col.args == null ? '' : col.args;
-            defaultInput.value = col.default == null ? '' : col.default;
-
-            const syncState = () => {
-                nameInput.disabled = isComputed;
-                nameInput.title = isComputed ? 'Computed columns cannot be altered here; you can drop the column.' : '';
-                const typeLocked = isComputed || (isExisting && col.identity);
-                typeSelect.disabled = typeLocked;
-                argsInput.disabled = typeLocked;
-                typeSelect.title = typeLocked && !isComputed ? 'Identity columns cannot be altered; only their name can change.' : 'Data type';
-                argsInput.placeholder = DB_DESIGNER_TYPE_DEFAULTS[String(col.type || '').toLowerCase()] || '—';
-                nullCheck.checked = !!col.nullable;
-                nullCheck.disabled = isComputed || (isExisting && col.identity) || col.identity || col.primaryKey;
-                nullCheck.title = 'Allow NULL';
-                pkCheck.checked = !!col.primaryKey;
-                pkCheck.disabled = isComputed;
-                pkCheck.title = 'Part of the primary key (columns in list order)';
-                identityCheck.checked = !!col.identity;
-                identityCheck.disabled = isComputed || isExisting;
-                identityCheck.title = isExisting
-                    ? 'Identity cannot be changed on an existing column.'
-                    : 'Auto increment: IDENTITY(1,1), integer types only';
-                defaultInput.disabled = isComputed || col.identity;
-                defaultInput.title = col.identity ? 'An identity column cannot have a default value.' : 'Default value: a SQL expression';
-            };
-            syncState();
-
-            nameInput.addEventListener('input', () => {
-                col.name = nameInput.value;
-                this.clearDesignerError();
-                this.renderDesignerIndexes();
-                this.renderDesignerForeignKeys();
-            });
-            typeSelect.addEventListener('change', () => {
-                col.type = typeSelect.value;
-                col.args = DB_DESIGNER_TYPE_DEFAULTS[col.type.toLowerCase()] || '';
-                argsInput.value = col.args;
-                syncState();
-                this.clearDesignerError();
-            });
-            argsInput.addEventListener('input', () => {
-                col.args = argsInput.value;
-                this.clearDesignerError();
-            });
-            nullCheck.addEventListener('change', () => {
-                col.nullable = nullCheck.checked;
-                this.clearDesignerError();
-            });
-            pkCheck.addEventListener('change', () => {
-                col.primaryKey = pkCheck.checked;
-                if (col.primaryKey) col.nullable = false;
-                syncState();
-                this.clearDesignerError();
-            });
-            identityCheck.addEventListener('change', () => {
-                col.identity = identityCheck.checked;
-                if (col.identity) {
-                    if (!DB_DESIGNER_INTEGER_TYPES.has(String(col.type || '').toLowerCase())) {
-                        col.type = 'int';
-                        col.args = '';
-                        const matched = [...typeSelect.options].find(option => option.value.toLowerCase() === 'int');
-                        if (matched) typeSelect.value = matched.value;
-                        argsInput.value = '';
-                    }
-                    col.nullable = false;
-                    col.default = '';
-                    defaultInput.value = '';
-                    if (!d.columns.some(other => other !== col && other.primaryKey)) col.primaryKey = true;
-                }
-                syncState();
-                this.clearDesignerError();
-            });
-            defaultInput.addEventListener('input', () => {
-                col.default = defaultInput.value;
-                this.clearDesignerError();
-            });
-            tr.querySelector('.db-des-remove').addEventListener('click', () => this.removeDesignerColumn(col.key));
-        });
-    }
-
-    addDesignerColumn() {
-        const d = this.designer;
-        if (!d) return;
-        d.columns.push(this.newDesignerColumn({ name: '', type: 'int', args: '', nullable: true }));
-        this.clearDesignerError();
-        this.renderDesignerColumns();
-        this.renderDesignerIndexes();
-        this.renderDesignerForeignKeys();
-        const rows = this.el.designerColumns.querySelectorAll('tr');
-        const last = rows[rows.length - 1];
-        if (last) {
-            const input = last.querySelector('.db-des-name');
-            if (input) input.focus();
-        }
-    }
-
-    removeDesignerColumn(key) {
-        const d = this.designer;
-        if (!d) return;
-        const index = d.columns.findIndex(col => col.key === key);
-        if (index === -1) return;
-        d.columns.splice(index, 1);
-        for (const ix of d.newIndexes) ix.columns = ix.columns.filter(k => k !== key);
-        for (const fk of d.newForeignKeys) fk.localColumns = fk.localColumns.filter(k => k !== key);
-        this.clearDesignerError();
-        this.renderDesignerColumns();
-        this.renderDesignerIndexes();
-        this.renderDesignerForeignKeys();
-    }
-
-    // === Designer: indexes and foreign keys =================================
-
-    addDesignerIndex() {
-        const d = this.designer;
-        if (!d) return;
-        d.newIndexes.push({ key: 'i' + (this.designerRowKey++), name: '', unique: false, columns: [] });
-        this.clearDesignerError();
-        this.renderDesignerIndexes();
-    }
-
-    addDesignerForeignKey() {
-        const d = this.designer;
-        if (!d) return;
-        d.newForeignKeys.push({
-            key: 'f' + (this.designerRowKey++),
-            name: '',
-            localColumns: [],
-            refSchema: '',
-            refTable: '',
-            refColumns: [],
-            onDelete: 'NO ACTION',
-            onUpdate: 'NO ACTION'
-        });
-        this.clearDesignerError();
-        this.renderDesignerForeignKeys();
-    }
-
-    renderDesignerIndexes() {
-        const d = this.designer;
-        if (!d) return;
-        const container = this.el.designerIndexes;
-        container.innerHTML = '';
-        if (d.existingIndexes.length === 0 && d.newIndexes.length === 0) {
-            container.innerHTML = '<p class="db-designer-empty">No indexes yet. Add one to index one or several columns.</p>';
-        }
-        for (const ix of d.existingIndexes) {
-            const dropped = d.dropIndexes.has(ix.name);
-            const item = document.createElement('div');
-            item.className = 'db-designer-item db-designer-existing' + (dropped ? ' db-designer-dropping' : '');
-            item.innerHTML = `
-                <div class="db-designer-item-head">
-                    <span class="db-designer-item-name">${dbEscape(ix.name)}</span>
-                    ${ix.unique ? '<span class="db-designer-badge">unique</span>' : ''}
-                    ${ix.isConstraint ? '<span class="db-designer-badge">constraint</span>' : ''}
-                    <span class="db-designer-item-cols">(${ix.columns.map(dbEscape).join(', ')})</span>
-                    <span class="db-designer-item-grow"></span>
-                    <button type="button" class="db-btn db-des-drop">${dropped ? 'Undo drop' : 'Drop'}</button>
-                </div>`;
-            item.querySelector('.db-des-drop').addEventListener('click', () => {
-                if (dropped) d.dropIndexes.delete(ix.name);
-                else d.dropIndexes.add(ix.name);
-                this.clearDesignerError();
-                this.renderDesignerIndexes();
-            });
-            container.appendChild(item);
-        }
-        for (const ix of d.newIndexes) {
-            const chosen = ix.columns.map(key => d.columns.find(col => col.key === key)).filter(Boolean);
-            const available = d.columns.filter(col => col.name.trim() && !ix.columns.includes(col.key));
-            const chips = chosen.length > 0
-                ? chosen.map(col => `<span class="db-des-chip">${dbEscape(col.name.trim() || '(unnamed)')}<button type="button" class="db-des-chip-remove" data-col-key="${dbEscape(col.key)}" title="Remove this column">×</button></span>`).join('')
-                : '<span class="db-designer-empty-inline">No column yet</span>';
-            const item = document.createElement('div');
-            item.className = 'db-designer-item';
-            item.dataset.key = ix.key;
-            item.innerHTML = `
-                <div class="db-designer-item-head">
-                    <input type="text" class="db-des-input db-des-index-name" placeholder="Index name (auto if empty)" spellcheck="false" autocomplete="off">
-                    <label class="db-des-check"><input type="checkbox" class="db-des-index-unique"> Unique</label>
-                    <span class="db-designer-item-cols">${chips}</span>
-                    <select class="db-des-input db-des-addcol" title="Add a column to the index; add several for a composite index">
-                        <option value="">+ Add column…</option>
-                        ${available.map(col => `<option value="${dbEscape(col.key)}">${dbEscape(col.name.trim())}</option>`).join('')}
-                    </select>
-                    <span class="db-designer-item-grow"></span>
-                    <button type="button" class="db-icon-btn db-des-item-remove" title="Remove this index"><i class="codicon codicon-trash"></i></button>
-                </div>`;
-            container.appendChild(item);
-            const nameInput = item.querySelector('.db-des-index-name');
-            const uniqueCheck = item.querySelector('.db-des-index-unique');
-            nameInput.value = ix.name;
-            uniqueCheck.checked = !!ix.unique;
-            nameInput.addEventListener('input', () => { ix.name = nameInput.value; this.clearDesignerError(); });
-            uniqueCheck.addEventListener('change', () => { ix.unique = uniqueCheck.checked; this.clearDesignerError(); });
-            item.querySelectorAll('.db-des-chip-remove').forEach(button => {
-                button.addEventListener('click', () => {
-                    ix.columns = ix.columns.filter(key => key !== button.dataset.colKey);
-                    this.clearDesignerError();
-                    this.renderDesignerIndexes();
-                });
-            });
-            const addSelect = item.querySelector('.db-des-addcol');
-            addSelect.addEventListener('change', () => {
-                if (!addSelect.value) return;
-                if (!ix.columns.includes(addSelect.value)) ix.columns.push(addSelect.value);
-                this.clearDesignerError();
-                this.renderDesignerIndexes();
-            });
-            item.querySelector('.db-des-item-remove').addEventListener('click', () => {
-                d.newIndexes = d.newIndexes.filter(entry => entry.key !== ix.key);
-                this.clearDesignerError();
-                this.renderDesignerIndexes();
-            });
-        }
-    }
-
-    // === Designer: check constraints =========================================
-
-    addDesignerCheck() {
-        const d = this.designer;
-        if (!d) return;
-        d.newChecks.push({ key: 'k' + (this.designerRowKey++), name: '', expression: '' });
-        this.clearDesignerError();
-        this.renderDesignerChecks();
-        const rows = this.el.designerChecks.querySelectorAll('.db-designer-item');
-        const last = rows[rows.length - 1];
-        if (last) {
-            const input = last.querySelector('.db-des-check-expression');
-            if (input) input.focus();
-        }
-    }
-
-    renderDesignerChecks() {
-        const d = this.designer;
-        if (!d) return;
-        const container = this.el.designerChecks;
-        container.innerHTML = '';
-        if (d.existingChecks.length === 0 && d.newChecks.length === 0) {
-            container.innerHTML = '<p class="db-designer-empty">No check constraints yet. Add one to restrict the values of a row.</p>';
-        }
-        for (const check of d.existingChecks) {
-            const dropped = d.dropChecks.has(check.name);
-            const item = document.createElement('div');
-            item.className = 'db-designer-item db-designer-existing' + (dropped ? ' db-designer-dropping' : '');
-            item.innerHTML = `
-                <div class="db-designer-item-head">
-                    <span class="db-designer-item-name">${dbEscape(check.name)}</span>
-                    <span class="db-designer-item-cols">CHECK (${dbEscape(check.expression)})</span>
-                    <span class="db-designer-item-grow"></span>
-                    <button type="button" class="db-btn db-des-drop">${dropped ? 'Undo drop' : 'Drop'}</button>
-                </div>`;
-            item.querySelector('.db-des-drop').addEventListener('click', () => {
-                if (dropped) d.dropChecks.delete(check.name);
-                else d.dropChecks.add(check.name);
-                this.clearDesignerError();
-                this.renderDesignerChecks();
-            });
-            container.appendChild(item);
-        }
-        for (const check of d.newChecks) {
-            const item = document.createElement('div');
-            item.className = 'db-designer-item';
-            item.dataset.key = check.key;
-            item.innerHTML = `
-                <div class="db-designer-item-head">
-                    <input type="text" class="db-des-input db-des-check-name" placeholder="Check name (auto if empty)" spellcheck="false" autocomplete="off">
-                    <input type="text" class="db-des-input db-des-check-expression db-designer-item-grow" placeholder="Expression, e.g. Price > 0 AND Name <> ''" spellcheck="false" autocomplete="off">
-                    <button type="button" class="db-icon-btn db-des-item-remove" title="Remove this check constraint"><i class="codicon codicon-trash"></i></button>
-                </div>`;
-            container.appendChild(item);
-            const nameInput = item.querySelector('.db-des-check-name');
-            const expressionInput = item.querySelector('.db-des-check-expression');
-            nameInput.value = check.name;
-            expressionInput.value = check.expression;
-            nameInput.addEventListener('input', () => { check.name = nameInput.value; this.clearDesignerError(); });
-            expressionInput.addEventListener('input', () => { check.expression = expressionInput.value; this.clearDesignerError(); });
-            item.querySelector('.db-des-item-remove').addEventListener('click', () => {
-                d.newChecks = d.newChecks.filter(entry => entry.key !== check.key);
-                this.clearDesignerError();
-                this.renderDesignerChecks();
-            });
-        }
-    }
-
-    renderDesignerForeignKeys() {
-        const d = this.designer;
-        if (!d) return;
-        const container = this.el.designerForeignKeys;
-        container.innerHTML = '';
-        if (d.existingForeignKeys.length === 0 && d.newForeignKeys.length === 0) {
-            container.innerHTML = '<p class="db-designer-empty">No foreign keys yet. Add one to link a column to another table.</p>';
-        }
-        for (const fk of d.existingForeignKeys) {
-            const dropped = d.dropForeignKeys.has(fk.name);
-            const actions = [
-                fk.onDelete && fk.onDelete !== 'NO ACTION' ? `ON DELETE ${fk.onDelete}` : '',
-                fk.onUpdate && fk.onUpdate !== 'NO ACTION' ? `ON UPDATE ${fk.onUpdate}` : ''
-            ].filter(Boolean).join(' ');
-            const item = document.createElement('div');
-            item.className = 'db-designer-item db-designer-existing' + (dropped ? ' db-designer-dropping' : '');
-            item.innerHTML = `
-                <div class="db-designer-item-head">
-                    <span class="db-designer-item-name">${dbEscape(fk.name)}</span>
-                    <span class="db-designer-item-cols">(${fk.columns.map(dbEscape).join(', ')}) → ${dbEscape(fk.refSchema)}.${dbEscape(fk.refTable)} (${fk.refColumns.map(dbEscape).join(', ')})${actions ? ' ' + dbEscape(actions) : ''}</span>
-                    <span class="db-designer-item-grow"></span>
-                    <button type="button" class="db-btn db-des-drop">${dropped ? 'Undo drop' : 'Drop'}</button>
-                </div>`;
-            item.querySelector('.db-des-drop').addEventListener('click', () => {
-                if (dropped) d.dropForeignKeys.delete(fk.name);
-                else d.dropForeignKeys.add(fk.name);
-                this.clearDesignerError();
-                this.renderDesignerForeignKeys();
-            });
-            container.appendChild(item);
-        }
-        const tables = this.designerTables(d.database);
-        for (const fk of d.newForeignKeys) {
-            const item = document.createElement('div');
-            item.className = 'db-designer-item';
-            item.dataset.key = fk.key;
-            const tableOptions = tables.map(object => {
-                const selected = object.schema === fk.refSchema && object.name === fk.refTable;
-                return `<option value="${dbEscape(JSON.stringify([object.schema, object.name]))}"${selected ? ' selected' : ''}>${dbEscape(object.schema)}.${dbEscape(object.name)}</option>`;
-            });
-            const targetKnown = tables.some(object => object.schema === fk.refSchema && object.name === fk.refTable);
-            if (fk.refTable && !targetKnown) {
-                tableOptions.push(`<option value="${dbEscape(JSON.stringify([fk.refSchema, fk.refTable]))}" selected>${dbEscape(fk.refSchema)}.${dbEscape(fk.refTable)}</option>`);
-            }
-            const localChips = fk.localColumns.map(key => d.columns.find(col => col.key === key)).filter(Boolean)
-                .map(col => `<span class="db-des-chip">${dbEscape(col.name.trim() || '(unnamed)')}<button type="button" class="db-des-chip-remove" data-kind="local" data-col-key="${dbEscape(col.key)}" title="Remove this column">×</button></span>`).join('');
-            const availableLocal = d.columns.filter(col => col.name.trim() && !fk.localColumns.includes(col.key));
-            let refHtml = '';
-            const targetKey = fk.refSchema && fk.refTable ? `${fk.refSchema}.${fk.refTable}` : '';
-            if (!fk.refTable) {
-                refHtml = '<span class="db-designer-empty-inline">Choose the referenced table first.</span>';
-            } else {
-                const targets = d.targetColumns.get(targetKey);
-                if (!targets) {
-                    const failed = d.targetErrors && d.targetErrors.get(targetKey);
-                    if (failed) {
-                        refHtml = `<span class="db-designer-empty-inline">Could not load the columns: ${dbEscape(failed)}</span>`;
-                    } else {
-                        this.ensureDesignerTargetColumns(fk);
-                        refHtml = '<span class="db-designer-empty-inline">Loading columns…</span>';
-                    }
-                } else {
-                    const refChips = fk.refColumns.map(name => `<span class="db-des-chip">${dbEscape(name)}<button type="button" class="db-des-chip-remove" data-kind="ref" data-ref-name="${dbEscape(name)}" title="Remove this column">×</button></span>`).join('');
-                    const availableRef = targets.filter(target => !fk.refColumns.some(name => String(name).toLowerCase() === String(target.name).toLowerCase()));
-                    const refSelect = `<select class="db-des-input db-des-fk-addref"><option value="">+ Add column…</option>${availableRef.map(target => `<option value="${dbEscape(target.name)}">${dbEscape(target.name)} (${dbEscape(target.type)})</option>`).join('')}</select>`;
-                    refHtml = refChips + ' ' + refSelect;
-                }
-            }
-            item.innerHTML = `
-                <div class="db-designer-item-head">
-                    <input type="text" class="db-des-input db-des-fk-name" placeholder="Foreign key name (auto if empty)" spellcheck="false" autocomplete="off">
-                    <button type="button" class="db-icon-btn db-des-item-remove" title="Remove this foreign key"><i class="codicon codicon-trash"></i></button>
-                </div>
-                <div class="db-designer-fk-grid">
-                    <span class="db-designer-fk-label">Columns</span>
-                    <span class="db-designer-item-cols">
-                        ${localChips || '<span class="db-designer-empty-inline">No column yet</span>'}
-                        <select class="db-des-input db-des-fk-addlocal"><option value="">+ Add column…</option>${availableLocal.map(col => `<option value="${dbEscape(col.key)}">${dbEscape(col.name.trim())}</option>`).join('')}</select>
-                    </span>
-                    <span class="db-designer-fk-label">References</span>
-                    <select class="db-des-input db-des-fk-table"><option value="">Choose a table…</option>${tableOptions.join('')}</select>
-                    <span class="db-designer-fk-label"></span>
-                    <span class="db-designer-item-cols">${refHtml}</span>
-                    <span class="db-designer-fk-label">On delete / update</span>
-                    <span class="db-designer-fk-actions">
-                        <select class="db-des-input db-des-fk-ondelete" title="ON DELETE action">${DB_DESIGNER_ACTIONS.map(action => `<option value="${dbEscape(action)}"${action === fk.onDelete ? ' selected' : ''}>${dbEscape(action)}</option>`).join('')}</select>
-                        <select class="db-des-input db-des-fk-onupdate" title="ON UPDATE action">${DB_DESIGNER_ACTIONS.map(action => `<option value="${dbEscape(action)}"${action === fk.onUpdate ? ' selected' : ''}>${dbEscape(action)}</option>`).join('')}</select>
-                    </span>
-                </div>`;
-            container.appendChild(item);
-
-            const nameInput = item.querySelector('.db-des-fk-name');
-            nameInput.value = fk.name;
-            nameInput.addEventListener('input', () => { fk.name = nameInput.value; this.clearDesignerError(); });
-            item.querySelector('.db-des-item-remove').addEventListener('click', () => {
-                d.newForeignKeys = d.newForeignKeys.filter(entry => entry.key !== fk.key);
-                this.clearDesignerError();
-                this.renderDesignerForeignKeys();
-            });
-            item.querySelectorAll('.db-des-chip-remove').forEach(button => {
-                button.addEventListener('click', () => {
-                    if (button.dataset.kind === 'local') {
-                        fk.localColumns = fk.localColumns.filter(key => key !== button.dataset.colKey);
-                    } else {
-                        const refName = button.dataset.refName;
-                        fk.refColumns = fk.refColumns.filter(name => name !== refName);
-                    }
-                    this.clearDesignerError();
-                    this.renderDesignerForeignKeys();
-                });
-            });
-            const addLocal = item.querySelector('.db-des-fk-addlocal');
-            addLocal.addEventListener('change', () => {
-                if (!addLocal.value) return;
-                if (!fk.localColumns.includes(addLocal.value)) fk.localColumns.push(addLocal.value);
-                this.clearDesignerError();
-                this.renderDesignerForeignKeys();
-            });
-            const tableSelect = item.querySelector('.db-des-fk-table');
-            tableSelect.addEventListener('change', () => {
-                if (!tableSelect.value) {
-                    fk.refSchema = '';
-                    fk.refTable = '';
-                    fk.refColumns = [];
-                } else {
-                    try {
-                        const [refSchema, refTable] = JSON.parse(tableSelect.value);
-                        fk.refSchema = refSchema;
-                        fk.refTable = refTable;
-                    } catch {
-                        fk.refSchema = '';
-                        fk.refTable = '';
-                    }
-                    fk.refColumns = [];
-                }
-                if (d.targetErrors) d.targetErrors.delete(fk.refSchema && fk.refTable ? `${fk.refSchema}.${fk.refTable}` : '');
-                this.clearDesignerError();
-                this.renderDesignerForeignKeys();
-            });
-            const addRef = item.querySelector('.db-des-fk-addref');
-            if (addRef) {
-                addRef.addEventListener('change', () => {
-                    if (!addRef.value) return;
-                    if (!fk.refColumns.includes(addRef.value)) fk.refColumns.push(addRef.value);
-                    this.clearDesignerError();
-                    this.renderDesignerForeignKeys();
-                });
-            }
-            item.querySelector('.db-des-fk-ondelete').addEventListener('change', event => {
-                fk.onDelete = event.target.value;
-                this.clearDesignerError();
-            });
-            item.querySelector('.db-des-fk-onupdate').addEventListener('change', event => {
-                fk.onUpdate = event.target.value;
-                this.clearDesignerError();
-            });
-        }
-    }
-
-    ensureDesignerTargetColumns(fk) {
-        const d = this.designer;
-        if (!d || !fk.refSchema || !fk.refTable) return;
-        const key = `${fk.refSchema}.${fk.refTable}`;
-        if (d.targetColumns.has(key) || this.designerPendingKeys.has(key)) return;
-        if (d.targetErrors && d.targetErrors.has(key)) return;
-        const requestId = ++this.requestSeq;
-        this.designerPendingKeys.add(key);
-        this.designerColumnRequests.set(requestId, key);
-        vscode.postMessage({ command: 'dataBrowserDesignerColumns', database: d.database, schema: fk.refSchema, name: fk.refTable, requestId });
-    }
-
-    onDesignerColumns(message) {
-        const key = this.designerColumnRequests.get(message.requestId);
-        if (!key) return;
-        this.designerColumnRequests.delete(message.requestId);
-        this.designerPendingKeys.delete(key);
-        const d = this.designer;
-        if (!d) return;
-        if (d.targetErrors) d.targetErrors.delete(key);
-        const columns = Array.isArray(message.columns) ? message.columns : [];
-        d.targetColumns.set(key, columns);
-        const names = new Set(columns.map(col => String(col.name).toLowerCase()));
-        for (const fk of d.newForeignKeys) {
-            if (`${fk.refSchema}.${fk.refTable}` === key) {
-                fk.refColumns = fk.refColumns.filter(name => names.has(String(name).toLowerCase()));
-            }
-        }
-        this.renderDesignerForeignKeys();
-    }
-
-    designerPayload() {
-        const d = this.designer;
-        const columnName = key => {
-            const column = d.columns.find(col => col.key === key);
-            return column ? column.name.trim() : '';
-        };
-        const payload = {
-            schema: String(d.schema || '').trim(),
-            name: String(d.name || '').trim(),
-            columns: d.columns.map(col => ({
-                originalName: col.originalName || null,
-                name: String(col.name || '').trim(),
-                type: String(col.type || '').trim(),
-                args: String(col.args == null ? '' : col.args).trim(),
-                nullable: !!col.nullable,
-                identity: !!col.identity,
-                primaryKey: !!col.primaryKey,
-                default: String(col.default || '').trim(),
-                computed: !!col.computed
-            })),
-            indexes: d.newIndexes.map(ix => ({
-                name: String(ix.name || '').trim(),
-                unique: !!ix.unique,
-                columns: ix.columns.map(columnName).filter(Boolean)
-            })),
-            foreignKeys: d.newForeignKeys.map(fk => ({
-                name: String(fk.name || '').trim(),
-                columns: fk.localColumns.map(columnName).filter(Boolean),
-                refSchema: fk.refSchema || '',
-                refTable: fk.refTable || '',
-                refColumns: [...fk.refColumns],
-                onDelete: fk.onDelete,
-                onUpdate: fk.onUpdate
-            })),
-            checks: d.newChecks.map(check => ({
-                name: String(check.name || '').trim(),
-                expression: String(check.expression || '').trim()
-            }))
-        };
-        if (d.mode === 'alter') {
-            payload.dropIndexes = [...d.dropIndexes];
-            payload.dropForeignKeys = [...d.dropForeignKeys];
-            payload.dropChecks = [...d.dropChecks];
-        }
-        return payload;
-    }
-
-    requestDesignerScript() {
-        const d = this.designer;
-        if (!d) return;
-        if (d.generating || this.pendingRequest) return;
-        const design = this.designerPayload();
-        const requestId = ++this.requestSeq;
-        d.generating = true;
-        d.error = '';
-        this.pendingRequest = { kind: 'designerPreview', requestId };
-        this.renderDesignerError();
-        this.renderDesignerFooter();
-        this.setStatus('Generating the SQL…', '');
-        vscode.postMessage({ command: 'dataBrowserDesignerScript', database: d.database, mode: d.mode, design, requestId });
-    }
-
-    onDesignerPreview(message) {
-        if (!this.pendingRequest || this.pendingRequest.kind !== 'designerPreview' || this.pendingRequest.requestId !== message.requestId) return;
-        const d = this.designer;
-        if (!d) { this.pendingRequest = null; return; }
-        const design = this.designerPayload();
-        this.pendingRequest = null;
-        d.generating = false;
-        d.error = '';
-        this.renderDesignerError();
-        this.renderDesignerFooter();
-        this.preview = {
-            kind: 'designer',
-            script: message.script,
-            steps: message.steps,
-            mode: message.mode,
-            schema: message.schema,
-            name: message.name,
-            database: message.database
-        };
-        this.previewPayload = design;
-        this.previewErrorText = '';
-        this.renderPreview();
-        this.setStatus('', '');
-    }
-
     async copyPreviewSql() {
         if (!this.preview) return;
         let ok = false;
@@ -2599,49 +1689,6 @@ class DataBrowserManager {
 
     onError(message) {
         const action = message.action;
-        if (action === 'designerLoad') {
-            if (this.designerLoadRequest && this.designerLoadRequest.requestId === message.requestId) {
-                this.designerLoadRequest = null;
-                this.setStatus(message.message, 'error');
-            }
-            return;
-        }
-        if (action === 'designerColumns') {
-            if (!this.designerColumnRequests.has(message.requestId)) return;
-            const key = this.designerColumnRequests.get(message.requestId);
-            this.designerColumnRequests.delete(message.requestId);
-            this.designerPendingKeys.delete(key);
-            if (this.designer) {
-                if (this.designer.targetErrors) this.designer.targetErrors.set(key, message.message);
-                this.designer.error = message.message;
-                this.renderDesignerError();
-                this.renderDesignerFooter();
-                this.renderDesignerForeignKeys();
-            }
-            this.setStatus(message.message, 'error');
-            return;
-        }
-        if (action === 'designerScript') {
-            if (!this.pendingRequest || this.pendingRequest.kind !== 'designerPreview' || this.pendingRequest.requestId !== message.requestId) return;
-            this.pendingRequest = null;
-            if (this.designer) {
-                this.designer.generating = false;
-                this.designer.error = message.message;
-                this.renderDesignerError();
-                this.renderDesignerFooter();
-            }
-            this.setStatus(message.message, 'error');
-            return;
-        }
-        if (action === 'designerQuery') {
-            if (!this.pendingRequest || this.pendingRequest.kind !== 'designerScript' || this.pendingRequest.requestId !== message.requestId) return;
-            this.pendingRequest = null;
-            this.previewErrorText = message.message;
-            this.renderPreview();
-            this.renderDesignerFooter();
-            this.setStatus(message.message, 'error');
-            return;
-        }
         if (action === 'importPick') {
             if (!this.pendingRequest || this.pendingRequest.kind !== 'importPick' || this.pendingRequest.requestId !== message.requestId) return;
             this.pendingRequest = null;

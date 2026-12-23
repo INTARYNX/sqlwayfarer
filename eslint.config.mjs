@@ -82,6 +82,7 @@ export default [{
             escapeHtml: "readonly",
             AgentManager: "readonly",
             DataBrowserManager: "readonly",
+            TableDesigner: "readonly",
             SCHEDULE_DAYS: "readonly",
             nextRuns: "readonly",
             describeFrequency: "readonly",

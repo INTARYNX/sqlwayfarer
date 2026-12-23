@@ -6762,15 +6762,204 @@ tr.db-row-new td.db-cell.db-dirty {
     .mgmt-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* === Data Browser table designer dialog === */
+/* === Table designer === */
 
-/* The preview dialog opens on top of (and behind) the designer dialog. */
+/* Above what it is opened from. */
 #dbDesignerModal {
-    z-index: 90;
+    z-index: 110;
 }
 
 .db-designer-box {
     width: min(1120px, 100%);
+}
+
+.designer-box {
+    width: min(1640px, 100%);
+    height: calc(100vh - 48px);
+}
+
+.designer-box .db-modal-head {
+    justify-content: flex-start;
+}
+
+.designer-box label {
+    margin: 0;
+    font-weight: normal;
+}
+
+.designer-box .db-des-index-kind {
+    width: auto;
+}
+
+.designer-box .db-des-index-name {
+    flex: 0 1 300px;
+}
+
+/* A long key wraps in its own place, the buttons stay at the end of the line. */
+.db-designer-existing:not(.designer-editing) .db-designer-item-head {
+    flex-wrap: nowrap;
+}
+
+.db-designer-existing .db-btn {
+    flex: none;
+}
+
+.db-designer-existing .db-designer-item-cols {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.designer-work {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+    gap: 14px;
+}
+
+.designer-work[hidden],
+.designer-loading[hidden],
+.designer-leave[hidden] {
+    display: none;
+}
+
+.designer-loading {
+    flex: 1;
+    margin: 0;
+    padding: 24px 0;
+    color: var(--vscode-descriptionForeground);
+}
+
+.designer-script {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    min-height: 0;
+    padding-left: 14px;
+    border-left: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.3));
+}
+
+.designer-sql {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    font-family: var(--vscode-editor-font-family, Consolas, monospace);
+    font-size: 12px;
+    white-space: pre-wrap;
+    border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.3));
+    border-radius: 3px;
+    background: var(--vscode-editor-background);
+}
+
+.designer-sql .cm-editor {
+    height: 100%;
+}
+
+/* The script of the form before the mistake: still there, not to be used. */
+.designer-stale {
+    opacity: 0.45;
+}
+
+.designer-leave {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    border: 1px solid var(--vscode-inputValidation-warningBorder, rgba(200, 150, 0, 0.6));
+    background: var(--vscode-inputValidation-warningBackground, rgba(200, 150, 0, 0.12));
+    border-radius: 3px;
+}
+
+.designer-wide {
+    flex: 1 1 260px;
+}
+
+.db-designer-field textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 24px;
+    padding: 3px 6px;
+    font: inherit;
+    font-size: 12px;
+    resize: vertical;
+    color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px;
+}
+
+.designer-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 8px 12px;
+    padding: 2px 0 8px;
+}
+
+.designer-more .db-des-check {
+    height: 24px;
+}
+
+.designer-more .db-designer-field input {
+    width: 150px;
+}
+
+.designer-more [data-field="identitySeed"],
+.designer-more [data-field="identityIncrement"] {
+    width: 80px;
+}
+
+.designer-moves,
+.designer-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+}
+
+.designer-fill {
+    width: 48px;
+}
+
+.designer-filter {
+    width: 100%;
+}
+
+/* The button that opens the line under a column says when there is something on it. */
+.designer-noted {
+    color: var(--vscode-textLink-foreground);
+}
+
+.designer-chip-move,
+.designer-chip-order {
+    padding: 0 3px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 10px;
+    cursor: pointer;
+    opacity: 0.8;
+}
+
+.designer-chip-move:hover,
+.designer-chip-order:hover {
+    opacity: 1;
+    text-decoration: underline;
+}
+
+@media (max-width: 1050px) {
+    .designer-work {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1.5fr) minmax(140px, 1fr);
+    }
+
+    .designer-script {
+        padding-left: 0;
+        border-left: none;
+    }
 }
 
 .db-designer-body {
@@ -6865,6 +7054,7 @@ tr.db-row-new td.db-cell.db-dirty {
     border-bottom: 1px solid rgba(128, 128, 128, 0.16);
 }
 
+.db-designer-cols tr:has(+ .designer-details) td,
 .db-designer-cols tr:last-child td {
     border-bottom: none;
 }
@@ -6890,10 +7080,10 @@ tr.db-row-new td.db-cell.db-dirty {
     outline-offset: -1px;
 }
 
-.db-des-name { width: 140px; }
+.db-des-name { width: 100%; min-width: 120px; }
 .db-des-type { width: 118px; }
-.db-des-args { width: 78px; }
-.db-des-default { width: 145px; }
+.db-des-args { width: 64px; }
+.db-des-default { width: 100%; min-width: 130px; }
 .db-des-index-name { width: 190px; }
 .db-des-fk-name { width: 230px; }
 
@@ -6971,11 +7161,6 @@ tr.db-row-new td.db-cell.db-dirty {
     font-size: 11px;
     font-style: italic;
     color: var(--vscode-descriptionForeground);
-}
-
-.db-designer-computed .db-des-input,
-.db-designer-computed .db-des-name {
-    opacity: 0.7;
 }
 
 .db-des-chip {

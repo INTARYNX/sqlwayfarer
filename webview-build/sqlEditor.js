@@ -477,6 +477,8 @@ function readOnlyView(container, doc, options = {}) {
     });
     return {
         setLineNumbers(on) { view.dispatch({ effects: gutter.reconfigure(on ? lineNumbers() : []) }); },
+        // Another text in the same view: where it is scrolled to stays.
+        setDoc(text) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
         // Highlights every occurrence of `term` and opens the find panel on
         // it, scrolled to the first match - used when this code is opened
         // from an Instance tab content-search hit (see CodeViewManager).

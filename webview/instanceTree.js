@@ -219,9 +219,7 @@ class InstanceTree {
     onObjects(message) {
         this.objects.set(message.database, message.objects || []);
         this.render();
-        if (window.dataBrowserManager && window.dataBrowserManager.onInstanceObjects) {
-            window.dataBrowserManager.onInstanceObjects(message.database);
-        }
+        if (window.tableDesigner) window.tableDesigner.onInstanceObjects(message.database);
     }
 
     onObjectsError(message) {
@@ -483,6 +481,7 @@ class InstanceTree {
                 items.push({ label: 'Open in Data Browser', onClick: () => this.openInDataBrowser(database, object) });
             }
             items.push({ label: 'Show details', onClick: () => this.showDetails(row) });
+            if (object.object_type === 'Table') items.push({ label: 'Design…', title: 'Change its columns, keys, indexes and constraints: a script is written', onClick: () => window.tableDesigner.openTable(database, object.schema_name || 'dbo', object.object_name) });
             window.explorerManager._getScriptOptions(object.object_type).forEach((opt, i) => items.push({
                 label: `Script as ${opt.label}`,
                 separatorBefore: i === 0,
@@ -493,6 +492,7 @@ class InstanceTree {
             items.push({ label: 'Delete…', onClick: () => act('dropInstanceObject') });
             items.push({ label: 'Copy name', separatorBefore: true, onClick: () => navigator.clipboard.writeText(object.qualified_name).catch(() => {}) });
         } else {
+            if (row.dataset.kind === 'db' || row.dataset.type === 'Table') items.push({ label: 'New table…', onClick: () => window.tableDesigner.openNew(database) });
             items.push({ label: 'Refresh', onClick: () => this.refreshDatabase(database) });
             if (row.dataset.kind === 'db') {
                 items.push(...window.explorerManager.managementItems(row, at, 'Database', database, database));

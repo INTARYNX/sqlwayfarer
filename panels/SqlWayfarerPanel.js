@@ -732,6 +732,7 @@ class SqlWayfarerPanel {
             // Data Browser table designer: new/alter table, index and foreign key scripts are generated only, never run
             case 'dataBrowserDesignerOpen':      await this._dataBrowser.handleDesignerLoad(message.database, message.schema, message.name, message.requestId); break;
             case 'dataBrowserDesignerColumns':   await this._dataBrowser.handleDesignerColumns(message.database, message.schema, message.name, message.requestId); break;
+            case 'dataBrowserDesignerCollations': await this._dataBrowser.handleDesignerCollations(message.database, message.requestId); break;
             case 'dataBrowserDesignerScript':    await this._dataBrowser.handleDesignerScript(message.database, message.mode, message.design, message.requestId); break;
             case 'dataBrowserDesignerOpenQuery': await this._dataBrowser.handleDesignerOpenQuery(message.database, message.mode, message.design, message.requestId); break;
 
@@ -828,6 +829,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{AGENT_TIMELINE_URI}}',         u('webview', 'agentTimeline.js'));
         html = html.replace('{{AGENT_JOB_EDITOR_URI}}',       u('webview', 'agentJobEditor.js'));
         html = html.replace('{{AGENT_MANAGER_URI}}',          u('webview', 'agentManager.js'));
+        html = html.replace('{{TABLE_DESIGNER_URI}}',         u('webview', 'tableDesigner.js'));
         html = html.replace('{{DATA_BROWSER_MANAGER_URI}}',   u('webview', 'dataBrowserManager.js'));
         html = html.replace('{{GRAPH_EXPORT_URI}}',       u('webview', 'graphExport.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));

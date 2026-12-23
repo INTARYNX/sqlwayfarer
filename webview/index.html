@@ -651,72 +651,6 @@
                         </div>
                     </div>
                 </div>
-                <div id="dbDesignerModal" class="db-modal" hidden>
-                    <div class="db-modal-box db-designer-box" role="dialog" aria-modal="true" aria-labelledby="dbDesignerTitle">
-                        <div class="db-modal-head">
-                            <span id="dbDesignerTitle" class="db-modal-title">New table</span>
-                            <button id="dbDesignerClose" class="db-icon-btn" type="button" title="Close"><i class="codicon codicon-close"></i></button>
-                        </div>
-                        <div class="db-designer-body">
-                            <div class="db-designer-top">
-                                <label class="db-designer-field"><span>Schema</span><input id="dbDesignerSchema" type="text" spellcheck="false" autocomplete="off" placeholder="dbo"></label>
-                                <label class="db-designer-field"><span>Table</span><input id="dbDesignerName" type="text" spellcheck="false" autocomplete="off" placeholder="Table name"></label>
-                                <span class="db-designer-hint">Only the SQL script is generated: nothing is run from here.</span>
-                            </div>
-                            <section class="db-designer-section">
-                                <div class="db-designer-section-head">
-                                    <span class="db-designer-section-title">Columns</span>
-                                    <button id="dbDesignerAddColumn" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add column</button>
-                                </div>
-                                <div class="db-designer-table-wrap">
-                                    <table class="db-designer-cols">
-                                        <thead>
-                                            <tr>
-                                                <th>Name</th>
-                                                <th>Type</th>
-                                                <th title="Length, precision/scale, or max">Size / precision</th>
-                                                <th title="Allow NULL">NULL</th>
-                                                <th title="Part of the primary key (columns in list order)">PK</th>
-                                                <th title="Identity(1,1): auto increment, integer types only">Auto increment</th>
-                                                <th title="SQL expression, e.g. 0, GETDATE(), N'none'">Default</th>
-                                                <th></th>
-                                            </tr>
-                                        </thead>
-                                        <tbody id="dbDesignerColumns"></tbody>
-                                    </table>
-                                </div>
-                            </section>
-                            <section class="db-designer-section">
-                                <div class="db-designer-section-head">
-                                    <span class="db-designer-section-title">Indexes</span>
-                                    <button id="dbDesignerAddIndex" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add index</button>
-                                </div>
-                                <div id="dbDesignerIndexes" class="db-designer-items"></div>
-                            </section>
-                            <section class="db-designer-section">
-                                <div class="db-designer-section-head">
-                                    <span class="db-designer-section-title">Foreign keys</span>
-                                    <button id="dbDesignerAddFk" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add foreign key</button>
-                                </div>
-                                <div id="dbDesignerForeignKeys" class="db-designer-items"></div>
-                            </section>
-                            <section class="db-designer-section">
-                                <div class="db-designer-section-head">
-                                    <span class="db-designer-section-title">Check constraints</span>
-                                    <button id="dbDesignerAddCheck" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add check</button>
-                                </div>
-                                <div id="dbDesignerChecks" class="db-designer-items"></div>
-                            </section>
-                        </div>
-                        <div id="dbDesignerError" class="db-modal-error" role="alert" hidden></div>
-                        <div class="db-modal-actions">
-                            <span id="dbDesignerModeLabel" class="db-designer-hint"></span>
-                            <span class="db-modal-spacer"></span>
-                            <button id="dbDesignerCancel" class="db-btn" type="button">Close</button>
-                            <button id="dbDesignerGenerate" class="db-btn primary" type="button" title="Generate the SQL script for review; it is not run"><i class="codicon codicon-code"></i> Generate SQL</button>
-                        </div>
-                    </div>
-                </div>
                 <div id="dbImportModal" class="db-modal" hidden>
                     <div class="db-modal-box db-designer-box db-import-box" role="dialog" aria-modal="true" aria-labelledby="dbImportTitle">
                         <div class="db-modal-head">
@@ -1103,6 +1037,94 @@
     <meta name="viz-script" content="{{VIZ_URI}}">
     <meta name="viz-render-script" content="{{VIZ_RENDER_URI}}">
     <meta name="elk-script" content="{{ELK_URI}}">
+    <!-- The table designer: opened from the Data tab, the Explorer and the tree (webview/tableDesigner.js) -->
+    <div id="dbDesignerModal" class="db-modal" hidden>
+        <div class="db-modal-box designer-box" role="dialog" aria-modal="true" aria-labelledby="dbDesignerTitle">
+            <div class="db-modal-head">
+                <span id="dbDesignerTitle" class="db-modal-title">New table</span>
+                <span id="dbDesignerDatabase" class="db-designer-hint"></span>
+                <span class="db-modal-spacer"></span>
+                <button id="dbDesignerClose" class="db-icon-btn" type="button" title="Close"><i class="codicon codicon-close"></i></button>
+            </div>
+            <p id="dbDesignerLoading" class="designer-loading" role="status" hidden></p>
+            <div id="dbDesignerWork" class="designer-work">
+                <div class="db-designer-body">
+                    <div class="db-designer-top">
+                        <label class="db-designer-field"><span>Schema</span><input id="dbDesignerSchema" type="text" spellcheck="false" autocomplete="off" placeholder="dbo"></label>
+                        <label class="db-designer-field"><span>Table</span><input id="dbDesignerName" type="text" spellcheck="false" autocomplete="off" placeholder="Table name"></label>
+                        <label class="db-designer-field designer-wide"><span>Description</span><textarea id="dbDesignerDescription" rows="1" placeholder="What the table holds"></textarea></label>
+                    </div>
+                    <section class="db-designer-section">
+                        <div class="db-designer-section-head">
+                            <span class="db-designer-section-title">Columns</span>
+                            <button id="dbDesignerAddColumn" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add column</button>
+                        </div>
+                        <div class="db-designer-table-wrap">
+                            <table class="db-designer-cols">
+                                <thead>
+                                    <tr>
+                                        <th></th>
+                                        <th>Name</th>
+                                        <th>Type</th>
+                                        <th title="Length, precision/scale, or max">Size</th>
+                                        <th title="Allow NULL">NULL</th>
+                                        <th title="Part of the primary key">PK</th>
+                                        <th title="Identity: auto increment, integer types only">Identity</th>
+                                        <th title="A default value, or the expression of a computed column">Default or expression</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="dbDesignerColumns"></tbody>
+                            </table>
+                        </div>
+                        <datalist id="dbDesignerCollations"></datalist>
+                    </section>
+                    <section class="db-designer-section">
+                        <div class="db-designer-section-head">
+                            <span class="db-designer-section-title">Keys and indexes</span>
+                            <button id="dbDesignerAddIndex" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add index</button>
+                        </div>
+                        <div id="dbDesignerIndexes" class="db-designer-items"></div>
+                    </section>
+                    <section class="db-designer-section">
+                        <div class="db-designer-section-head">
+                            <span class="db-designer-section-title">Foreign keys</span>
+                            <button id="dbDesignerAddFk" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add foreign key</button>
+                        </div>
+                        <div id="dbDesignerForeignKeys" class="db-designer-items"></div>
+                    </section>
+                    <section class="db-designer-section">
+                        <div class="db-designer-section-head">
+                            <span class="db-designer-section-title">Check constraints</span>
+                            <button id="dbDesignerAddCheck" class="db-btn" type="button"><i class="codicon codicon-add"></i> Add check</button>
+                        </div>
+                        <div id="dbDesignerChecks" class="db-designer-items"></div>
+                    </section>
+                </div>
+                <div class="designer-script">
+                    <div class="db-designer-section-head">
+                        <span class="db-designer-section-title">Script</span>
+                        <span id="dbDesignerState" class="db-designer-hint" role="status"></span>
+                    </div>
+                    <div id="dbDesignerError" class="db-modal-error" role="alert" hidden></div>
+                    <div id="dbDesignerSql" class="designer-sql" tabindex="0" aria-label="Script"></div>
+                </div>
+            </div>
+            <div id="dbDesignerLeave" class="designer-leave" role="alert" hidden>
+                <span>Your changes are only in this form. Close it without them?</span>
+                <span class="db-modal-spacer"></span>
+                <button id="dbDesignerLeaveKeep" class="db-btn" type="button">Keep editing</button>
+                <button id="dbDesignerLeaveDiscard" class="db-btn" type="button">Discard</button>
+            </div>
+            <div class="db-modal-actions">
+                <span class="db-modal-spacer"></span>
+                <button id="dbDesignerCancel" class="db-btn" type="button">Close</button>
+                <button id="dbDesignerCopy" class="db-btn" type="button" disabled><i class="codicon codicon-copy"></i> Copy</button>
+                <button id="dbDesignerOpenQuery" class="db-btn primary" type="button" title="Open the script in a new query tab, to review it and run it there" disabled><i class="codicon codicon-file-code"></i> Open in query tab</button>
+            </div>
+        </div>
+    </div>
+
     <script src="{{GRAPH_LIBS_URI}}"></script>
     <script src="{{QUERY_PLAN_URI}}"></script>
     <script src="{{APP_STATE_URI}}"></script>
@@ -1144,6 +1166,7 @@
     <script src="{{AGENT_JOB_EDITOR_URI}}"></script>
     <script src="{{AGENT_MANAGER_URI}}"></script>
     <script src="{{DATA_BROWSER_MANAGER_URI}}"></script>
+    <script src="{{TABLE_DESIGNER_URI}}"></script>
     <script src="{{GRAPH_EXPORT_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>
