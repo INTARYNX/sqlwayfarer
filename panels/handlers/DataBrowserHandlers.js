@@ -10,7 +10,7 @@ const {
     decodeImportBuffer, analyzeImport, importPreview, buildImportScript
 } = require('../../database/csvImport');
 const {
-    splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript,
+    splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript, readIndexDefinition,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
     TABLE_DESIGN_CHECKS_SQL, TARGET_COLUMNS_SQL
 } = require('../../database/tableDesigner');
@@ -482,6 +482,9 @@ class DataBrowserHandlers {
                 identity: !!row.is_identity,
                 identitySeed: row.seed_value != null ? formatValue(row.seed_value) : null,
                 identityIncrement: row.increment_value != null ? formatValue(row.increment_value) : null,
+                ...(row.own_collation ? { collation: row.own_collation } : {}),
+                ...(row.is_sparse ? { sparse: true } : {}),
+                ...(row.masking_function ? { mask: row.masking_function } : {}),
                 computed: !!row.is_computed,
                 computedDefinition: row.computed_definition || null,
                 defaultName: row.default_name || null,
@@ -502,18 +505,25 @@ class DataBrowserHandlers {
                     primaryKey: !!row.is_primary_key,
                     unique: !!row.is_unique,
                     constraint: !!row.is_unique_constraint,
-                    columns: []
+                    columns: [],
+                    rows: []
                 };
                 indexesById.set(row.index_id, entry);
                 indexOrder.push(entry);
             }
+            entry.rows.push(row);
             if (Number(row.key_ordinal) > 0 && row.column_name) entry.columns.push(row.column_name);
         }
         const primaryKeyEntry = indexOrder.find(index => index.primaryKey) || null;
-        const primaryKey = primaryKeyEntry ? { name: primaryKeyEntry.name, columns: primaryKeyEntry.columns } : null;
+        // How each one is made: what an ALTER COLUMN has to drop is created again as it was.
+        const withDefinition = (index, entry) => {
+            const definition = readIndexDefinition(entry.rows[0], entry.rows);
+            return definition ? { ...index, definition } : index;
+        };
+        const primaryKey = primaryKeyEntry ? withDefinition({ name: primaryKeyEntry.name, columns: primaryKeyEntry.columns }, primaryKeyEntry) : null;
         const indexes = indexOrder
-            .filter(index => !index.primaryKey && index.name && index.columns.length > 0)
-            .map(index => ({ name: index.name, unique: index.unique, columns: index.columns, isConstraint: index.constraint }));
+            .filter(index => !index.primaryKey && index.name && index.rows.some(row => row.column_name))
+            .map(index => withDefinition({ name: index.name, unique: index.unique, columns: index.columns, isConstraint: index.constraint }, index));
 
         const fkRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_FOREIGN_KEYS_SQL, { objectId });
         const foreignKeysByFk = new Map();
@@ -527,7 +537,11 @@ class DataBrowserHandlers {
                     refTable: row.ref_table,
                     refColumns: [],
                     onDelete: String(row.on_delete || 'NO_ACTION').replace(/_/g, ' '),
-                    onUpdate: String(row.on_update || 'NO_ACTION').replace(/_/g, ' ')
+                    onUpdate: String(row.on_update || 'NO_ACTION').replace(/_/g, ' '),
+                    ...(row.is_disabled ? { disabled: true } : {}),
+                    ...(row.is_not_trusted ? { notTrusted: true } : {}),
+                    ...(row.is_not_for_replication ? { notForReplication: true } : {}),
+                    ...(row.properties_json ? { properties: JSON.parse(row.properties_json) } : {})
                 };
                 foreignKeysByFk.set(row.fk_name, entry);
             }

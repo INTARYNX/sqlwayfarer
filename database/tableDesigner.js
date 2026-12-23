@@ -536,6 +536,109 @@ function buildCreateTableScript(design, { database = '', now = new Date() } = {}
     return finishScript('new table', schema, name, database, [createSql, ...indexes.map(ix => ix.sql), ...foreignKeys.map(fk => fk.sql)], now);
 }
 
+// === What is dropped for an ALTER COLUMN, and created again as it was =======
+// `definition` is what readIndexDefinition kept of sys.indexes: an index comes back with its
+// direction, INCLUDE, filter, options, compression and place, not only with its columns.
+
+function readIndexDefinition(row, columnRows) {
+    let info = {};
+    let partitions = [];
+    let properties = [];
+    try { info = JSON.parse(row.index_json || '{}'); } catch { /* an older reader */ }
+    try { partitions = JSON.parse(row.partitions_json || '[]'); } catch { /* an older reader */ }
+    try { properties = JSON.parse(row.properties_json || '[]'); } catch { /* an older reader */ }
+    if (!info.type) return null;
+    return {
+        type: info.type,
+        kind: String(info.type_desc || ''),
+        keys: columnRows.filter(item => Number(item.key_ordinal) > 0).map(item => ({ name: item.column_name, descending: !!item.is_descending_key })),
+        included: columnRows.filter(item => !!item.is_included_column).map(item => item.column_name),
+        filter: info.has_filter ? info.filter_definition : null,
+        options: [
+            info.fill_factor > 0 && `FILLFACTOR = ${Number(info.fill_factor)}`,
+            info.is_padded && 'PAD_INDEX = ON',
+            info.ignore_dup_key && 'IGNORE_DUP_KEY = ON',
+            row.no_recompute && 'STATISTICS_NORECOMPUTE = ON',
+            info.allow_row_locks === false && 'ALLOW_ROW_LOCKS = OFF',
+            info.allow_page_locks === false && 'ALLOW_PAGE_LOCKS = OFF',
+            info.optimize_for_sequential_key && 'OPTIMIZE_FOR_SEQUENTIAL_KEY = ON',
+            ...compressionOptions(partitions)
+        ].filter(Boolean),
+        disabled: !!info.is_disabled,
+        space: row.data_space && (row.data_space_type === 'PS' || !row.data_space_is_default) ? row.data_space : null,
+        partitionColumn: row.data_space_type === 'PS' ? (columnRows.find(item => Number(item.partition_ordinal) === 1) || {}).column_name || null : null,
+        properties
+    };
+}
+
+// One option when every partition is compressed the same way, else one by kind.
+function compressionOptions(partitions) {
+    const kinds = new Map();
+    for (const part of partitions) kinds.set(part.kind, [...(kinds.get(part.kind) || []), part.number]);
+    if (kinds.size < 2) return [...kinds.keys()].filter(kind => kind !== 'NONE').map(kind => `DATA_COMPRESSION = ${kind}`);
+    return [...kinds].map(([kind, numbers]) => `DATA_COMPRESSION = ${kind} ON PARTITIONS (${numbers.join(', ')})`);
+}
+
+// Every column an index depends on: its keys, its INCLUDE, its filter, its partitions.
+function indexUsesColumn(ix, column) {
+    const same = name => String(name).toLowerCase() === String(column).toLowerCase();
+    const definition = ix.definition;
+    if ((ix.columns || []).some(same)) return true;
+    return !!definition && (definition.included.some(same)
+        || (!!definition.partitionColumn && same(definition.partitionColumn))
+        || (!!definition.filter && expressionReferencesColumn(definition.filter, column)));
+}
+
+function indexTail(definition, columnName) {
+    let tail = definition.options.length ? ` WITH (${definition.options.join(', ')})` : '';
+    if (definition.space) tail += ` ON ${q(definition.space)}${definition.partitionColumn ? ` (${q(columnName(definition.partitionColumn))})` : ''}`;
+    return tail;
+}
+
+const keyList = (definition, columnName) => definition.keys.map(key => `${q(columnName(key.name))}${key.descending ? ' DESC' : ''}`).join(', ');
+
+function restoreProperties(properties, schema, table, level, name) {
+    return (properties || []).map(property => `EXEC sys.sp_addextendedproperty @name = N'${escapeLiteral(property.name)}', @value = N'${escapeLiteral(property.value)}', @level0type = N'SCHEMA', @level0name = N'${escapeLiteral(schema)}', @level1type = N'TABLE', @level1name = N'${escapeLiteral(table)}', @level2type = N'${level}', @level2name = N'${escapeLiteral(name)}';`);
+}
+
+// The statements that create an index, or the key behind a constraint, the way it was.
+function recreateIndex(ix, { schema, name, label, columnName }) {
+    const definition = ix.definition;
+    if (!definition) {
+        const cols = ix.columns.map(columnName).map(q).join(', ');
+        return [ix.isConstraint ? `ALTER TABLE ${label} ADD CONSTRAINT ${q(ix.name)} UNIQUE (${cols});` : `CREATE ${ix.unique ? 'UNIQUE ' : ''}INDEX ${q(ix.name)} ON ${label} (${cols});`];
+    }
+    const keys = keyList(definition, columnName);
+    const kind = definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED';
+    const tail = indexTail(definition, columnName);
+    const included = definition.included.length ? ` INCLUDE (${definition.included.map(columnName).map(q).join(', ')})` : '';
+    const filter = definition.filter ? ` WHERE ${definition.filter}` : '';
+    return [
+        ix.isConstraint
+            ? `ALTER TABLE ${label} ADD CONSTRAINT ${q(ix.name)} UNIQUE ${kind} (${keys})${tail};`
+            : `CREATE ${ix.unique ? 'UNIQUE ' : ''}${kind} INDEX ${q(ix.name)} ON ${label} (${keys})${included}${filter}${tail};`,
+        ...(definition.disabled ? [`ALTER INDEX ${q(ix.name)} ON ${label} DISABLE;`] : []),
+        ...restoreProperties(definition.properties, schema, name, ix.isConstraint ? 'CONSTRAINT' : 'INDEX', ix.name)
+    ];
+}
+
+// What an ALTER COLUMN takes away when it does not repeat it: the collation (back to the one of
+// the database), SPARSE, and the mask that hides the data.
+function keptAttributes(column) {
+    const original = column.original || {};
+    let kept = original.collation && /char|text/i.test(column.canonicalType) ? ` COLLATE ${original.collation}` : '';
+    if (original.sparse && column.nullable) kept += ' SPARSE';
+    if (original.mask) kept += ` MASKED WITH (FUNCTION = '${escapeLiteral(original.mask)}')`;
+    return kept;
+}
+
+// Making a varchar, nvarchar or varbinary longer is done with its indexes in place.
+function onlyWidens(before, after) {
+    const parts = type => /^(varchar|nvarchar|varbinary)\((\d+)\)$/i.exec(String(type));
+    const [from, to] = [parts(before), parts(after)];
+    return !!from && !!to && from[1].toLowerCase() === to[1].toLowerCase() && Number(to[2]) >= Number(from[2]);
+}
+
 // === ALTER TABLE ===========================================================
 
 function sameNameList(a, b) {
@@ -680,11 +783,8 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
 
     for (const ix of keptIndexes) {
-        for (const col of ix.columns || []) {
-            const lower = String(col).toLowerCase();
-            if (droppedNames.has(lower)) {
-                throw new Error(`Index [${ix.name}] uses the dropped column [${droppedNames.get(lower)}]: drop the index too.`);
-            }
+        for (const column of droppedNames.values()) {
+            if (indexUsesColumn(ix, column)) throw new Error(`Index [${ix.name}] uses the dropped column [${column}]: drop the index too.`);
         }
     }
     for (const fk of keptForeignKeys) {
@@ -735,7 +835,14 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         .filter(column => column.alterNeeded && column.original)
         .map(column => String(column.original.name).toLowerCase());
     const usesAlteredColumn = names => (names || []).some(name => altered.includes(String(name).toLowerCase()));
-    const blockedIndexes = keptIndexes.filter(ix => usesAlteredColumn(ix.columns));
+    const altersIndexed = desired.filter(column => column.alterNeeded && column.original
+        && !(column.nullable === !!column.original.nullable && onlyWidens(column.original.canonicalType, column.canonicalType)));
+    const blockedIndexes = keptIndexes.filter(ix => altersIndexed.some(column => indexUsesColumn(ix, column.original.name)));
+    for (const ix of blockedIndexes) {
+        if (ix.definition && ix.definition.type > 2) {
+            throw new Error(`Index [${ix.name}] (${ix.definition.kind.toLowerCase()}) uses a column whose type changes: drop it first, and create it again after.`);
+        }
+    }
     const blockedForeignKeys = keptForeignKeys.filter(fk => usesAlteredColumn(fk.columns));
     const primaryKeyBlocked = !!original.primaryKey && usesAlteredColumn(original.primaryKey.columns);
 
@@ -772,9 +879,18 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(column.defaultName)};`);
     }
 
-    // 3. The primary key, when its columns changed (a rename counts as a change),
-    //    or when a column of it changes: the server refuses the ALTER COLUMN
-    //    while the key is there.
+    // 3. What uses a column whose type changes: the server refuses the ALTER COLUMN while it is
+    //    there (Msg 5074, Msg 4922). The clustered index goes last, and comes back first: the
+    //    others are not built twice.
+    const clusteredLast = [...blockedIndexes].sort((a, b) => Number(!!a.definition && a.definition.type === 1) - Number(!!b.definition && b.definition.type === 1));
+    for (const fk of blockedForeignKeys) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(fk.name)};`);
+    for (const ix of clusteredLast) {
+        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(ix.name)};`);
+        else statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`);
+    }
+
+    //    The primary key, when its columns changed (a rename counts as a change),
+    //    or when a column of it changes.
     if ((pkChanged || primaryKeyBlocked) && original.primaryKey) {
         statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(original.primaryKey.name)};`);
     }
@@ -802,17 +918,9 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
 
     // 6. Altered columns and new ones.
-    // The indexes and the foreign keys that use a column whose type changes
-    // are dropped first: the server refuses the ALTER COLUMN while they are
-    // there (Msg 5074, Msg 4922).
-    for (const ix of blockedIndexes) {
-        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(ix.name)};`);
-        else statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`);
-    }
-    for (const fk of blockedForeignKeys) statements.push(`ALTER TABLE ${label} DROP CONSTRAINT ${q(fk.name)};`);
     for (const column of desired) {
         if (column.alterNeeded) {
-            statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${column.canonicalType} ${column.nullable ? 'NULL' : 'NOT NULL'};`);
+            statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${column.canonicalType}${keptAttributes(column)} ${column.nullable ? 'NULL' : 'NOT NULL'};`);
         }
     }
     for (const column of desired) {
@@ -827,23 +935,33 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
 
     // 8. The new primary key, then indexes and foreign keys.
+    // The indexes and the foreign keys that were dropped for the altered columns come back as
+    // they were, once the columns are changed.
+    const comesBack = [...clusteredLast].reverse().map(ix => ({ clustered: !!ix.definition && ix.definition.type === 1, sql: recreateIndex(ix, { schema, name, label, columnName }) }));
     if ((pkChanged || primaryKeyBlocked) && desiredPkColumns.length > 0) {
-        statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(pkName)} PRIMARY KEY (${desiredPkColumns.map(q).join(', ')});`);
-    } else if (primaryKeyBlocked && original.primaryKey) {
-        statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(original.primaryKey.name)} PRIMARY KEY (${originalPkColumns.map(q).join(', ')});`);
+        const definition = original.primaryKey && original.primaryKey.definition;
+        const known = definition ? new Map(definition.keys.map(key => [columnName(key.name).toLowerCase(), key.descending])) : new Map();
+        const keys = desiredPkColumns.map(column => `${q(column)}${known.get(column.toLowerCase()) ? ' DESC' : ''}`).join(', ');
+        const partitioned = definition && definition.partitionColumn && !desiredPkColumns.some(column => column.toLowerCase() === columnName(definition.partitionColumn).toLowerCase());
+        const kind = definition ? ` ${definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED'}` : '';
+        comesBack.push({
+            clustered: !definition || definition.type === 1,
+            sql: [
+                `ALTER TABLE ${label} ADD CONSTRAINT ${q(pkName)} PRIMARY KEY${kind} (${keys})${definition && !partitioned ? indexTail(definition, columnName) : ''};`,
+                ...(definition ? restoreProperties(definition.properties, schema, name, 'CONSTRAINT', pkName) : [])
+            ]
+        });
     }
-    // The indexes and the foreign keys that were dropped for the altered
-    // columns come back, once the columns are changed.
-    for (const ix of blockedIndexes) {
-        const cols = ix.columns.map(columnName);
-        if (ix.isConstraint) statements.push(`ALTER TABLE ${label} ADD CONSTRAINT ${q(ix.name)} UNIQUE (${cols.map(q).join(', ')});`);
-        else statements.push(`CREATE ${ix.unique ? 'UNIQUE ' : ''}INDEX ${q(ix.name)} ON ${label} (${cols.map(q).join(', ')});`);
-    }
+    for (const item of [...comesBack.filter(entry => entry.clustered), ...comesBack.filter(entry => !entry.clustered)]) statements.push(...item.sql);
     for (const fk of blockedForeignKeys) {
-        let sql = `ALTER TABLE ${label} ADD CONSTRAINT ${q(fk.name)} FOREIGN KEY (${fk.columns.map(columnName).map(q).join(', ')}) REFERENCES ${q(fk.refSchema)}.${q(fk.refTable)} (${fk.refColumns.map(q).join(', ')})`;
+        // A key that was not trusted, or was disabled, stays so: the rows are not checked again.
+        let sql = `ALTER TABLE ${label}${fk.notTrusted || fk.disabled ? ' WITH NOCHECK' : ''} ADD CONSTRAINT ${q(fk.name)} FOREIGN KEY (${fk.columns.map(columnName).map(q).join(', ')}) REFERENCES ${q(fk.refSchema)}.${q(fk.refTable)} (${fk.refColumns.map(q).join(', ')})`;
         if (fk.onDelete && fk.onDelete !== 'NO ACTION') sql += ` ON DELETE ${fk.onDelete}`;
         if (fk.onUpdate && fk.onUpdate !== 'NO ACTION') sql += ` ON UPDATE ${fk.onUpdate}`;
+        if (fk.notForReplication) sql += ' NOT FOR REPLICATION';
         statements.push(`${sql};`);
+        if (fk.disabled) statements.push(`ALTER TABLE ${label} NOCHECK CONSTRAINT ${q(fk.name)};`);
+        statements.push(...restoreProperties(fk.properties, schema, name, 'CONSTRAINT', fk.name));
     }
     for (const ix of indexes) statements.push(ix.sql);
     for (const fk of foreignKeys) statements.push(fk.sql);
@@ -860,7 +978,9 @@ const TABLE_DESIGN_COLUMNS_SQL = `
            c.max_length, c.precision, c.scale, c.is_nullable, c.is_identity, c.is_computed,
            ic.seed_value, ic.increment_value,
            cc.definition AS computed_definition,
-           dc.name AS default_name, dc.definition AS default_definition
+           dc.name AS default_name, dc.definition AS default_definition,
+           CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS sysname) THEN c.collation_name END AS own_collation,
+           c.is_sparse, (SELECT mc.masking_function FROM sys.masked_columns mc WHERE mc.object_id = c.object_id AND mc.column_id = c.column_id AND mc.is_masked = 1) AS masking_function
     FROM sys.columns c
     JOIN sys.types t ON t.user_type_id = c.user_type_id
     LEFT JOIN sys.types bt ON bt.user_type_id = c.system_type_id
@@ -873,12 +993,22 @@ const TABLE_DESIGN_COLUMNS_SQL = `
 
 const TABLE_DESIGN_INDEXES_SQL = `
     SELECT i.index_id, i.name AS index_name, i.is_primary_key, i.is_unique, i.is_unique_constraint,
-           i.has_filter, c.name AS column_name, ic.key_ordinal, ic.is_included_column
+           i.has_filter, c.name AS column_name, ic.key_ordinal, ic.is_included_column, ic.is_descending_key, ic.partition_ordinal,
+           ds.name AS data_space, RTRIM(ds.type) AS data_space_type, ds.is_default AS data_space_is_default, st.no_recompute,
+           (SELECT x.* FROM sys.indexes x WHERE x.object_id = i.object_id AND x.index_id = i.index_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS index_json,
+           (SELECT p.partition_number AS number, p.data_compression_desc AS kind FROM sys.partitions p
+            WHERE p.object_id = i.object_id AND p.index_id = i.index_id ORDER BY p.partition_number FOR JSON PATH) AS partitions_json,
+           (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
+            WHERE (ep.class = 7 AND ep.major_id = i.object_id AND ep.minor_id = i.index_id AND kc.object_id IS NULL)
+               OR (ep.class = 1 AND ep.major_id = kc.object_id AND ep.minor_id = 0) FOR JSON PATH) AS properties_json
     FROM sys.indexes i
     JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
     JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-    WHERE i.object_id = @objectId AND i.index_id > 0 AND i.type IN (1, 2) AND ic.is_included_column = 0
-    ORDER BY i.is_primary_key DESC, i.index_id, ic.key_ordinal
+    LEFT JOIN sys.data_spaces ds ON ds.data_space_id = i.data_space_id
+    LEFT JOIN sys.stats st ON st.object_id = i.object_id AND st.stats_id = i.index_id
+    LEFT JOIN sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
+    WHERE i.object_id = @objectId AND i.index_id > 0 AND i.is_hypothetical = 0
+    ORDER BY i.is_primary_key DESC, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id
 `;
 
 const TABLE_DESIGN_FOREIGN_KEYS_SQL = `
@@ -887,7 +1017,9 @@ const TABLE_DESIGN_FOREIGN_KEYS_SQL = `
            fk.update_referential_action_desc AS on_update,
            rs.name AS ref_schema, rt.name AS ref_table,
            pc.name AS column_name, rc.name AS ref_column,
-           fkc.constraint_column_id
+           fkc.constraint_column_id, fk.is_disabled, fk.is_not_trusted, fk.is_not_for_replication,
+           (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
+            WHERE ep.class = 1 AND ep.major_id = fk.object_id AND ep.minor_id = 0 FOR JSON PATH) AS properties_json
     FROM sys.foreign_keys fk
     JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
     JOIN sys.tables rt ON rt.object_id = fk.referenced_object_id
@@ -923,7 +1055,7 @@ module.exports = {
     splitColumnType, defaultArgsForType, normalizeColumnType, isIdentityType,
     unwrapDefault, defaultKey, validateDefaultExpression, validateCheckExpression,
     expressionReferencesColumn,
-    buildCreateTableScript, buildAlterTableScript,
+    buildCreateTableScript, buildAlterTableScript, readIndexDefinition,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
     TABLE_DESIGN_CHECKS_SQL, TARGET_COLUMNS_SQL
 };
