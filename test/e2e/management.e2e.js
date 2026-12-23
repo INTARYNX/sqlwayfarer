@@ -128,6 +128,53 @@ suite('e2e: the Management tab', function () {
 			check.done();
 		});
 
+		test(theme + ': a row leads to its fix, and an object to its actions', async () => {
+			const check = checker();
+			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 });
+			p.setDefaultTimeout(5000);
+			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+			const last = command => p.evaluate(name => window.__sent.filter(m => m.command === name).pop(), command);
+			const value = (id, name) => p.locator(`.mgmt-action[data-action=${id}] [data-param=${name}]`).inputValue();
+			await post({ command: 'connectionStatus', success: true, message: 'ok' });
+			await post({ command: 'databasesLoaded', databases: ['Demo', 'Sales'], currentDatabase: 'Demo' });
+			await p.click('[data-tab=management]');
+			await p.evaluate(() => window.managementManager.openAction('S12', {}));
+			const asked = await last('managementReport');
+			await post({ command: 'managementReportResult', action: 'S12', database: 'Demo', requestId: asked.requestId, report: { sections: [{
+				title: 'Findings', columns: ['severity', 'database_name', 'finding'], rows: [
+					{ severity: 'High', database_name: 'Sales', finding: 'No log backup.', check: 'logBackup' },
+					{ severity: 'Low', database_name: 'Gone', finding: 'No full backup.', check: 'fullBackup' }
+				]
+			}] } });
+			check(await p.locator('.agent-badge-bad').textContent() === 'High', theme + ': the severity has its colour');
+			await p.fill('#managementFilter', 'nothing like this');
+			await p.click('.mgmt-row-links .mgmt-link:has-text("Switch to SIMPLE")');
+			check(await p.evaluate(() => appState.currentDatabase) === 'Sales', theme + ': the database of the row is selected');
+			check(await value('B2', 'option') === 'RECOVERY' && await value('B2', 'value') === 'SIMPLE', theme + ': the form is filled in');
+			check(await p.evaluate(() => document.activeElement.closest('.mgmt-action').dataset.action) === 'B2', theme + ': its button has the focus');
+			check(!(await last('managementScript')), theme + ': no script before the user asks');
+			await p.click('.mgmt-row-links .mgmt-link:has-text("Back up…")');
+			check((await p.textContent('#managementReportNote')).startsWith('Gone is not in the database list'), theme + ': a database the toolbar has not is said');
+
+			await p.click('[data-tab=explorer]');
+			await post({ command: 'objectsLoaded', database: 'Sales', objects: [{ name: 'Orders', qualified_name: 'dbo.Orders', schema_name: 'dbo', object_type: 'Table' }] });
+			const menu = () => p.locator('.script-menu .script-menu-item').allTextContents();
+			await p.click('.object-item', { button: 'right' });
+			check((await menu()).includes('New index…'), theme + ': the menu has the first actions: ' + await menu());
+			await p.click('.script-menu-item:has-text("Manage…")');
+			check((await menu()).includes('Compress…') && !(await menu()).includes('Copy name'), theme + ': the others are behind Manage');
+			await p.click('.script-menu-item:has-text("Update statistics")');
+			check(await p.isVisible('#managementTab') && await value('M3', 'tableName') === 'dbo.Orders', theme + ': the tab opens with the table');
+			await p.click('[data-tab=explorer]');
+			await p.click('.object-item', { button: 'right' });
+			await p.click('.script-menu-item:has-text("Index fragmentation")');
+			const report = await last('managementReport');
+			check(report.action === 'I3' && report.params.tableName === 'dbo.Orders' && report.database === 'Sales', theme + ': a report runs at once');
+			check(p.errors.length === 0, theme + ': no page error (' + p.errors.join(' | ') + ')');
+			await p.close();
+			check.done();
+		});
+
 		test(theme + ': catalogue, filter, reports, links, MOVE restore and script', async () => {
 			const check = checker();
 			const p = unfolding(await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', theme, { width: 1280, height: 820 }));
@@ -221,7 +268,7 @@ suite('e2e: the Management tab', function () {
 			await p.waitForTimeout(100);
 			const s2Request = await last();
 			await post({ command: 'managementReportResult', action: 'S2', database: 'Demo', requestId: s2Request.requestId, report: S2_REPORT });
-			check((await p.locator('#managementReportBody .mgmt-link').count()) === 2, theme + ': the database names are links');
+			check((await p.locator('#managementReportBody .mgmt-link[data-database]').count()) === 2, theme + ': the database names are links');
 			await clear();
 			await p.click('#managementReportBody .mgmt-link[data-database=Sales]');
 			await p.waitForTimeout(150);

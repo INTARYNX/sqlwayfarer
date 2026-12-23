@@ -5732,6 +5732,21 @@ table.fp-cols .fp-center { text-align: center; }
     background: none;
 }
 
+/* What a row leads to: stays at the right edge while a wide table scrolls. */
+.mgmt-table th.mgmt-row-links,
+.mgmt-table td.mgmt-row-links {
+    position: sticky;
+    right: 0;
+    background: var(--vscode-editor-background);
+    white-space: nowrap;
+}
+
+.mgmt-table tbody tr:hover td.mgmt-row-links {
+    background: linear-gradient(var(--vscode-list-hoverBackground), var(--vscode-list-hoverBackground)), var(--vscode-editor-background);
+}
+
+.mgmt-table td.mgmt-row-links .mgmt-link + .mgmt-link { margin-left: 10px; }
+
 @media (max-width: 860px) {
     .management-body {
         grid-template-columns: 1fr;

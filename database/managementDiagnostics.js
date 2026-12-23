@@ -31,7 +31,8 @@ function utcTime(text) {
 // `now` is the time of the server ('yyyy-mm-dd hh:mm:ss').
 function healthFindings(databases, configuration, now) {
     const findings = [];
-    const add = (severity, database, finding) => findings.push({ severity, database_name: database, finding });
+    // `check` names the check: the page knows the fix of each one (webview/managementLinks.js).
+    const add = (severity, database, finding, check) => findings.push({ severity, database_name: database, finding, check });
     const current = utcTime(now);
     const age = text => {
         const time = utcTime(text);
@@ -41,46 +42,46 @@ function healthFindings(databases, configuration, now) {
         const name = row.database_name;
         if (name === 'tempdb') continue;
         if (row.state_desc !== 'ONLINE') {
-            add('High', name, `The database is ${row.state_desc}.`);
+            add('High', name, `The database is ${row.state_desc}.`, { OFFLINE: 'offline', RESTORING: 'restoring', SUSPECT: 'damaged', EMERGENCY: 'damaged' }[row.state_desc]);
             continue;
         }
         const fullAge = age(row.last_full_backup);
         if (row.last_full_backup === null || row.last_full_backup === undefined) {
-            add('High', name, 'No full backup in the msdb history.');
+            add('High', name, 'No full backup in the msdb history.', 'fullBackup');
         } else if (fullAge !== null && fullAge > FULL_BACKUP_DAYS * DAY_MS) {
-            add('High', name, `The last full backup is ${Math.floor(fullAge / DAY_MS)} days old.`);
+            add('High', name, `The last full backup is ${Math.floor(fullAge / DAY_MS)} days old.`, 'fullBackup');
         }
         if (row.recovery_model_desc === 'FULL' && name !== 'model') {
             const logAge = age(row.last_log_backup);
             if (row.last_log_backup === null || row.last_log_backup === undefined) {
-                add('High', name, 'The recovery model is FULL and no log backup was ever taken: the log is never truncated.');
+                add('High', name, 'The recovery model is FULL and no log backup was ever taken: the log is never truncated.', 'logBackup');
             } else if (logAge !== null && logAge > LOG_BACKUP_HOURS * 3600 * 1000) {
-                add('Medium', name, `The recovery model is FULL and the last log backup is ${Math.floor(logAge / 3600000)} hours old.`);
+                add('Medium', name, `The recovery model is FULL and the last log backup is ${Math.floor(logAge / 3600000)} hours old.`, 'logBackup');
             }
         }
         const checkAge = age(row.last_good_checkdb);
         if (name !== 'model' && name !== 'msdb' && name !== 'master') {
             if (row.last_good_checkdb === null || row.last_good_checkdb === undefined || String(row.last_good_checkdb).startsWith('1900')) {
-                add('Medium', name, 'DBCC CHECKDB never completed without errors (or the date is unknown).');
+                add('Medium', name, 'DBCC CHECKDB never completed without errors (or the date is unknown).', 'checkdb');
             } else if (checkAge !== null && checkAge > CHECKDB_DAYS * DAY_MS) {
-                add('Medium', name, `The last good DBCC CHECKDB is ${Math.floor(checkAge / DAY_MS)} days old.`);
+                add('Medium', name, `The last good DBCC CHECKDB is ${Math.floor(checkAge / DAY_MS)} days old.`, 'checkdb');
             }
         }
-        if (Number(row.is_auto_close_on) === 1) add('Medium', name, 'AUTO_CLOSE is ON.');
-        if (Number(row.is_auto_shrink_on) === 1) add('Medium', name, 'AUTO_SHRINK is ON: it fragments the indexes and loops with the growth.');
+        if (Number(row.is_auto_close_on) === 1) add('Medium', name, 'AUTO_CLOSE is ON.', 'autoClose');
+        if (Number(row.is_auto_shrink_on) === 1) add('Medium', name, 'AUTO_SHRINK is ON: it fragments the indexes and loops with the growth.', 'autoShrink');
         if (row.page_verify_option_desc && row.page_verify_option_desc !== 'CHECKSUM') {
-            add('Medium', name, `PAGE_VERIFY is ${row.page_verify_option_desc}, not CHECKSUM.`);
+            add('Medium', name, `PAGE_VERIFY is ${row.page_verify_option_desc}, not CHECKSUM.`, 'pageVerify');
         }
         if (Number(row.vlf_count) > MANY_VLF) {
-            add('Low', name, `${row.vlf_count} virtual log files: a slow recovery and slow log backups. Grow the log in larger steps.`);
+            add('Low', name, `${row.vlf_count} virtual log files: a slow recovery and slow log backups. Grow the log in larger steps.`, 'logParts');
         }
     }
     for (const row of configuration) {
         if (row.name === 'max server memory (MB)' && Number(row.value_in_use) === 2147483647) {
-            add('Medium', '(instance)', 'max server memory is still the default (unlimited): leave memory to the operating system.');
+            add('Medium', '(instance)', 'max server memory is still the default (unlimited): leave memory to the operating system.', 'memory');
         }
         if (row.name === 'cost threshold for parallelism' && Number(row.value_in_use) === 5) {
-            add('Low', '(instance)', 'cost threshold for parallelism is still 5, a value from the 90s.');
+            add('Low', '(instance)', 'cost threshold for parallelism is still 5, a value from the 90s.', 'parallelism');
         }
     }
     const rank = { High: 0, Medium: 1, Low: 2 };
@@ -165,7 +166,7 @@ async function run(reports, action, database, p) {
 
 async function health(reports) {
     const databasesSql = `SELECT d.name AS database_name, d.state_desc, d.recovery_model_desc,
-       CONVERT(varchar(19), CAST(DATABASEPROPERTYEX(d.name, 'LastGoodCheckDbTime') AS datetime), 120) AS last_good_checkdb,
+       CONVERT(varchar(19), NULLIF(CAST(DATABASEPROPERTYEX(d.name, 'LastGoodCheckDbTime') AS datetime), '19000101'), 120) AS last_good_checkdb,
        CONVERT(varchar(19), b.last_full, 120) AS last_full_backup,
        CONVERT(varchar(19), b.last_diff, 120) AS last_diff_backup,
        CONVERT(varchar(19), b.last_log, 120) AS last_log_backup,
@@ -177,6 +178,7 @@ OUTER APPLY (
            MAX(CASE WHEN bs.type = 'L' THEN bs.backup_finish_date END) AS last_log
     FROM msdb.dbo.backupset bs WHERE bs.database_name = d.name
 ) b
+WHERE d.source_database_id IS NULL
 ORDER BY CASE WHEN d.database_id <= 4 THEN 0 ELSE 1 END, d.name`;
     const logSql = `SELECT d.name AS database_name, COUNT(*) AS vlf_count
 FROM sys.databases d

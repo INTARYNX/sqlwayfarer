@@ -323,38 +323,14 @@ class AgentManager extends AgentBaseManager {
         return super.cellHtml(column, value, row);
     }
 
-    // Puts a value in the form of an action, the way the user would have left it.
-    setParam(actionId, name, value) {
-        const row = this.rows.get(actionId);
-        const field = row ? row.querySelector('[data-param="' + name + '"]') : null;
-        if (!field) return;
-        // A list the server has not answered yet only holds its placeholder.
-        if (field.tagName === 'SELECT' && !Array.from(field.options).some(option => option.value === value)) {
-            const option = document.createElement('option');
-            option.value = value;
-            option.textContent = value;
-            field.appendChild(option);
-        }
-        this.setField(field, value);
-        this.clearActionError(actionId);
-        this.applyConditions(actionId);
-        this.refreshDependentOptions(actionId, name);
-    }
-
     // The action of a row link: its form is filled in and shown on the left, then it runs.
     openAction(actionId, values) {
-        const row = this.rows.get(actionId);
-        if (!row) return;
-        for (const name of Object.keys(values)) this.setParam(actionId, name, values[name]);
-        if (this.filter || this.kindFilter !== 'all') {
-            this.filter = '';
-            this.kindFilter = 'all';
-            this.el.filter.value = '';
-            if (this.el.kindFilter) this.el.kindFilter.value = 'all';
-            this.applyFilter();
-        }
-        this.reveal(actionId);
-        this.run(actionId);
+        if (this.fillAction(actionId, values)) this.run(actionId);
+    }
+
+    // The links of the Agent rows are those of the job, under its name.
+    rowLinks() {
+        return [];
     }
 
     onBodyClick(event) {

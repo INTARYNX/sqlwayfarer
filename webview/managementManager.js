@@ -19,6 +19,11 @@ const MANAGEMENT_SERVER_KINDS = (typeof module !== 'undefined' && module.exports
     ? require('./managementActions').MANAGEMENT_SERVER_LISTS
     : MANAGEMENT_SERVER_LISTS;
 
+// Where a row leads and which cells carry a colour: webview/managementLinks.js.
+const MANAGEMENT_ROW_LINKS = (typeof module !== 'undefined' && module.exports)
+    ? require('./managementLinks')
+    : { linksOfRow, managementBadge };
+
 // === Input masks ===========================================================
 // What a field may hold while it is typed, the value it sends and what is
 // checked when the action is run. The mask of a parameter is declared in the
@@ -504,6 +509,11 @@ class ManagementManager {
                 this.openSessionQuery(link.dataset.sql);
                 return;
             }
+            if (link.dataset.rowLink !== undefined) {
+                const target = JSON.parse(link.dataset.rowLink);
+                this.openAction(target.action, target.values, target.database);
+                return;
+            }
             if (link.dataset.script !== undefined) {
                 this.openScriptLink(link.dataset.script);
                 return;
@@ -695,6 +705,83 @@ class ManagementManager {
             return;
         }
         this.reveal(actionId);
+    }
+
+    // === Forms filled in from elsewhere =====================================
+
+    // Puts a value in the form of an action, the way the user would have left it.
+    setParam(actionId, name, value) {
+        const row = this.rows.get(actionId);
+        const field = row ? row.querySelector('[data-param="' + name + '"]') : null;
+        if (!field) return;
+        const given = value === null || value === undefined ? '' : String(value);
+        // A list the server has not answered yet only holds its placeholder.
+        if (field.tagName === 'SELECT' && !Array.from(field.options).some(option => option.value === given)) {
+            const option = document.createElement('option');
+            option.value = given;
+            option.textContent = given;
+            field.appendChild(option);
+        }
+        this.setField(field, given);
+        this.clearActionError(actionId);
+        this.applyConditions(actionId);
+        this.refreshDependentOptions(actionId, name);
+    }
+
+    // Fills in the form of an action and shows it on the left, whatever the list was filtered by.
+    fillAction(actionId, values) {
+        if (!this.rows.has(actionId)) return false;
+        if (this.filter || this.kindFilter !== 'all') {
+            this.filter = '';
+            this.kindFilter = 'all';
+            this.el.filter.value = '';
+            if (this.el.kindFilter) this.el.kindFilter.value = 'all';
+            this.applyFilter();
+        }
+        this.reveal(actionId);
+        for (const name of Object.keys(values || {})) this.setParam(actionId, name, values[name]);
+        return true;
+    }
+
+    // Opens an action from a row or an object: a report runs, a script waits with its form
+    // filled in, for the user to check it. `database` is selected first.
+    openAction(actionId, values, database) {
+        const action = this.actions.get(actionId);
+        if (!action) return;
+        if (database && !this.sameDatabase(database, appState.currentDatabase || null)) {
+            if (window.explorerManager) window.explorerManager.selectDatabase(database);
+            if (!this.sameDatabase(database, appState.currentDatabase || null)) {
+                this.setNote(`${database} is not in the database list of the toolbar: select it there first.`, 'error');
+                return;
+            }
+        }
+        if (window.tabManager && !this.isOnScreen()) window.tabManager.switchTab('management');
+        this.fillAction(actionId, values);
+        const row = this.rows.get(actionId);
+        if (action.kind === 'report') {
+            this.run(actionId);
+            return;
+        }
+        const blocked = this.blockedReason(action);
+        if (blocked) {
+            this.showActionError(actionId, blocked);
+            return;
+        }
+        row.classList.add('flash');
+        setTimeout(() => row.classList.remove('flash'), 1200);
+        const button = row.querySelector('.mgmt-run-btn');
+        if (button) button.focus();
+        this.setNote(`${action.label} is filled in on the left${database ? ` for ${database}` : ''}: check it, then write its script.`, 'success');
+    }
+
+    // The links of a row of the report on screen.
+    rowLinks(part, row) {
+        return MANAGEMENT_ROW_LINKS.linksOfRow(this.reportAction, part.title, row, this.shown ? this.shown.params : {})
+            .filter(link => this.actions.has(link.action) && !this.blockedReason(this.actions.get(link.action)));
+    }
+
+    rowLinksHtml(links) {
+        return `<td class="mgmt-row-links">${links.map(link => `<button type="button" class="mgmt-link" data-row-link="${escapeHtml(JSON.stringify(link))}" title="${escapeHtml(this.actions.get(link.action).label)}">${escapeHtml(link.label)}</button>`).join('')}</td>`;
     }
 
     // Shows one action: its group open, its form unfolded, scrolled into view.
@@ -1707,7 +1794,7 @@ class ManagementManager {
     }
 
     // A third argument carries the whole row of the section, for a tab whose cells depend on its other columns.
-    cellHtml(column, value) {
+    cellHtml(column, value, row) {
         const textValue = cellText(value);
         const links = this.report && this.report.rowLink;
         const link = links && links.kind === 'selectDatabase' && links.column === column;
@@ -1723,6 +1810,8 @@ class ManagementManager {
         if (scriptLink) {
             return `<td><button type="button" class="mgmt-link" data-script="${escapeHtml(textValue)}" title="Open the T-SQL script of this path in a new query tab">${escapeHtml(textValue)}</button></td>`;
         }
+        const badge = MANAGEMENT_ROW_LINKS.managementBadge(column, value, row);
+        if (badge) return `<td><span class="agent-badge agent-badge-${badge.tone}">${escapeHtml(badge.label)}</span></td>`;
         return `<td>${escapeHtml(textValue)}</td>`;
     }
 
@@ -1735,7 +1824,14 @@ class ManagementManager {
         const total = (part.rows || []).length;
         const rows = this.visibleRows(part);
         const state = this.sectionState(part);
-        const html = rows.map(row => `<tr>${columns.map(column => this.cellHtml(column, row[column], row)).join('')}</tr>`);
+        // What a row leads to is a last column that stays in sight; it is not part of what is copied or saved.
+        const links = rows.map(row => this.rowLinks(part, row));
+        const linked = links.some(list => list.length > 0);
+        const html = rows.map((row, at) => `<tr>${columns.map(column => this.cellHtml(column, row[column], row)).join('')}${linked ? this.rowLinksHtml(links[at]) : ''}</tr>`);
+        const head = element.querySelector('thead tr');
+        const corner = head.querySelector('.mgmt-row-links');
+        if (linked && !corner) head.insertAdjacentHTML('beforeend', '<th class="mgmt-row-links" aria-label="Actions"></th>');
+        if (!linked && corner) corner.remove();
         if (rows.length === 0) {
             html.push(`<tr><td class="mgmt-empty-cell" colspan="${Math.max(1, columns.length)}">${total === 0 ? 'No rows.' : 'No row matches the filter.'}</td></tr>`);
         }

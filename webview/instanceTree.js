@@ -488,12 +488,14 @@ class InstanceTree {
                 separatorBefore: i === 0,
                 onClick: () => post('generateInstanceScript', { scriptType: opt.type })
             }));
+            items.push(...window.explorerManager.managementItems(row, at, object.object_type, object.qualified_name, database));
             items.push({ label: 'Rename…', separatorBefore: true, onClick: () => act('renameInstanceObject') });
             items.push({ label: 'Delete…', onClick: () => act('dropInstanceObject') });
             items.push({ label: 'Copy name', separatorBefore: true, onClick: () => navigator.clipboard.writeText(object.qualified_name).catch(() => {}) });
         } else {
             items.push({ label: 'Refresh', onClick: () => this.refreshDatabase(database) });
             if (row.dataset.kind === 'db') {
+                items.push(...window.explorerManager.managementItems(row, at, 'Database', database, database));
                 items.push({ label: 'Copy name', onClick: () => navigator.clipboard.writeText(database).catch(() => {}) });
             }
         }

@@ -283,12 +283,32 @@ class ExplorerObjectListMethods {
                 command: 'generateScript', database, objectName: qualified, objectType: obj.object_type, scriptType: opt.type
             })
         }));
+        items.push(...this.managementItems(row, at, obj.object_type, qualified, database));
         items.push({
             label: 'Copy name',
             separatorBefore: true,
             onClick: () => navigator.clipboard.writeText(qualified).catch(() => {})
         });
         this._openPopupMenu(row, items, { at });
+    }
+
+    // The Management actions of an object (or of a database): the first ones in the menu itself,
+    // the others behind "Manage…", which opens in its place.
+    managementItems(anchor, at, type, name, database) {
+        const manager = window.managementManager;
+        if (!manager) return [];
+        const items = (OBJECT_LINKS[type] || []).filter(link => manager.actions.has(link.action) && !manager.blockedReason(manager.actions.get(link.action)))
+            .map(link => ({
+                short: link.short,
+                label: link.label,
+                title: manager.actions.get(link.action).description,
+                onClick: () => manager.openAction(link.action, link.values(name), database)
+            }));
+        const menu = items.filter(item => item.short);
+        const others = items.filter(item => !item.short);
+        if (others.length) menu.push({ label: 'Manage…', title: 'The other actions of the Management tab', onClick: () => this._openPopupMenu(anchor, others, { at }) });
+        if (menu.length) menu[0].separatorBefore = true;
+        return menu;
     }
 
     _buildStatsBadge(qualifiedName) {
