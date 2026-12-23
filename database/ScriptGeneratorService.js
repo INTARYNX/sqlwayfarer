@@ -5,10 +5,10 @@ const DataDictionaryService = require('./DataDictionaryService');
 const { bracketIdentifier } = require('./sqlIdentifier');
 const { parseHeader } = require('./sqlHeader');
 
-const DROP_KEYWORD = { View: 'VIEW', Procedure: 'PROCEDURE', Function: 'FUNCTION' };
+const DROP_KEYWORD = { Table: 'TABLE', View: 'VIEW', Procedure: 'PROCEDURE', Function: 'FUNCTION' };
 
 // Generates ready-to-edit SQL scripts for the Explorer "Script" button:
-// SELECT / INSERT / UPDATE / CREATE for tables, SELECT / CREATE for views,
+// SELECT / INSERT / UPDATE / DELETE / CREATE for tables, SELECT / CREATE for views,
 // EXEC / CREATE for procedures, SELECT / CREATE for functions; DROP and CREATE
 // for the code objects, to change them (it works on every version of SQL Server).
 // Table DDL is rebuilt from metadata; code objects reuse OBJECT_DEFINITION.
@@ -22,18 +22,22 @@ class ScriptGeneratorService {
         const { schema, objectName: name } = parseObjectName(objectName);
         const bracketed = `${ScriptGeneratorService.bracket(schema)}.${ScriptGeneratorService.bracket(name)}`;
 
+        if (scriptType === 'drop' && DROP_KEYWORD[objectType]) return ScriptGeneratorService.buildDrop(bracketed, objectType);
+
         switch (`${objectType}:${scriptType}`) {
             // All table-shaped scripts start from the same metadata fetch
             case 'Table:select':
             case 'View:select':
             case 'Table:insert':
             case 'Table:update':
+            case 'Table:delete':
             case 'Table:create': {
                 const details = await this._databaseService.getTableDetails(database, objectName);
                 switch (scriptType) {
                     case 'select': return ScriptGeneratorService.buildSelect(bracketed, details.columns);
                     case 'insert': return ScriptGeneratorService.buildInsert(bracketed, details.columns);
                     case 'update': return ScriptGeneratorService.buildUpdate(bracketed, details.columns, details.indexes);
+                    case 'delete': return ScriptGeneratorService.buildDelete(bracketed, details.columns, details.indexes);
                     default:       return ScriptGeneratorService.buildCreateTable(bracketed, details);
                 }
             }
@@ -49,6 +53,9 @@ class ScriptGeneratorService {
             case 'View:create':
             case 'Procedure:create':
             case 'Function:create':
+            case 'View:alter':
+            case 'Procedure:alter':
+            case 'Function:alter':
             case 'View:dropcreate':
             case 'Procedure:dropcreate':
             case 'Function:dropcreate': {
@@ -56,6 +63,7 @@ class ScriptGeneratorService {
                 if (!definition) {
                     throw new Error(`No definition available for ${objectName} (the object may be encrypted).`);
                 }
+                if (scriptType === 'alter') return ScriptGeneratorService.buildAlter(definition);
                 if (scriptType === 'dropcreate') return ScriptGeneratorService.buildDropCreate(bracketed, objectType, definition);
                 return definition.trim();
             }
@@ -67,11 +75,25 @@ class ScriptGeneratorService {
     // The object is dropped if it is there, then created again (its
     // permissions go with the drop).
     static buildDropCreate(bracketed, objectType, definition) {
+        const create = ScriptGeneratorService._withKeyword(definition, 'CREATE');
+        return `${ScriptGeneratorService.buildDrop(bracketed, objectType)}\nGO\n${create}`;
+    }
+
+    // To change a module and keep its permissions ("Modify").
+    static buildAlter(definition) {
+        return ScriptGeneratorService._withKeyword(definition, 'ALTER');
+    }
+
+    static buildDrop(bracketed, objectType) {
+        return `IF OBJECT_ID(N'${bracketed.replace(/'/g, "''")}') IS NOT NULL\n    DROP ${DROP_KEYWORD[objectType]} ${bracketed};`;
+    }
+
+    // The definition, opened by this word instead of the CREATE or ALTER it was last submitted with.
+    static _withKeyword(definition, keyword) {
         const text = definition.trim();
         const header = parseHeader(text);
         if (!header) throw new Error('The definition does not start with CREATE or ALTER.');
-        const create = `${text.slice(0, header.start)}CREATE${text.slice(header.end)}`;
-        return `IF OBJECT_ID(N'${bracketed.replace(/'/g, "''")}') IS NOT NULL\n    DROP ${DROP_KEYWORD[objectType]} ${bracketed};\nGO\n${create}`;
+        return `${text.slice(0, header.start)}${keyword}${text.slice(header.end)}`;
     }
 
     async _getParameters(database, schema, name) {
@@ -170,22 +192,26 @@ class ScriptGeneratorService {
             return `${prefix}${ScriptGeneratorService.bracket(c.COLUMN_NAME)} = ${placeholder}${i < writable.length - 1 ? ',' : ''} -- ${type}`;
         }).join('\n');
 
-        // WHERE on the primary key so the template is safe to run once filled in
+        return `UPDATE ${bracketed}\n${sets}\n${ScriptGeneratorService._whereKey(columns, indexes)}`;
+    }
+
+    static buildDelete(bracketed, columns, indexes) {
+        return `DELETE FROM ${bracketed}\n${ScriptGeneratorService._whereKey(columns, indexes)}`;
+    }
+
+    // WHERE on the primary key so the template is safe to run once filled in
+    static _whereKey(columns, indexes) {
         const pk = (indexes || []).find(ix => ix.is_primary_key);
-        let where;
         if (pk && pk.columns) {
             const byName = new Map(columns.map(c => [c.COLUMN_NAME, c]));
-            where = 'WHERE ' + pk.columns.split(',').map(raw => {
+            return 'WHERE ' + pk.columns.split(',').map(raw => {
                 const colName = raw.trim();
                 const col = byName.get(colName);
                 const placeholder = ScriptGeneratorService.placeholderFor(col ? col.DATA_TYPE : null, false);
                 return `${ScriptGeneratorService.bracket(colName)} = ${placeholder}`;
             }).join('\n  AND ') + ';';
-        } else {
-            where = 'WHERE /* no primary key - write your own condition */;';
         }
-
-        return `UPDATE ${bracketed}\n${sets}\n${where}`;
+        return 'WHERE /* no primary key - write your own condition */;';
     }
 
     static buildCreateTable(bracketed, details) {

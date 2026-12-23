@@ -50,6 +50,21 @@ suite('ScriptGeneratorService builders', () => {
 		assert.ok(!sql.includes('SET [Id]'), 'identity not in SET');
 	});
 
+	test('DELETE uses the primary key, or leaves a placeholder that does not run', () => {
+		assert.strictEqual(ScriptGeneratorService.buildDelete('[dbo].[Employee]', employeeColumns, [pkIndex]), 'DELETE FROM [dbo].[Employee]\nWHERE [Id] = 0;');
+		assert.ok(ScriptGeneratorService.buildDelete('[dbo].[Employee]', employeeColumns, []).includes('WHERE /* no primary key'));
+	});
+
+	test('ALTER keeps the text and its comments, whatever word it was last submitted with', () => {
+		for (const word of ['CREATE', 'ALTER', 'create or alter']) {
+			assert.strictEqual(ScriptGeneratorService.buildAlter(`-- CREATE me\n${word} PROCEDURE dbo.p AS SELECT 1\n`), '-- CREATE me\nALTER PROCEDURE dbo.p AS SELECT 1');
+		}
+	});
+
+	test('DROP of each type of object', () => {
+		assert.strictEqual(ScriptGeneratorService.buildDrop("[dbo].[O'x]", 'Table'), "IF OBJECT_ID(N'[dbo].[O''x]') IS NOT NULL\n    DROP TABLE [dbo].[O'x];");
+	});
+
 	test('UPDATE without a primary key leaves an explicit placeholder', () => {
 		const sql = ScriptGeneratorService.buildUpdate('[dbo].[Employee]', employeeColumns, []);
 		assert.ok(sql.includes('WHERE /* no primary key'));
