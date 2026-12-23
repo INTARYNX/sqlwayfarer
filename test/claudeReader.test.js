@@ -1,0 +1,70 @@
+const assert = require('assert');
+const reader = require('../database/claudeReader');
+
+suite('Claude: what is held back', () => {
+	test('the patterns of the hidden objects', () => {
+		const hidden = reader.hider('Payroll.*, *Salary*; [dbo].[Secret]\nhr.x');
+		for (const name of ['Payroll.Run', 'dbo.EmployeeSalary', 'HR.salaryHistory', 'dbo.Secret', 'HR.X']) assert.ok(hidden(name), name);
+		for (const name of ['dbo.Payroll', 'dbo.SecretX', 'hr.xy', 'Salary.Other']) assert.ok(!hidden(name), name);
+		assert.ok(!reader.hider('')('dbo.x'));
+		// Not a regular expression.
+		assert.ok(!reader.hider('dbo.a+')('dbo.aa'));
+	});
+
+	test('the passwords written in the code are masked, the rest is untouched', () => {
+		for (const code of [
+			"CREATE LOGIN x WITH PASSWORD = 'hunter2'", "EXEC p @password = N'hunter2'", "DECLARE @pwd varchar(20) = 'hunter2'",
+			"SET @apiKey='hunter2'", "'Server=a;User Id=b;Password=hunter2;Database=c'", "'Server=a;Pwd=hunter2'",
+			"DECRYPTBYPASSPHRASE('hunter2', x)", "PASSWORD = 'it''s hunter2'", "[Password] = 'hunter2'"
+		]) {
+			const masked = reader.mask(code);
+			assert.ok(!masked.includes('hunter2') && masked.includes('***'), masked);
+		}
+		for (const code of ["WHERE Status = 'open'", 'SET @token = @other', 'WHERE u.Password = l.Password AND x = 1', "IF @passwordHash <> 'a'"]) assert.strictEqual(reader.mask(code), code);
+	});
+
+	test('a hidden object is missing, like one that does not exist, and so is the trigger of a hidden table', async () => {
+		const rows = [{ id: 1, name: 'dbo.A', type: 'P', parent: null }, { id: 2, name: 'dbo.tr', type: 'TR', parent: 'dbo.Hidden' }, { id: 3, name: 'dbo.Hidden', type: 'U', parent: null }];
+		const run = async sql => (/sql_modules/.test(sql) ? [{ definition: 'CREATE PROC a AS SELECT 1' }] : /extended_properties/.test(sql) ? [] : rows);
+		const answer = await reader.readObjects(run, { names: ['dbo.A', 'dbo.tr', 'dbo.Hidden', 'dbo.None'] }, reader.hider('Hidden'));
+		assert.deepStrictEqual(answer.objects, ['dbo.A']);
+		assert.match(answer.text, /Not found: dbo\.tr, dbo\.Hidden, dbo\.None/);
+	});
+
+	test('a long code comes in parts, none of it lost', async () => {
+		const lines = Array.from({ length: 5000 }, (_, index) => `SELECT ${index} -- ${'x'.repeat(30)}`);
+		const run = async sql => (/sql_modules/.test(sql) ? [{ definition: lines.join('\r\n') }] : /extended_properties/.test(sql) ? [] : [{ id: 1, name: 'dbo.Long', type: 'P', parent: null }]);
+		const seen = [];
+		let from = 1;
+		for (let turn = 0; turn < 20 && from; turn++) {
+			const { text } = await reader.readObjects(run, { names: ['dbo.Long'], from_line: from }, () => false);
+			assert.ok(text.length < 62000);
+			seen.push(...text.split('\n').filter(line => line.startsWith('SELECT ')));
+			const next = /from_line (\d+)/.exec(text);
+			from = next ? Number(next[1]) : 0;
+		}
+		assert.deepStrictEqual(seen, lines);
+	});
+
+	test('a search does not find a password by guessing it', async () => {
+		const run = async sql => (/m\.object_id AS id/.test(sql) ? [{ id: 1, definition: "x\nPASSWORD = 'hunter2'" }] : /major_id AS id|c\.object_id AS id/.test(sql) ? [] : [{ id: 1, name: 'dbo.P', type: 'P', parent: null }]);
+		const { text, objects } = await reader.search(run, { text: 'hunter2' }, () => false);
+		assert.ok(!/line \d/.test(text));
+		assert.deepStrictEqual(objects, []);
+	});
+
+	test('what Claude claims for the user is taken out, and a hidden object fails the domain', async () => {
+		const domain = {
+			format: 'sqlwayfarer.domain', formatVersion: 1, id: 'x', title: 'X', database: 'Other', summary: '',
+			tables: [{ name: 'dbo.A', role: '', columns: [] }], links: [], snippets: [],
+			rules: [{ kind: 'trap', title: 'T', text: 't', status: 'accepted', tested: 'yes', about: [{ object: 'dbo.A' }], sources: [{ type: 'code', object: 'dbo.P', quote: 'SELECT' }] }]
+		};
+		const asked = [];
+		const read = await reader.checkWritten(async sql => { asked.push(sql); return []; }, 'Shop', domain, reader.hider('P'));
+		assert.strictEqual(read.domain.database, 'Shop');
+		assert.strictEqual(read.domain.rules[0].status, 'proposed');
+		assert.ok(!('tested' in read.domain.rules[0]));
+		assert.deepStrictEqual(read.problems, ['dbo.P does not exist']);
+		assert.deepStrictEqual(asked, []);
+	});
+});
