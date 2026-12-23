@@ -4,6 +4,28 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.37] - 2026-12-23
+
+### Added
+
+- **From the problem to the fix.** The rows of the reports lead to the action that deals with them, already filled in. In the Explorer, a right click on an object offers its Management actions.
+- **The Management tab opens on a dashboard of the server**: each figure leads to its report or to its fix.
+- **A timeline of the Agent jobs**: what ran, what is running and what runs next.
+- **A job editor**: the steps, the schedules and the properties of a job on one screen, and one script for all the changes.
+- **Schedules are written with the days of the week**, and show their next dates as you fill in the form.
+- **A new table designer.** The script is written beside the form as you edit; nothing is run.
+  - Columns: computed columns, descriptions, collation, first value and step of an identity, sparse, data mask.
+  - Keys and indexes: order and direction of the columns, `INCLUDE`, filter, clustered, unique constraints, columnstore, fill factor, compression. An index that exists is changed in place.
+  - It also opens from the Explorer: right click on a table, or the "Design" button of its structure.
+
+### Fixed
+
+- **The table designer no longer reorders a primary key by itself.** A key of several columns took the order of the column list as soon as anything else changed. **Check the primary keys of the tables you changed with it.**
+- **A column can change its type or its name when something depends on it**: defaults, checks, computed columns, statistics, filtered indexes and the foreign keys of other tables are dropped, then created again as they were. When it is not possible, the designer says why before you run anything.
+- **A schedule without an end date keeps its daily end time** when it is changed.
+- **Copying a job that does not start at its first step works.**
+- **A database that never had a log backup** no longer shows a date for it, and the audits report reads databases of another collation.
+
 ## [0.99.36] - 2026-12-23
 
 ### Fixed
