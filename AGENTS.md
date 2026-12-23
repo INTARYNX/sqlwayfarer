@@ -148,6 +148,28 @@ The paths of these forms are those of the **server**: Browse goes through
 by `database/serverFiles.js`), not the dialog of VS Code, which only sees the
 computer VS Code runs on.
 
+A few screens are more than a form and a table: `action.editor` opens one of its
+own (`webview/agentJobEditor.js`, whose script is `database/agentJobEditor.js`),
+`action.preview` draws under the form while it is typed (the next dates of a
+schedule, `webview/agentSchedule.js`), and `layoutHtml` draws above the tables of a
+report (`webview/agentTimeline.js`).
+
+### The table designer
+
+`webview/tableDesigner.js` holds a draft and sends the whole of it
+(`designerPayload`) at every change; `database/tableDesigner.js` compares it with
+the table and writes the script. The script is one transaction in one batch, so:
+
+- what stands in the way of a column (indexes, keys, foreign keys that point to the
+  table, checks, defaults, statistics, computed columns) is dropped, and made again
+  **as it was**: a new attribute of one of them has to be read by
+  `DataBrowserHandlers._readTableDesign`, or it is lost;
+- an expression that names a column the script adds or renames goes through
+  `sp_executesql` (`late`), because the batch is bound before it runs.
+
+`test/liveTableDesigner.test.js` runs the scripts, random edits included, and reads
+the table again: sent back untouched, it must give "no changes".
+
 ### A database of the size of a real legacy one
 
 `test/tools/generateLegacyDatabase.js` creates `WayfarerLegacy` on a scratch
