@@ -48,8 +48,9 @@ function compactDuration(value) {
     if (value === null || value === undefined) return null;
     const number = Number(value);
     if (!Number.isFinite(number) || number < 0) return null;
+    // HHMMSS, and more digits for the hours from a hundred on.
     const digits = String(Math.trunc(number)).padStart(6, '0');
-    return digits.slice(0, 2) + ':' + digits.slice(2, 4) + ':' + digits.slice(4, 6);
+    return digits.slice(0, -4) + ':' + digits.slice(-4, -2) + ':' + digits.slice(-2);
 }
 
 function compactMs(date, time) {
@@ -1171,4 +1172,5 @@ module.exports.outcomeLabel = outcomeLabel;
 module.exports.describeFrequency = describeFrequency;
 module.exports.describePagerDays = describePagerDays;
 module.exports.compactDateTime = compactDateTime;
+module.exports.compactDuration = compactDuration;
 module.exports.splitLogPath = splitLogPath;

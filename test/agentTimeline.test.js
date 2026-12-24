@@ -1,4 +1,5 @@
 const assert = require('assert');
+const { compactDuration } = require('../database/agentReports');
 const { buildTimeline } = require('../database/agentTimeline');
 const { timelineHtml, timelineTicks, timelineDuration, mergeRuns } = require('../webview/agentTimeline');
 
@@ -8,6 +9,10 @@ const build = extra => buildTimeline({ now: NOW, hours: 24, runs: [], running: [
 const run = (job_name, run_date, run_time, run_duration, run_status, message) => ({ job_name, run_date, run_time, run_duration, run_status, message });
 
 suite('the timeline of the Agent jobs', () => {
+	test('a duration keeps all its hours', () => {
+		assert.deepStrictEqual([5, 13005, 1000000, 1234559, null].map(compactDuration), ['00:00:05', '01:30:05', '100:00:00', '123:45:59', null]);
+	});
+
 	test('keeps what ran in the period, with the run that started before it', () => {
 		const { timeline, rows } = build({ runs: [
 			run('Backup', 20261223, 20000, 13005, 1, 'ok'),
