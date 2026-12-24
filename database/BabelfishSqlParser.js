@@ -227,6 +227,32 @@ class BabelfishSqlParser {
     }
 
     /**
+     * The statements of a definition that read or write data (SELECT, INSERT, UPDATE, DELETE,
+     * MERGE), with where they are in the text.
+     * @param {string} sqlDefinition
+     * @returns {Array<{start: number, end: number, line: number}>|null} null when the parsing is impossible or disabled
+     */
+    statements(sqlDefinition) {
+        if (!sqlDefinition || !this._enabled) return null;
+        try {
+            const { tree } = this._parseTree(sqlDefinition);
+            const found = [];
+            const visit = node => {
+                if (node.ruleIndex === TSqlParser.RULE_dml_statement) {
+                    found.push({ start: node.start.start, end: node.stop.stop + 1, line: node.start.line });
+                    return;
+                }
+                for (const child of node.children || []) visit(child);
+            };
+            visit(tree);
+            return found;
+        } catch (err) {
+            console.warn(`[BabelfishSqlParser] Failed to list the statements: ${err.message.substring(0, 150)}`);
+            return null;
+        }
+    }
+
+    /**
      * Detects the UPDATE/DELETE statements without a WHERE clause.
      * @param {string} sqlDefinition
      * @returns {Array<{type: string, table: string|null}>|null} null when the parsing is impossible or disabled
