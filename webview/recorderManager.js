@@ -139,7 +139,16 @@ class RecorderManager {
         this.renderButtons();
     }
 
-    onEvents({ groups, rows, lost }) {
+    // What came too fast, said while it records too. The calls and their errors are counted apart from
+    // the statements: only when none of them is missing is "no error" sure.
+    static missed(lost, lostStatements = 0) {
+        const calls = lost - lostStatements;
+        const were = (count, what) => `${recPlural(count, what)} came too fast and ${count === 1 ? 'was' : 'were'} missed`;
+        if (calls > 0) return ` ${were(calls, 'event')}: a call or its error may not be here${lostStatements ? `, and ${recPlural(lostStatements, 'statement')}` : ''}.`;
+        return lostStatements > 0 ? ` ${were(lostStatements, 'statement')}; the calls and their errors are all here.` : '';
+    }
+
+    onEvents({ groups, rows, lost, lostStatements }) {
         if (!this.recording) return;
         for (const group of groups) this.groups.set(group.id, RecorderManager.newGroup(group));
         for (const row of rows) {
@@ -148,16 +157,16 @@ class RecorderManager {
             this.end = Math.max(this.end, row.at + row.ms);
         }
         this.lost = lost;
-        this.setNote(`Recording. ${this.summary()}`, 'recording');
+        this.setNote(`Recording. ${this.summary()}${RecorderManager.missed(lost, lostStatements)}`, 'recording');
         if (this.view !== 'people') this.render();
         else this._renderTabs();
     }
 
-    onStopped({ reason, lost, message }) {
+    onStopped({ reason, lost, lostStatements, message }) {
         this.recording = false;
         this.lost = lost;
         const [text, type] = REC_REASONS[reason] || ['', ''];
-        const missed = lost > 0 ? ` ${recPlural(lost, 'event')} came too fast and ${lost === 1 ? 'was' : 'were'} missed.` : '';
+        const missed = RecorderManager.missed(lost, lostStatements);
         this.setNote(`${text}${message ? `${message} ` : ''}${this.rows.length ? this.summary() : 'Nothing was sent by what the filters let through.'}${missed}`, type);
         this.renderButtons();
         this.render();

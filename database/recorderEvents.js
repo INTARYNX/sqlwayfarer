@@ -35,23 +35,27 @@ function readRing(xml) {
     return events.filter(event => event.event_sequence).map(event => ({ ...event, sequence: Number(event.event_sequence) })).sort((a, b) => a.sequence - b.sequence);
 }
 
+// What is not the work of the code: its settings, and the statistics the server makes for itself.
+const OWN_STATEMENT = /^\s*(?:set\s+[a-z_]+\s|select\s+1\s*;?\s*$|select\s+(?:top\b.{0,40}?)?statman\s*\()/i;
+
 class CallReader {
     // `startedAt`: the time of the server when the recording began, in milliseconds.
     constructor(startedAt) {
         this._startedAt = startedAt;
-        this._last = 0;
-        this._seen = 0;
+        // Of each source (0: the calls and the errors, 1: the statements), which counts its own events.
+        this._counts = [{ last: 0, seen: 0 }, { last: 0, seen: 0 }];
         this._sessions = new Map();    // session -> { handles, errors }
         this._groups = new Map();      // key -> number
     }
 
     // The events that never came.
-    get lost() { return this._last - this._seen; }
+    lost(source = 0) { return this._counts[source].last - this._counts[source].seen; }
 
     // -> { fresh, groups, rows }: `groups` holds the ones that were not known yet.
-    add(events) {
+    add(events, source = 0) {
+        const counts = this._counts[source];
         const groups = [], rows = [];
-        const fresh = events.filter(event => event.sequence > this._last);
+        const fresh = events.filter(event => event.sequence > counts.last);
         for (const event of fresh) {
             const session = this._session(event.session_id);
             if (event.type === 'error_reported') {
@@ -59,11 +63,13 @@ class CallReader {
                 continue;
             }
             const row = event.type.endsWith('statement_completed') ? this._statement(event, groups) : this._call(event, session, groups);
+            // The number of a row is its key in the page: a half keeps the two sources apart.
+            row.sequence += source / 2;
             rows.push(row);
         }
         if (fresh.length) {
-            this._last = fresh[fresh.length - 1].sequence;
-            this._seen += fresh.length;
+            counts.last = fresh[fresh.length - 1].sequence;
+            counts.seen += fresh.length;
         }
         return { fresh: fresh.length, groups, rows };
     }
@@ -92,7 +98,7 @@ class CallReader {
         const print = fingerprint(text);
         const label = print.slice(0, 300);
         const group = this._group(event, { kind: 'statement', name: object, label, key: `statement ${object || ''} ${event.line_number} ${print.toLowerCase()}`, line: Number(event.line_number) || 0 }, groups);
-        return { ...this._row(event), type: 'statement', group, chatter: /^\s*(set\s+[a-z_]+\s|select\s+1\s*;?\s*$)/i.test(text), result: 'ok', errors: [], ...CallReader._text(text) };
+        return { ...this._row(event), type: 'statement', group, chatter: OWN_STATEMENT.test(text), result: 'ok', errors: [], ...CallReader._text(text) };
     }
 
     static _text(text) {

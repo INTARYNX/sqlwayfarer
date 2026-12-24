@@ -78,6 +78,23 @@ suite(`live SQL Server: a recording (${path.basename(__filename)})`, function ()
 		assert.strictEqual(rows.filter(r => r.group === inside.find(g => g.label === 'SELECT @id AS id').id).length, 3);
 	});
 
+	test('a flood of statements does not take the errors of the calls with it', async () => {
+		const before = await sessions();
+		await recorder.start({ application: APP }, { statements: true });
+		assert.strictEqual((await sessions()).filter(n => !before.includes(n)).length, 2);
+		const run = spawn(process.execPath, ['-e', `const sql = require(process.argv[1]); (async () => {
+			const pool = await new sql.ConnectionPool({ ...JSON.parse(process.env.SQLWAYFARER_TEST_SQL), pool: { max: 1 }, options: { encrypt: false, trustServerCertificate: true, appName: process.argv[2] } }).connect();
+			await pool.request().batch('DECLARE @x int = 1 / 0;').catch(() => {});
+			await pool.request().batch('SET NOCOUNT ON; DECLARE @i int = 0; WHILE @i < 40000 SET @i += 1;');
+			await pool.close(); })();`, require.resolve('mssql'), APP], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore' });
+		await new Promise(resolve => run.on('close', resolve));
+		const { rows, lost, lostStatements } = await recorder.stop();
+		const calls = rows.filter(row => row.type === 'call');
+		assert.ok(lostStatements > 0 && lost === lostStatements, `${lost} lost, ${lostStatements} of them statements`);
+		assert.deepStrictEqual(calls.filter(row => /1 \/ 0/.test(row.text)).map(row => [row.result, row.errors.length && row.errors[0].number]), [['error', 8134]]);
+		assert.deepStrictEqual(await sessions(), before);
+	});
+
 	test('a flood of calls is followed, and what is lost is counted', async () => {
 		await recorder.start({ application: APP });
 		const over = application(3000);

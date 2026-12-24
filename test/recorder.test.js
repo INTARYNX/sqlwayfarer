@@ -70,7 +70,7 @@ suite('recorderEvents', () => {
 		assert.deepStrictEqual([first.fresh, first.groups.length, first.rows.map(r => r.group)], [2, 1, [1, 1]]);
 		assert.deepStrictEqual([first.rows[0].at, first.rows[0].ms, first.rows[0].cpu, first.rows[0].reads, first.rows[0].database], [1250, 250, 1, 4, 'Shop'], 'it began before its event');
 		const second = reader.add(readRing(ring(call(2, 2), call(5, 3))));
-		assert.deepStrictEqual([second.fresh, second.groups.length, reader.lost], [1, 0, 2]);
+		assert.deepStrictEqual([second.fresh, second.groups.length, reader.lost()], [1, 0, 2]);
 	});
 
 	test('an error belongs to the call it happened in, even when the call ends as OK', () => {
@@ -79,6 +79,15 @@ suite('recorderEvents', () => {
 		const end = (n, session, result = 0) => event(n, 'sql_batch_completed', { batch_text: `SELECT ${n}`, result }, session);
 		const { rows } = reader.add(readRing(ring(failure(1, 51, 'false'), end(2, 52), end(3, 51), failure(4, 51, 'true'), end(5, 51), end(6, 51, 2))));
 		assert.deepStrictEqual(rows.map(r => [r.session, r.result, r.errors.length]), [[52, 'ok', 0], [51, 'error', 1], [51, 'ok', 1], [51, 'aborted', 0]]);
+	});
+
+	test('the statements have numbers of their own: theirs are lost, not the errors of the calls', () => {
+		const reader = new CallReader(0);
+		const statement = (n, text) => event(n, 'sql_statement_completed', { statement: text });
+		const { rows } = reader.add(readRing(ring(statement(1, 'SELECT 5 AS a'), statement(900, 'SELECT StatMan([SC0]) FROM x'))), 1);
+		const calls = reader.add(readRing(ring(event(1, 'error_reported', { error_number: 1, severity: 16, message: 'no' }), event(2, 'sql_batch_completed', { batch_text: 'SELECT 5', result: 0 })))).rows;
+		assert.deepStrictEqual([reader.lost(0), reader.lost(1)], [0, 898]);
+		assert.deepStrictEqual([calls[0].result, rows.map(r => [r.sequence, r.chatter])], ['error', [[1.5, false], [900.5, true]]]);
 	});
 
 	test('a statement knows its procedure and its line', () => {
@@ -96,7 +105,8 @@ suite('Recorder: the session', () => {
 		assert.ok(script.startsWith('CREATE EVENT SESSION [SQL Wayfarer Recorder a]]b] ON SERVER'));
 		assert.ok(script.includes("client_pid <> (12) OR sqlserver.client_hostname <> N'PC''1'"));
 		assert.ok(!/showplan|event_file|statement_completed/.test(script) && script.includes('STARTUP_STATE = OFF'));
-		assert.ok(Recorder.script('x', { database: 'Shop' }, { statements: true }).includes('sp_statement_completed'));
+		const inside = Recorder.script('x', { database: 'Shop' }, { statements: true });
+		assert.ok(inside.includes('sp_statement_completed') && !/error_reported|rpc_completed/.test(inside), 'the statements have a session of their own');
 	});
 
 	test('only a session of the recorder can be removed', async () => {

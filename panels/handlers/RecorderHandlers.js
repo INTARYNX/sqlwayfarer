@@ -69,11 +69,12 @@ class RecorderHandlers {
         }
         this._post({ command: 'recorderStarted', minutes: MAX_MINUTES });
         const deadline = Date.now() + MAX_MINUTES * 60000;
-        let count = 0, lost = 0, message = '';
+        let count = 0, lost = 0, lostStatements = 0, message = '';
         const send = events => {
             count += events.rows.length;
             lost = events.lost;
-            if (events.rows.length) this._post({ command: 'recorderEvents', groups: events.groups, rows: events.rows, lost });
+            lostStatements = events.lostStatements || 0;
+            if (events.rows.length) this._post({ command: 'recorderEvents', groups: events.groups, rows: events.rows, lost, lostStatements });
         };
         try {
             while (!run.stop) {
@@ -96,7 +97,7 @@ class RecorderHandlers {
             message = message || error.message;
             run.stop = 'error';
         }
-        this._post({ command: 'recorderStopped', reason: run.stop, lost, message });
+        this._post({ command: 'recorderStopped', reason: run.stop, lost, lostStatements, message });
     }
 
     handleStop(reason = 'user') {

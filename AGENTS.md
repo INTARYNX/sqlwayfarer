@@ -312,6 +312,8 @@ for removal in the tab. What was measured, and must stay so:
 - the server cuts the XML of a ring buffer at 4 MB without a word: the buffer is small (700 KB) and
   read again at once while a lot comes in. `event_sequence` tells what is new, and what was lost;
 - never the event of the plans (see above). The statements are an option;
+- the statements go to a session of their own: thousands of them would push the errors of the calls out of the
+  buffer. Each session counts its own events (`lost(0)` the calls, `lost(1)` the statements);
 - a procedure that fails half way ends as "OK": its errors are events of their own, given to the
   call of the same session that ends next (`CallReader`). A statement that fails has no end.
 
