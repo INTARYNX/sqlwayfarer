@@ -26,6 +26,8 @@ function encodeWindows1252(text) {
     return Buffer.from(letters.map(byteOf));
 }
 
+const fitsWindows1252 = text => [...text].every(letter => byteOf(letter) !== null);
+
 function isUtf8(buffer) {
     try {
         new TextDecoder('utf-8', { fatal: true }).decode(buffer);
@@ -35,4 +37,4 @@ function isUtf8(buffer) {
     }
 }
 
-module.exports = { decodeWindows1252, encodeWindows1252, isUtf8 };
+module.exports = { decodeWindows1252, encodeWindows1252, fitsWindows1252, isUtf8 };

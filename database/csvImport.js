@@ -15,9 +15,9 @@
 // file dialog and keeps the parsed rows until the script is generated.
 
 const {
-    columnEditable, isStringType, literalFromText, buildChangeScript
+    baseType, columnEditable, isStringType, literalFromText, buildChangeScript
 } = require('./dataBrowser');
-const { decodeWindows1252, isUtf8 } = require('./windows1252');
+const { decodeWindows1252, fitsWindows1252, isUtf8 } = require('./windows1252');
 
 const MAX_IMPORT_ROWS = 10000;
 const MAX_IMPORT_CHARS = 20000000;
@@ -296,10 +296,79 @@ function cellValue(column, raw) {
     return String(raw);
 }
 
+// === The numbers and the dates of another country ===
+//
+// Excel writes a CSV the way Windows is set: 1'234,50 and 31.12.2026 in half of Europe. A whole
+// column is looked at to know how it is written; what could be read in two ways (03/04/2026) is an
+// error, unless another value of the file, or its semicolons, tell.
+
+const NUMBER_TYPES = new Set(['decimal', 'numeric', 'money', 'smallmoney', 'float', 'real']);
+const DATE_TYPES = new Set(['date', 'datetime', 'datetime2', 'smalldatetime']);
+const PLAIN_NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const COMMA_DECIMAL = /^[+-]?(?:\d+|\d{1,3}(?:[ .'’\u00a0\u202f]\d{3})+)(?:,\d+)?$/;
+const POINT_DECIMAL = /^[+-]?\d{1,3}(?:[ ,'’\u00a0\u202f]\d{3})+(?:\.\d+)?$/;
+const LOCAL_DATE = /^(\d{1,2})([./-])(\d{1,2})\2(\d{4})(?:[ T](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?))?$/;
+
+// How the numbers of a column are read: { read, note }, or null when they are plain.
+function numberReader(values, semicolons) {
+    const odd = values.filter(value => !PLAIN_NUMBER.test(value));
+    if (odd.length === 0) return null;
+    // "1,234" alone is 1234 for some and 1.234 for others.
+    const comma = values.every(value => COMMA_DECIMAL.test(value)) && (semicolons || odd.some(value => !POINT_DECIMAL.test(value)));
+    if (comma) return { read: value => value.replace(/[ .'’\u00a0\u202f]/g, '').replace(',', '.'), note: 'a decimal comma' };
+    const point = odd.every(value => POINT_DECIMAL.test(value)) && odd.some(value => !COMMA_DECIMAL.test(value));
+    return point ? { read: value => value.replace(/[ ,'’\u00a0\u202f]/g, ''), note: 'separators between the thousands' } : null;
+}
+
+// 'dmy', 'mdy', or null when the values do not tell.
+function dateOrder(values) {
+    const parts = values.map(value => LOCAL_DATE.exec(value)).filter(Boolean);
+    if (parts.length === 0) return null;
+    if (parts.some(m => m[2] === '.' || Number(m[1]) > 12)) return 'dmy';
+    return parts.some(m => Number(m[3]) > 12) ? 'mdy' : null;
+}
+
+function dateReader(values, order) {
+    if (!order || !values.some(value => LOCAL_DATE.test(value))) return null;
+    return {
+        read: value => {
+            const m = LOCAL_DATE.exec(value);
+            if (!m) return value;
+            const [day, month] = order === 'dmy' ? [m[1], m[3]] : [m[3], m[1]];
+            return `${m[4]}-${month.padStart(2, '0')}-${day.padStart(2, '0')}${m[5] ? ` ${m[5]}` : ''}`;
+        },
+        note: order === 'dmy' ? 'the day before the month' : 'the month before the day'
+    };
+}
+
+// column name -> how its values are read. columns: [{ column, values }].
+function readersOf(columns, semicolons) {
+    const typeOf = column => baseType(column.baseType || column.type);
+    const dates = columns.filter(({ column }) => DATE_TYPES.has(typeOf(column)));
+    // One file is written in one country: a column that tells speaks for the others.
+    const orders = new Set(dates.map(({ values }) => dateOrder(values)).filter(Boolean));
+    const common = orders.size === 1 ? [...orders][0] : (orders.size === 0 && semicolons ? 'dmy' : null);
+    const readers = new Map();
+    for (const { column, values } of columns) {
+        const reader = NUMBER_TYPES.has(typeOf(column)) ? numberReader(values, semicolons)
+            : DATE_TYPES.has(typeOf(column)) ? dateReader(values, dateOrder(values) || common) : null;
+        if (reader) readers.set(column.name, reader);
+    }
+    return readers;
+}
+
+// The length a text column was declared with, or null when it has none.
+function declaredLength(column) {
+    const match = /^n?(?:var)?char\((\d+)\)$/i.exec(String(column.storageType || column.type || ''));
+    return match ? Number(match[1]) : null;
+}
+
+const MAX_IMPORT_ERRORS = 10;
+
 // The INSERT script of the mapped rows. Row numbers in the errors count the
 // data rows (the header is not one). Nothing is executed: the same
 // transaction-wrapped script as the Data Browser changes.
-function buildImportScript(meta, dataRows, rawMapping, { database = '', now = new Date(), columnCount } = {}) {
+function buildImportScript(meta, dataRows, rawMapping, { database = '', now = new Date(), columnCount, delimiter = '' } = {}) {
     if (!meta || meta.type === 'view') throw new Error('Only tables can be imported into.');
     const rows = Array.isArray(dataRows) ? dataRows : [];
     if (rows.length === 0) throw new Error('The file has no data rows to import.');
@@ -309,21 +378,34 @@ function buildImportScript(meta, dataRows, rawMapping, { database = '', now = ne
     const mapping = normalizeMapping(meta, rawMapping, columnCount);
     if (mapping.length === 0) throw new Error('Map at least one CSV column to a table column.');
     const columnOf = new Map((meta.columns || []).map(column => [column.name, column]));
-    const inserts = rows.map((row, rowIndex) => {
-        const cells = mapping.map(entry => {
-            const column = columnOf.get(entry.column);
-            const raw = Array.isArray(row) ? row[entry.sourceIndex] : undefined;
-            const value = cellValue(column, raw);
+    const columns = mapping.map(entry => {
+        const column = columnOf.get(entry.column);
+        const valueOf = row => cellValue(column, Array.isArray(row) ? row[entry.sourceIndex] : undefined);
+        return { column, valueOf, values: rows.map(valueOf).filter(value => value !== null && value !== '').map(value => value.trim()), length: declaredLength(column) };
+    });
+    const readers = readersOf(columns, delimiter === 'semicolon');
+    const notes = columns.filter(({ column }) => readers.has(column.name)).map(({ column }) => `[${column.name}] was read with ${readers.get(column.name).note}.`);
+    const errors = [];
+    const lossy = new Set();
+    const inserts = rows.map((row, rowIndex) => ({
+        cells: columns.map(({ column, valueOf, length }) => {
+            const raw = valueOf(row);
+            const reader = readers.get(column.name);
+            const value = reader && raw ? reader.read(raw.trim()) : raw;
             try {
                 literalFromText(column, value);
+                if (length !== null && value !== null && value.length > length) throw new Error(`[${column.name}] holds ${length} characters, and this text has ${value.length}.`);
             } catch (error) {
-                throw new Error(`Row ${rowIndex + 1}: ${error.message}`);
+                errors.push(`Row ${rowIndex + 1}: ${error.message}`);
             }
-            return { column: entry.column, value };
-        });
-        return { cells };
-    });
-    return buildChangeScript(meta, { inserts }, { database, now });
+            if (value && /^(?:var)?char\b|^text\b/i.test(column.storageType || column.type) && !fitsWindows1252(value)) lossy.add(column.name);
+            return { column: column.name, value };
+        })
+    }));
+    // All at once: a file is corrected in one go.
+    if (errors.length > 0) throw new Error([...errors.slice(0, MAX_IMPORT_ERRORS), ...(errors.length > MAX_IMPORT_ERRORS ? [`and ${errors.length - MAX_IMPORT_ERRORS} more.`] : [])].join('\n'));
+    for (const name of lossy) notes.push(`[${name}] is not a Unicode column: some letters of the file may become "?" in it, depending on its collation.`);
+    return buildChangeScript(meta, { inserts }, { database, now, notes });
 }
 
 module.exports = {
