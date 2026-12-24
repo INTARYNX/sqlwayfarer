@@ -16,14 +16,19 @@ const { escapeLiteral } = require('./sqlIdentifier');
 
 const { GO_LINE_RE } = require('./sqlBatches');
 
-// A line of the text that reads as "GO" would cut the script in two for the tools that
-// split it without looking at the quotes (sqlcmd, SSMS): its line break is written apart.
-const N = text => {
-    const whole = `N'${escapeLiteral(text)}'`;
-    if (!/\n/.test(text) || !text.split('\n').some(line => GO_LINE_RE.test(line))) return whole;
-    // The first piece is an nvarchar(max), or what is over 4000 characters would be cut.
-    return `(CAST(N'' AS nvarchar(max)) + ${text.split('\n').map(line => `N'${escapeLiteral(line)}'`).join(' + NCHAR(10) + ')})`;
-};
+// A text as a literal, that stays itself wherever the script goes. The editor only holds "\n", so a
+// line that ends with "\r\n" would lose half of its end; and a line that reads as "GO" would cut the
+// script in two for the tools that split it without looking at the quotes (sqlcmd, SSMS). Both
+// are written apart. The nvarchar(max) keeps what is over 4000 characters from being cut.
+function textLiteral(text) {
+    const quoted = part => `N'${escapeLiteral(part)}'`;
+    const lines = text.split(/\r\n|\r|\n/);
+    const hasGo = lines.length > 1 && lines.some(line => GO_LINE_RE.test(line));
+    if (!hasGo && !text.includes('\r')) return quoted(text);
+    if (!hasGo && !/\r(?!\n)|(?:^|[^\r])\n/.test(text)) return `REPLACE(CAST(${quoted(text.replace(/\r\n/g, '\n'))} AS nvarchar(max)), NCHAR(10), NCHAR(13) + NCHAR(10))`;
+    const parts = text.split(/(\r\n|\r|\n)/).map(part => ({ '\r\n': 'NCHAR(13) + NCHAR(10)', '\r': 'NCHAR(13)', '\n': 'NCHAR(10)' }[part] || (part && quoted(part)))).filter(Boolean);
+    return `(CAST(N'' AS nvarchar(max)) + ${parts.join(' + ')})`;
+}
 
 function baseType(sqlType) {
     const match = /^[a-z_]+[0-9]*/i.exec(String(sqlType).trim());
@@ -37,7 +42,7 @@ const DATETIME_TYPES = new Set(['date', 'time', 'smalldatetime', 'datetime', 'da
 function dateLiteral(value, type) {
     const iso = value.toISOString(); // e.g. 2024-01-01T13:30:05.123Z
     const text = type === 'datetimeoffset' ? `${iso.slice(0, -1)}+00:00` : iso.slice(0, -1);
-    return `CONVERT(${type}, ${N(text)}, 127)`;
+    return `CONVERT(${type}, ${textLiteral(text)}, 127)`;
 }
 
 const NUMBER_TYPES = new Set(['decimal', 'numeric', 'money', 'smallmoney', 'bigint']);
@@ -63,8 +68,8 @@ function sqlLiteral(value, sqlType) {
     }
     // The exact text of the server: a number stays a number, a date is read with the style it was written with.
     if (NUMBER_TYPES.has(type) && NUMBER_RE.test(value)) return String(value);
-    if (DATETIME_TYPES.has(type)) return `CONVERT(${type}, ${N(String(value))}, 121)`;
-    return N(String(value));
+    if (DATETIME_TYPES.has(type)) return `CONVERT(${type}, ${textLiteral(String(value))}, 121)`;
+    return textLiteral(String(value));
 }
 
-module.exports = { sqlLiteral };
+module.exports = { sqlLiteral, textLiteral };

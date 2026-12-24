@@ -252,6 +252,39 @@ suite('e2e: the Data Browser tab', function () {
 		check.done();
 	});
 
+	test('dark: a text of several lines keeps its lines, and one that is only looked at is not changed', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		await openTab(p);
+		await loadInstanceObjects(p);
+		await p.click('#instanceTree .instance-row[data-key="obj:Demo:Table:dbo.People"], #instanceTree .instance-row[data-key*="dbo.People"]');
+		const request = await waitSent(p, 'dataBrowserOpen');
+		await post(p, {
+			command: 'dataBrowserTable', requestId: request.requestId, database: 'Demo', schema: 'dbo', name: 'People', meta: PEOPLE_META, hasMore: false, offset: 0, limit: 100,
+			rows: [{ id: 'r1', cells: ['1', 'line 1\r\n  line 2\r\nend', '10.50', '15.00'] }, { id: 'r2', cells: ['2', '', '0.00', null] }]
+		});
+		const cell = row => p.locator(`#dbGridBody tr[data-row-id="${row}"] td[data-col-index="1"]`);
+		const staged = () => p.evaluate(() => [...window.dataBrowserManager.pending.updates].map(([id, cells]) => [id, [...cells]]));
+
+		await cell('r1').dblclick();
+		check(await p.evaluate(() => document.activeElement.tagName) === 'TEXTAREA', 'the text is edited in a field of several lines');
+		await p.keyboard.press('Enter');
+		await cell('r2').dblclick();
+		await p.keyboard.press('Enter');
+		check((await staged()).length === 0, 'nothing changes when nothing is typed: ' + JSON.stringify(await staged()));
+
+		await cell('r1').dblclick();
+		await p.keyboard.press('Control+End');
+		await p.keyboard.type('!');
+		await p.keyboard.press('Alt+Enter');
+		await p.keyboard.type('more');
+		await p.keyboard.press('Enter');
+		check(JSON.stringify(await staged()) === JSON.stringify([['r1', [['Name', 'line 1\r\n  line 2\r\nend!\r\nmore']]]]), 'the lines are kept: ' + JSON.stringify(await staged()));
+		check(p.errors.length === 0, `no page error: ${p.errors.join(' | ')}`);
+		await p.close();
+		check.done();
+	});
+
 	test('light: paging keeps the pending edits on their rows, and a view is read-only', async () => {
 		const check = checker();
 		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'light', { width: 1100, height: 800 });

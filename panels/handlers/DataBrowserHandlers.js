@@ -113,7 +113,8 @@ class DataBrowserHandlers {
                 baseType,
                 nullable: !!row.is_nullable,
                 identity: !!row.is_identity,
-                computed: !!row.is_computed
+                computed: !!row.is_computed,
+                generated: !!row.generated_always
             };
             column.editable = columnEditable(column);
             column.readOnlyReason = column.editable ? null : readOnlyColumnReason(column);
@@ -329,7 +330,7 @@ class DataBrowserHandlers {
                 const { column, index } = columnOf(cell.column);
                 const original = row.cells[index];
                 const same = original === null ? cell.value === null : cell.value === original;
-                if (!same) cells.push({ column: column.name, value: cell.value });
+                if (!same) cells.push({ column: column.name, value: cell.value, original });
             }
             if (cells.length > 0) resolved.updates.push({ key, cells });
         }
@@ -448,7 +449,8 @@ class DataBrowserHandlers {
             const built = buildImportScript(state.meta, importState.analysis.dataRows, mapping, {
                 database,
                 now: this._now(),
-                columnCount: importState.analysis.columnCount
+                columnCount: importState.analysis.columnCount,
+                delimiter: importState.analysis.delimiter
             });
             importState.mapping = mapping;
             this._post({
@@ -468,7 +470,8 @@ class DataBrowserHandlers {
             const built = buildImportScript(state.meta, importState.analysis.dataRows, importState.mapping, {
                 database,
                 now: this._now(),
-                columnCount: importState.analysis.columnCount
+                columnCount: importState.analysis.columnCount,
+                delimiter: importState.analysis.delimiter
             });
             this._post({
                 command: 'scriptGenerated',

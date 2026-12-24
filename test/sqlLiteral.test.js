@@ -69,5 +69,11 @@ suite('sqlLiteral', () => {
 		const literal = sqlLiteral("a\nGO\nit's", 'nvarchar(max)');
 		assert.strictEqual(literal, "(CAST(N'' AS nvarchar(max)) + N'a' + NCHAR(10) + N'GO' + NCHAR(10) + N'it''s')");
 		assert.strictEqual(sqlLiteral('a\nGOAL', 'nvarchar(max)'), "N'a\nGOAL'");
+		assert.strictEqual(sqlLiteral('a\r\nGO', 'nvarchar(max)'), "(CAST(N'' AS nvarchar(max)) + N'a' + NCHAR(13) + NCHAR(10) + N'GO')");
+	});
+
+	test('the line ends of a text survive the editor, which only holds one kind', () => {
+		assert.strictEqual(sqlLiteral('a\r\nb\r\n', 'nvarchar(max)'), "REPLACE(CAST(N'a\nb\n' AS nvarchar(max)), NCHAR(10), NCHAR(13) + NCHAR(10))");
+		assert.strictEqual(sqlLiteral('a\r\nb\nc', 'nvarchar(max)'), "(CAST(N'' AS nvarchar(max)) + N'a' + NCHAR(13) + NCHAR(10) + N'b' + NCHAR(10) + N'c')");
 	});
 });

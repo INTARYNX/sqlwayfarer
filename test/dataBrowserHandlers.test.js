@@ -222,7 +222,7 @@ suite('DataBrowserHandlers: preview, validation and generating the script', () =
 		assert.deepStrictEqual(msg.summary, { deletes: 1, updates: 1, inserts: 1 });
 		assert.strictEqual(msg.steps, 3);
 		assert.match(msg.script, /DELETE FROM \[dbo\]\.\[People\] WHERE \[Id\] = 2;/);
-		assert.match(msg.script, /UPDATE \[dbo\]\.\[People\] SET \[Name\] = N'Bob''s' WHERE \[Id\] = 1;/);
+		assert.match(msg.script, /UPDATE \[dbo\]\.\[People\] SET \[Name\] = N'Bob''s' WHERE \[Id\] = 1 AND \[Name\] = N'Alpha';/);
 		assert.match(msg.script, /INSERT INTO \[dbo\]\.\[People\] \(\[Name\]\) VALUES \(N'Gamma'\);/);
 		assert.match(msg.script, /BEGIN TRY\n    BEGIN TRANSACTION;/);
 		assert.match(msg.script, /    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH;\n$/);

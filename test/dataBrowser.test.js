@@ -42,7 +42,7 @@ suite('dataBrowser: column metadata and values', () => {
 
 	test('dates, decimals and binary are selected as exact text; other columns as they are', () => {
 		assert.match(db.selectExpression(col('D', 'date')), /CONVERT\(nvarchar\(30\), \[D\], 23\)/);
-		assert.match(db.selectExpression(col('D', 'datetimeoffset')), /CONVERT\(nvarchar\(50\), \[D\], 127\)/);
+		assert.match(db.selectExpression(col('D', 'datetimeoffset')), /CONVERT\(nvarchar\(50\), \[D\], 126\)/);
 		assert.match(db.selectExpression(col('D', 'datetime2')), /CONVERT\(nvarchar\(50\), \[D\], 126\)/);
 		assert.match(db.selectExpression(col('P', 'decimal', { type: 'decimal(18,2)' })), /CONVERT\(nvarchar\(60\), \[P\]\)/);
 		assert.match(db.selectExpression(col('B', 'varbinary')), /CONVERT\(varchar\(max\), CONVERT\(varbinary\(max\), \[B\]\), 1\)/);
@@ -151,8 +151,8 @@ suite('dataBrowser: literalFromText', () => {
 
 	test('datetimeoffset requires an offset and keeps it', () => {
 		const c = col('D', 'datetimeoffset');
-		assert.strictEqual(db.literalFromText(c, '2024-01-02 03:04:05 +02:00'), "CONVERT(datetimeoffset, N'2024-01-02T03:04:05+02:00', 127)");
-		assert.strictEqual(db.literalFromText(c, '2024-01-02T03:04:05z'), "CONVERT(datetimeoffset, N'2024-01-02T03:04:05Z', 127)");
+		assert.strictEqual(db.literalFromText(c, '2024-01-02 03:04:05 +02:00'), "CONVERT(datetimeoffset, N'2024-01-02T03:04:05+02:00', 126)");
+		assert.strictEqual(db.literalFromText(c, '2024-01-02T03:04:05z'), "CONVERT(datetimeoffset, N'2024-01-02T03:04:05Z', 126)");
 		assert.throws(() => db.literalFromText(c, '2024-01-02T03:04:05'), /time zone/);
 		assert.throws(() => db.literalFromText(c, '2024-01-02T03:04:05+15:00'), /time zone offset/);
 	});
@@ -199,7 +199,7 @@ suite('dataBrowser: buildChangeScript', () => {
 			columns: [col('Id', 'datetimeoffset', { nullable: false }), col('Name', 'nvarchar')]
 		});
 		const typed = db.buildChangeScript(dated, { deletes: [{ key: { Id: '2024-01-02T03:04:05+02:00' } }] }, { now: NOW });
-		assert.match(typed.script, /WHERE \[Id\] = CONVERT\(datetimeoffset, N'2024-01-02T03:04:05\+02:00', 127\)/);
+		assert.match(typed.script, /WHERE \[Id\] = CONVERT\(datetimeoffset, N'2024-01-02T03:04:05\+02:00', 126\)/);
 	});
 
 	test('a new row with no edited cell inserts DEFAULT VALUES', () => {

@@ -6907,6 +6907,14 @@ tr.db-row-new td.db-cell.db-dirty {
     font: inherit;
 }
 
+textarea.db-cell-input {
+    display: block;
+    height: auto;
+    min-width: 260px;
+    padding: 2px 6px;
+    resize: both;
+}
+
 .db-empty {
     padding: 28px 16px;
     text-align: center;

@@ -264,6 +264,9 @@ function dbMaskEdit(mask, raw, caret, previous) {
 // the page (changed cells, rows marked for deletion, new rows) and never sent
 // as SQL. Generate SQL asks the extension for the script these changes
 // produce and shows it for copy or opening in a query tab: nothing here runs.
+// The columns whose text can have several lines.
+const DB_TEXT_TYPE = /^(?:n?(?:var)?char|n?text|xml|sysname)\b/i;
+
 class DataBrowserManager {
     constructor() {
         const byId = id => document.getElementById(id);
@@ -1045,8 +1048,13 @@ class DataBrowserManager {
             if (startText === '') return;
         }
 
-        const input = document.createElement('input');
-        input.type = 'text';
+        // A text can have several lines: a one-line field would join them.
+        const multiline = DB_TEXT_TYPE.test(column.baseType || column.type);
+        const input = document.createElement(multiline ? 'textarea' : 'input');
+        if (multiline) {
+            input.rows = Math.min(8, startText.split('\n').length);
+            input.title = 'Alt+Enter: a new line';
+        } else input.type = 'text';
         input.className = 'db-cell-input';
         input.spellcheck = false;
         input.autocomplete = 'off';
@@ -1074,7 +1082,7 @@ class DataBrowserManager {
             if (this.editor && this.editor.input === input) this.commitEdit();
         });
 
-        this.editor = { input, rowId, colIndex, column };
+        this.editor = { input, rowId, colIndex, column, currentText, shown: input.value, typed: initialText !== undefined };
         cell.textContent = '';
         cell.classList.add('db-cell-editing');
         cell.appendChild(input);
@@ -1086,6 +1094,14 @@ class DataBrowserManager {
     onEditorKeyDown(event) {
         if (!this.editor) return;
         const key = event.key;
+        if (key === 'Enter' && event.altKey && this.editor.input.tagName === 'TEXTAREA') {
+            event.preventDefault();
+            event.stopPropagation();
+            const { input } = this.editor;
+            input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end');
+            input.rows = Math.min(8, input.value.split('\n').length);
+            return;
+        }
         if (key !== 'Enter' && key !== 'Tab' && key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
@@ -1109,9 +1125,12 @@ class DataBrowserManager {
 
     commitEdit() {
         if (!this.editor) return;
-        const { input, rowId, colIndex, column } = this.editor;
+        const { input, rowId, colIndex, column, currentText, shown, typed } = this.editor;
         this.editor = null;
-        const raw = input.value;
+        // Opened and left as it was: nothing changes, not even an empty text into NULL.
+        if (!typed && input.value === shown) { this.renderGrid(); return; }
+        // The field only holds "\n": the text gets back the line ends it had, those of Windows for a new one.
+        const raw = input.tagName === 'TEXTAREA' && !/(^|[^\r])\n/.test(currentText) ? input.value.replace(/\n/g, '\r\n') : input.value;
         // Empty cell: NULL when the column allows it, an empty string for a
         // NOT NULL text column; anything else is reported by the extension
         // when the SQL is generated.
