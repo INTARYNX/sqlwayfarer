@@ -1042,7 +1042,7 @@ ORDER BY (ISNULL(u.user_seeks, 0) + ISNULL(u.user_scans, 0) + ISNULL(u.user_look
        ips.record_count
 FROM sys.tables t
 JOIN sys.schemas s ON s.schema_id = t.schema_id
-JOIN sys.indexes i ON i.object_id = t.object_id AND i.type > 0 AND i.name IS NOT NULL
+JOIN sys.indexes i ON i.object_id = t.object_id AND i.type > 0 AND i.name IS NOT NULL AND i.is_disabled = 0
 CROSS APPLY sys.dm_db_index_physical_stats(DB_ID(), t.object_id, i.index_id, NULL, '${mode}') ips
 WHERE t.is_ms_shipped = 0 AND ips.index_level = 0
   AND ${filter.clause}
