@@ -1,19 +1,18 @@
 'use strict';
 
 const { id, literal, text, required, choice, warning, yes, lines, splitObjectName, qualifiedObject, qualified, keyColumns, databaseList } = require('./kit');
-const { parseHeader } = require('../sqlHeader');
+const { moduleScript, MODULE_SELECT } = require('../sqlHeader');
 
 // === The views, procedures, functions, triggers and assemblies ==============
 
 const EVERY_MODULE = `SELECT OBJECT_SCHEMA_NAME(o.object_id) AS schema_name, o.name FROM sys.objects o JOIN sys.sql_modules m ON m.object_id = o.object_id
 WHERE o.is_ms_shipped = 0 AND m.is_schema_bound = 0 AND o.type IN `;
 
-const definitionOf = async (reader, database, p) => ({ definition: (await reader.rows(database, 'SELECT definition FROM sys.sql_modules WHERE object_id = OBJECT_ID(@name)', { name: qualifiedObject(p.objectName, 'Object') }))[0]?.definition });
+const definitionOf = async (reader, database, p) => ({ module: (await reader.rows(database, `${MODULE_SELECT} WHERE o.object_id = OBJECT_ID(@name)`, { name: qualifiedObject(p.objectName, 'Object') }))[0] });
 
-function createOrAlter(definition) {
-    const header = parseHeader(definition || '');
-    if (!header) throw new Error('The definition cannot be read: the object is encrypted, or was dropped.');
-    return `${definition.slice(0, header.start)}CREATE OR ALTER${definition.slice(header.end)}`;
+function createOrAlter(module) {
+    if (!module || !module.definition) throw new Error('The definition cannot be read: the object is encrypted, or was dropped.');
+    return moduleScript(module, 'CREATE OR ALTER');
 }
 
 // One bad module must not stop the others: they are refreshed one by one, and the errors listed.
@@ -42,15 +41,15 @@ const scripts = {
             );
         }
     },
-    V11: { scope: 'database', context: definitionOf, build: (_p, _database, c) => createOrAlter(c.definition) },
-    P24: { scope: 'database', context: definitionOf, build: (_p, _database, c) => createOrAlter(c.definition) },
+    V11: { scope: 'database', context: definitionOf, build: (_p, _database, c) => createOrAlter(c.module) },
+    P24: { scope: 'database', context: definitionOf, build: (_p, _database, c) => createOrAlter(c.module) },
     P13: {
         scope: 'database',
-        context: async (reader, database, p) => ({ definition: (await reader.rows(database, 'SELECT m.definition FROM sys.triggers t JOIN sys.sql_modules m ON m.object_id = t.object_id WHERE t.parent_class = 0 AND t.name = @name', { name: text(p.ddlTrigger) }))[0]?.definition }),
+        context: async (reader, database, p) => ({ module: (await reader.rows(database, 'SELECT m.definition, m.uses_ansi_nulls AS ansiNulls, m.uses_quoted_identifier AS quotedIdentifier FROM sys.triggers t JOIN sys.sql_modules m ON m.object_id = t.object_id WHERE t.parent_class = 0 AND t.name = @name', { name: text(p.ddlTrigger) }))[0] }),
         build(p, _database, c) {
             const name = id(required(p.ddlTrigger, 'Trigger'));
             switch (choice(p.mode, 'Action', ['SCRIPT', 'ENABLE', 'DISABLE', 'DROP'], 'SCRIPT')) {
-                case 'SCRIPT': return createOrAlter(c.definition);
+                case 'SCRIPT': return createOrAlter(c.module);
                 case 'ENABLE': return `ENABLE TRIGGER ${name} ON DATABASE;`;
                 case 'DISABLE': return `DISABLE TRIGGER ${name} ON DATABASE;`;
                 default: return warning('drops the trigger.', `DROP TRIGGER IF EXISTS ${name} ON DATABASE;`);

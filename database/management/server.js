@@ -1,6 +1,7 @@
 'use strict';
 
 const { id, literal, text, required, integer, optionalInteger, choice, warning, fromMaster, names, yes, lines, options } = require('./kit');
+const { moduleScript } = require('../sqlHeader');
 
 // === The server: configuration, tempdb, Resource Governor, triggers ... =====
 
@@ -220,15 +221,15 @@ const scripts = {
         scope: 'server',
         async context(reader, _database, p) {
             if (p.mode && p.mode !== 'CREATE') return {};
-            const rows = await reader.rows(null, 'SELECT m.definition FROM sys.server_triggers t JOIN sys.server_sql_modules m ON m.object_id = t.object_id WHERE t.name = @name', { name: text(p.trigger) });
-            return { definition: rows[0] && rows[0].definition };
+            const rows = await reader.rows(null, 'SELECT m.definition, m.uses_ansi_nulls AS ansiNulls, m.uses_quoted_identifier AS quotedIdentifier FROM sys.server_triggers t JOIN sys.server_sql_modules m ON m.object_id = t.object_id WHERE t.name = @name', { name: text(p.trigger) });
+            return { module: rows[0] };
         },
         build(p, _database, c) {
             const name = id(required(p.trigger, 'Trigger'));
             const mode = choice(p.mode, 'Action', ['CREATE', 'ENABLE', 'DISABLE', 'DROP'], 'CREATE');
             if (mode === 'DROP') return warning('drops the server trigger.', `DROP TRIGGER ${name} ON ALL SERVER;`);
             if (mode !== 'CREATE') return `${mode} TRIGGER ${name} ON ALL SERVER;`;
-            return c.definition || `-- The definition of ${name} is encrypted or missing.`;
+            return c.module && c.module.definition ? moduleScript(c.module) : `-- The definition of ${name} is encrypted or missing.`;
         }
     },
     S47: {

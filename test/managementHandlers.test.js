@@ -150,7 +150,7 @@ function fakeConnection() {
 			] };
 		}
 		if (text.includes('RESTORE VERIFYONLY')) return { recordset: [] };
-		if (text.includes('definition FROM sys.')) return { recordset: [{ definition: 'CREATE VIEW dbo.Orders2 AS SELECT 1 AS n' }] };
+		if (/\bm\.(?:definition|uses_ansi_nulls)\b/.test(text) && text.includes('ansiNulls')) return { recordset: [{ schemaName: 'dbo', objectName: 'Orders2', definition: 'CREATE VIEW dbo.Orders2 AS SELECT 1 AS n' }] };
 		if (text.includes('sys.server_file_audits')) return { recordset: [{ folder: 'C:\\Audits\\', guid: '0A' }] };
 		if (text.includes("'PasswordHash'")) return { recordset: [{ name: 'app', type: 'S', sid: '0x01AB', password_hash: '0x0200AB', default_database_name: 'master' }] };
 		if (text.includes('AS key_index')) {
@@ -294,6 +294,10 @@ function fakeDatabaseService() {
 		getObjectDefinition: async (database, objectName) => {
 			calls.push(['getObjectDefinition', database, objectName]);
 			return 'CREATE PROCEDURE dbo.Orders AS\nSELECT 1;';
+		},
+		getObjectModule: async (database, objectName) => {
+			calls.push(['getObjectModule', database, objectName]);
+			return { schemaName: 'dbo', objectName: 'Orders', definition: 'CREATE PROCEDURE dbo.Orders AS\nSELECT 1;' };
 		},
 		getObjectTypes: async (database, names) => {
 			calls.push(['getObjectTypes', database, names]);
@@ -918,11 +922,11 @@ suite('Management scripts', () => {
 		const create = setup();
 		await create.handlers.handleScript('P10', 'Demo', { objectName: 'dbo.trgOrders', mode: 'CREATE' });
 		assert.ok(create.last().script.includes('CREATE PROCEDURE dbo.Orders AS'));
-		assert.ok(create.databaseService.calls.some(call => call[0] === 'getObjectDefinition'));
+		assert.ok(create.databaseService.calls.some(call => call[0] === 'getObjectModule'));
 		const drop = setup();
 		await drop.handlers.handleScript('P10', 'Demo', { objectName: 'dbo.trgOrders', mode: 'DROP' });
 		assert.ok(drop.last().script.includes('DROP TRIGGER IF EXISTS [dbo].[trgOrders];'));
-		assert.ok(!drop.databaseService.calls.some(call => call[0] === 'getObjectDefinition'));
+		assert.ok(!drop.databaseService.calls.some(call => call[0] === 'getObjectModule'));
 	});
 
 	test('B6 reads the recovery model and warns on SIMPLE, B20 reads files and options', async () => {

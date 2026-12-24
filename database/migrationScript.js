@@ -2,7 +2,7 @@
 
 const { bracketIdentifier, escapeLiteral } = require('./sqlIdentifier');
 const { parseHeader } = require('./sqlHeader');
-const { parseType } = require('./schemaDiff');
+const { parseType, ownDefinition } = require('./schemaDiff');
 
 // === The re-entrant script of a comparison ===
 //
@@ -324,16 +324,19 @@ function withHeader(definition, keyword) {
 // is altered (which keeps its permissions), a function or a trigger is dropped
 // and created again.
 function moduleBatches(module, createOrAlter) {
-    const text = createOrAlter ? withHeader(module.definition, 'CREATE OR ALTER') : null;
+    // Under the name the object has now: sp_rename leaves the old one in the text, and running it
+    // would overwrite the object that has that name.
+    const definition = ownDefinition(module);
+    const text = createOrAlter ? withHeader(definition, 'CREATE OR ALTER') : null;
     if (createOrAlter) return text ? [setOptions(module), { sql: text, first: true }] : null;
 
     if (module.type === 'procedure' || module.type === 'view') {
-        const alter = withHeader(module.definition, 'ALTER');
+        const alter = withHeader(definition, 'ALTER');
         if (!alter) return null;
         const stub = module.type === 'procedure' ? 'CREATE PROCEDURE ' + tableName(module.schema, module.name) + ' AS RETURN 0' : 'CREATE VIEW ' + tableName(module.schema, module.name) + ' AS SELECT 1 AS stub';
         return [setOptions(module), batch(`IF NOT ${moduleExists(module)}\n    EXEC (N'${escapeLiteral(stub)}');`), { sql: alter, first: true }];
     }
-    const create = withHeader(module.definition, 'CREATE');
+    const create = withHeader(definition, 'CREATE');
     return create ? [setOptions(module), dropModule(module), { sql: create, first: true }] : null;
 }
 

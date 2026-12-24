@@ -1,5 +1,6 @@
 'use strict';
 
+const { moduleScript } = require('../../database/sqlHeader');
 const { buildManagementScript, splitObjectName } = require('../../database/managementScripts');
 const { readSchemaModel } = require('../../database/schemaCatalog');
 const { buildDatabaseScript } = require('../../database/databaseScript');
@@ -477,7 +478,8 @@ class ManagementHandlers {
                 const mode = choiceParam(p.mode, 'Mode', ['CREATE', 'DROP'], 'CREATE');
                 let definition = null;
                 if (mode === 'CREATE') {
-                    definition = await this._databaseService.getObjectDefinition(db, objectName);
+                    const module = await this._databaseService.getObjectModule(db, objectName);
+                    definition = module && moduleScript(module);
                     if (!definition) throw new Error(`No definition is available for ${objectName} (it may be encrypted or missing).`);
                 }
                 return { script: buildManagementScript('P10', db, p, { definition }), database: db };

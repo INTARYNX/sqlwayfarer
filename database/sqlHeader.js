@@ -153,4 +153,28 @@ function withCurrentName(definition, { schema, name, parentSchema = null, parent
     return out;
 }
 
-module.exports = { skipTrivia, parseHeader, normalizeDefinition, parseModuleName, withCurrentName };
+// What a script needs to know of a module, one row; the caller adds the WHERE on o.object_id.
+const MODULE_SELECT = `SELECT s.name AS schemaName, o.name AS objectName, m.definition, m.uses_ansi_nulls AS ansiNulls, m.uses_quoted_identifier AS quotedIdentifier,
+           ps.name AS parentSchema, po.name AS parentName
+    FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id JOIN sys.sql_modules m ON m.object_id = o.object_id
+    LEFT JOIN sys.objects po ON po.object_id = o.parent_object_id LEFT JOIN sys.schemas ps ON ps.schema_id = po.schema_id`;
+
+// The script that creates or changes a module (a row of MODULE_SELECT): under the name it has now, and
+// with the two options it was created with, which the server keeps with the code and which change
+// what it does (WHERE @x = NULL, "text"). The session goes back to its defaults after it.
+// keyword is CREATE, ALTER, CREATE OR ALTER, or null to leave the word that is there.
+function moduleScript(module, keyword = null) {
+    const written = String(module.definition || '').trim();
+    // A trigger on the database or on the server has no schema, and cannot be renamed.
+    const text = !module.objectName ? written : withCurrentName(written, {
+        schema: module.schemaName, name: module.objectName, parentSchema: module.parentSchema, parentName: module.parentName
+    });
+    const header = parseHeader(text);
+    if (!header) throw new Error('The definition does not start with CREATE or ALTER.');
+    const code = keyword ? `${text.slice(0, header.start)}${keyword}${text.slice(header.end)}` : text;
+    const off = [module.ansiNulls === false ? 'ANSI_NULLS' : '', module.quotedIdentifier === false ? 'QUOTED_IDENTIFIER' : ''].filter(Boolean);
+    if (off.length === 0) return code;
+    return `-- This code was created with ${off.join(' and ')} OFF: it is kept, it changes what the code does.\n${off.map(o => `SET ${o} OFF;`).join('\n')}\nGO\n${code}\nGO\n${off.map(o => `SET ${o} ON;`).join('\n')}`;
+}
+
+module.exports = { skipTrivia, parseHeader, normalizeDefinition, parseModuleName, withCurrentName, moduleScript, MODULE_SELECT };

@@ -57,7 +57,7 @@ suite('ScriptGeneratorService builders', () => {
 
 	test('ALTER keeps the text and its comments, whatever word it was last submitted with', () => {
 		for (const word of ['CREATE', 'ALTER', 'create or alter']) {
-			assert.strictEqual(ScriptGeneratorService.buildAlter(`-- CREATE me\n${word} PROCEDURE dbo.p AS SELECT 1\n`), '-- CREATE me\nALTER PROCEDURE dbo.p AS SELECT 1');
+			assert.strictEqual(ScriptGeneratorService.buildAlter({ schemaName: 'dbo', objectName: 'p', definition: `-- CREATE me\n${word} PROCEDURE dbo.p AS SELECT 1\n` }), '-- CREATE me\nALTER PROCEDURE dbo.p AS SELECT 1');
 		}
 	});
 
@@ -168,21 +168,35 @@ suite('ScriptGeneratorService builders', () => {
 });
 
 suite('ScriptGeneratorService: changing a code object', () => {
+	const moduleOf = (objectName, definition, extra) => Object.assign({ schemaName: 'dbo', objectName, definition, ansiNulls: true, quotedIdentifier: true }, extra);
 	const DEFINITION = '\n-- a comment\nCREATE   PROCEDURE [dbo].[p] @a int AS\nBEGIN SELECT @a END\n';
 
 	test('DROP and CREATE: dropped if it is there, then created again, in its own batch', () => {
-		const sql = ScriptGeneratorService.buildDropCreate('[dbo].[p]', 'Procedure', DEFINITION.replace('CREATE   ', 'ALTER '));
+		const sql = ScriptGeneratorService.buildDropCreate('[dbo].[p]', 'Procedure', moduleOf('p', DEFINITION.replace('CREATE   ', 'ALTER ')));
 		assert.strictEqual(sql, "IF OBJECT_ID(N'[dbo].[p]') IS NOT NULL\n    DROP PROCEDURE [dbo].[p];\nGO\n-- a comment\nCREATE PROCEDURE [dbo].[p] @a int AS\nBEGIN SELECT @a END");
-		assert.ok(ScriptGeneratorService.buildDropCreate('[dbo].[v]', 'View', 'CREATE VIEW v AS SELECT 1').includes('DROP VIEW [dbo].[v];'));
-		assert.ok(ScriptGeneratorService.buildDropCreate('[dbo].[f]', 'Function', 'CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END').includes('DROP FUNCTION [dbo].[f];'));
+		assert.ok(ScriptGeneratorService.buildDropCreate('[dbo].[v]', 'View', moduleOf('v', 'CREATE VIEW v AS SELECT 1')).includes('DROP VIEW [dbo].[v];'));
+		assert.ok(ScriptGeneratorService.buildDropCreate('[dbo].[f]', 'Function', moduleOf('f', 'CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END')).includes('DROP FUNCTION [dbo].[f];'));
+	});
+
+	test('an object renamed by sp_rename is scripted under the name it has now', () => {
+		const renamed = moduleOf('p_OLD', DEFINITION);
+		assert.ok(ScriptGeneratorService.buildAlter(renamed).includes('ALTER   PROCEDURE [dbo].[p_OLD] @a int AS'.replace('ALTER   ', 'ALTER   ')));
+		const sql = ScriptGeneratorService.buildDropCreate('[dbo].[p_OLD]', 'Procedure', renamed);
+		assert.ok(sql.includes('CREATE   PROCEDURE [dbo].[p_OLD] @a int AS') && !sql.includes('[dbo].[p] '), sql);
+	});
+
+	test('the options the code was created with go before it, and the session comes back to its defaults', () => {
+		const sql = ScriptGeneratorService.buildAlter(moduleOf('p', DEFINITION, { ansiNulls: false, quotedIdentifier: false }));
+		assert.ok(sql.includes('SET ANSI_NULLS OFF;\nSET QUOTED_IDENTIFIER OFF;\nGO\n-- a comment\nALTER   PROCEDURE'), sql);
+		assert.ok(sql.endsWith('GO\nSET ANSI_NULLS ON;\nSET QUOTED_IDENTIFIER ON;'), sql);
 	});
 
 	test('the generator offers them for procedures, views and functions', async () => {
-		const service = new ScriptGeneratorService(null, { getObjectDefinition: async () => DEFINITION });
+		const service = new ScriptGeneratorService(null, { getObjectModule: async () => moduleOf('p', DEFINITION) });
 		for (const type of ['Procedure', 'View', 'Function']) {
 			assert.ok((await service.generateScript('Db', 'dbo.p', type, 'dropcreate')).startsWith('IF OBJECT_ID(N\'[dbo].[p]\') IS NOT NULL'));
 		}
-		const none = new ScriptGeneratorService(null, { getObjectDefinition: async () => null });
+		const none = new ScriptGeneratorService(null, { getObjectModule: async () => null });
 		await assert.rejects(() => none.generateScript('Db', 'dbo.p', 'Procedure', 'dropcreate'), /No definition available/);
 	});
 });

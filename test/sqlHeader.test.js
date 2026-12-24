@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { skipTrivia, parseHeader, normalizeDefinition } = require('../database/sqlHeader');
+const { skipTrivia, parseHeader, normalizeDefinition, withCurrentName } = require('../database/sqlHeader');
 
 suite('sqlHeader', () => {
 	test('skipTrivia passes whitespace, line comments and nested block comments', () => {
@@ -65,5 +65,27 @@ suite('sqlHeader', () => {
 	test('text with no header is only tidied; nothing in, nothing out', () => {
 		assert.strictEqual(normalizeDefinition('  x  \r\ny  '), 'x\ny');
 		assert.strictEqual(normalizeDefinition(null), null);
+	});
+});
+
+suite('sqlHeader: the name an object has now', () => {
+	const named = (text, extra) => withCurrentName(text, Object.assign({ schema: 'dbo', name: 'New' }, extra));
+
+	test('the old name is replaced, whatever the way it is written, and nothing else', () => {
+		assert.strictEqual(named('CREATE PROC Old AS SELECT 1 AS Old'), 'CREATE PROC [dbo].[New] AS SELECT 1 AS Old');
+		assert.strictEqual(named('/* Old */ CREATE OR ALTER PROCEDURE [dbo] . [Ol]]d] @a int AS'), '/* Old */ CREATE OR ALTER PROCEDURE [dbo].[New] @a int AS');
+		assert.strictEqual(named('CREATE VIEW "dbo".Old(a) AS SELECT 1'), 'CREATE VIEW [dbo].[New](a) AS SELECT 1');
+		assert.strictEqual(named('ALTER FUNCTION/* x */dbo.Été() RETURNS int'), 'ALTER FUNCTION/* x */[dbo].[New]() RETURNS int');
+		assert.strictEqual(named('CREATE PROC Sales.New AS SELECT 1'), 'CREATE PROC [dbo].[New] AS SELECT 1');
+	});
+
+	test('a text that already says it is left as it is written', () => {
+		for (const text of ['CREATE PROC New AS SELECT 1', 'CREATE PROC [DBO]."New" AS SELECT 1', 'SELECT 1', '']) assert.strictEqual(named(text), text);
+	});
+
+	test('a trigger follows its table too', () => {
+		const table = { parentSchema: 'dbo', parentName: 'Orders' };
+		assert.strictEqual(named('CREATE TRIGGER dbo.New ON OldOrders AFTER INSERT AS RETURN', table), 'CREATE TRIGGER dbo.New ON [dbo].[Orders] AFTER INSERT AS RETURN');
+		assert.strictEqual(named('CREATE TRIGGER Old ON Orders AFTER INSERT AS RETURN', table), 'CREATE TRIGGER [dbo].[New] ON Orders AFTER INSERT AS RETURN');
 	});
 });

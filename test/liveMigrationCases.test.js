@@ -43,6 +43,12 @@ const CASES = [
 		to: 'CREATE SEQUENCE s AS int START WITH -10 INCREMENT BY -1;',
 		left: ['sequence:dbo.s'],
 		check: 'SELECT NEXT VALUE FOR dbo.s AS v', expect: { v: -21 }
+	},
+	{
+		name: 'modules renamed by sp_rename are created under the name they have, and leave the others alone',
+		from: 'CREATE PROC Price AS SELECT 1 AS v;\nGO\nCREATE TABLE T(a int);\nGO\nCREATE TRIGGER tr ON T AFTER INSERT AS RETURN',
+		to: "CREATE PROC Price AS SELECT 1 AS v;\nGO\nEXEC sp_rename 'Price', 'Price_OLD';\nGO\nCREATE PROC Price AS SELECT 2 AS v;\nGO\nCREATE TABLE T(a int);\nGO\nCREATE TABLE T2(a int);\nGO\nCREATE TRIGGER tr2 ON T2 AFTER INSERT AS RETURN;\nGO\nEXEC sp_rename 'T2', 'T3';\nGO\nCREATE TRIGGER tr ON T AFTER INSERT AS RETURN",
+		check: "SELECT CASE WHEN OBJECT_DEFINITION(OBJECT_ID('Price')) LIKE '%SELECT 2%' THEN 2 END AS price, CASE WHEN OBJECT_DEFINITION(OBJECT_ID('Price_OLD')) LIKE '%SELECT 1%' THEN 1 END AS old", expect: { price: 2, old: 1 }
 	}
 ];
 

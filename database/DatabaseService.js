@@ -3,6 +3,7 @@
 const parseObjectName = require('./parseObjectName');
 const { bracketIdentifier } = require('./sqlIdentifier');
 const { findMatches } = require('./textSearch');
+const { MODULE_SELECT } = require('./sqlHeader');
 
 // The instance-wide search (Instance tab) stops collecting past this many
 // hits, the same way QueryFileHandlers' file search caps at SEARCH_MAX_FILES.
@@ -494,6 +495,19 @@ class DatabaseService {
             console.error(`Error getting definition for ${objectName}:`, error);
             return null;
         }
+    }
+
+    // What a script needs of a view, a procedure, a function or a trigger (see MODULE_SELECT):
+    // its code, the name it has now and the options it was created with. Null when it cannot be read.
+    async getObjectModule(database, objectName) {
+        const definition = await this.getObjectDefinition(database, objectName);
+        if (!definition) return null;
+        const { schema, objectName: name } = this._parseObjectName(objectName, database);
+        const rows = (await this._connectionManager.executeQueryInDatabase(database, `
+            ${MODULE_SELECT}
+            WHERE o.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@name))
+        `, { schema, name })).recordset;
+        return rows[0] || { schemaName: schema, objectName: name, definition };
     }
 
     // The errors that mean "this object has no definition to show": the

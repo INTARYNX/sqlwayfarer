@@ -3,7 +3,7 @@
 const parseObjectName = require('./parseObjectName');
 const DataDictionaryService = require('./DataDictionaryService');
 const { bracketIdentifier } = require('./sqlIdentifier');
-const { parseHeader } = require('./sqlHeader');
+const { moduleScript } = require('./sqlHeader');
 
 const DROP_KEYWORD = { Table: 'TABLE', View: 'VIEW', Procedure: 'PROCEDURE', Function: 'FUNCTION' };
 
@@ -59,13 +59,13 @@ class ScriptGeneratorService {
             case 'View:dropcreate':
             case 'Procedure:dropcreate':
             case 'Function:dropcreate': {
-                const definition = await this._databaseService.getObjectDefinition(database, `${schema}.${name}`);
-                if (!definition) {
+                const module = await this._databaseService.getObjectModule(database, `${schema}.${name}`);
+                if (!module) {
                     throw new Error(`No definition available for ${objectName} (the object may be encrypted).`);
                 }
-                if (scriptType === 'alter') return ScriptGeneratorService.buildAlter(definition);
-                if (scriptType === 'dropcreate') return ScriptGeneratorService.buildDropCreate(bracketed, objectType, definition);
-                return definition.trim();
+                if (scriptType === 'alter') return ScriptGeneratorService.buildAlter(module);
+                if (scriptType === 'dropcreate') return ScriptGeneratorService.buildDropCreate(bracketed, objectType, module);
+                return moduleScript(module);
             }
             default:
                 throw new Error(`Unsupported script type '${scriptType}' for object type '${objectType}'.`);
@@ -74,26 +74,17 @@ class ScriptGeneratorService {
 
     // The object is dropped if it is there, then created again (its
     // permissions go with the drop).
-    static buildDropCreate(bracketed, objectType, definition) {
-        const create = ScriptGeneratorService._withKeyword(definition, 'CREATE');
-        return `${ScriptGeneratorService.buildDrop(bracketed, objectType)}\nGO\n${create}`;
+    static buildDropCreate(bracketed, objectType, module) {
+        return `${ScriptGeneratorService.buildDrop(bracketed, objectType)}\nGO\n${moduleScript(module, 'CREATE')}`;
     }
 
     // To change a module and keep its permissions ("Modify").
-    static buildAlter(definition) {
-        return ScriptGeneratorService._withKeyword(definition, 'ALTER');
+    static buildAlter(module) {
+        return moduleScript(module, 'ALTER');
     }
 
     static buildDrop(bracketed, objectType) {
         return `IF OBJECT_ID(N'${bracketed.replace(/'/g, "''")}') IS NOT NULL\n    DROP ${DROP_KEYWORD[objectType]} ${bracketed};`;
-    }
-
-    // The definition, opened by this word instead of the CREATE or ALTER it was last submitted with.
-    static _withKeyword(definition, keyword) {
-        const text = definition.trim();
-        const header = parseHeader(text);
-        if (!header) throw new Error('The definition does not start with CREATE or ALTER.');
-        return `${text.slice(0, header.start)}${keyword}${text.slice(header.end)}`;
     }
 
     async _getParameters(database, schema, name) {

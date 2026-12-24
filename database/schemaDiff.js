@@ -1,6 +1,6 @@
 'use strict';
 
-const { normalizeDefinition } = require('./sqlHeader');
+const { normalizeDefinition, withCurrentName, parseModuleName } = require('./sqlHeader');
 
 // === The difference between two schema models ===
 //
@@ -317,6 +317,25 @@ function diffTable(reference, current, models) {
 
 // === Code objects ===
 
+// The code of a module under the name it has: a text that still says the name it had before
+// sp_rename is not another code.
+function ownDefinition(module) {
+    const [parentSchema, ...parentName] = String(module.parent || '').split('.');
+    return withCurrentName(module.definition, { schema: module.schema, name: module.name, parentSchema, parentName: parentName.join('.') || null });
+}
+
+function sameCode(reference, current) {
+    if (normalizeDefinition(reference.definition) === normalizeDefinition(current.definition)) return true;
+    const own = [ownDefinition(reference), ownDefinition(current)];
+    if (own[0] === reference.definition && own[1] === current.definition) return false;
+    // One of them was renamed: only the way the name is written can differ.
+    const named = [own[0], own[1]].map(text => {
+        const found = parseModuleName(text);
+        return found ? `${text.slice(0, found.name.start)}?${text.slice(found.name.end)}` : text;
+    });
+    return normalizeDefinition(named[0]) === normalizeDefinition(named[1]);
+}
+
 // What differs in a module that exists on both sides; undefined when the
 // definition cannot be read on one side (encrypted, or not enough rights).
 function diffModule(reference, current, skipped, name) {
@@ -324,7 +343,7 @@ function diffModule(reference, current, skipped, name) {
     let recreate = false;
     if (reference.definition === null || current.definition === null) {
         skipped.push({ name, kind: current.type, reason: 'The definition cannot be read (encrypted, or VIEW DEFINITION is missing).' });
-    } else if (normalizeDefinition(reference.definition) !== normalizeDefinition(current.definition)) {
+    } else if (!sameCode(reference, current)) {
         what.push('definition');
     }
     if (reference.ansiNulls !== current.ansiNulls || reference.quotedIdentifier !== current.quotedIdentifier) what.push('options');
@@ -444,4 +463,4 @@ function columnsUsingType(model, schema, name) {
     };
 }
 
-module.exports = { diffModels, normalizeExpression, typeChangeRisk, parseType, RISK };
+module.exports = { diffModels, ownDefinition, normalizeExpression, typeChangeRisk, parseType, RISK };

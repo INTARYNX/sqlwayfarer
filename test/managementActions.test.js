@@ -46,7 +46,7 @@ suite('Management scripts by subject', () => {
 	});
 
 	test('a module keeps its text, but CREATE', () => {
-		assert.strictEqual(build('P24', {}, { definition: '-- CREATE\nCREATE   PROC dbo.a AS SELECT 1' }), '-- CREATE\nCREATE OR ALTER   PROC dbo.a AS SELECT 1');
+		assert.strictEqual(build('P24', {}, { module: { schemaName: 'dbo', objectName: 'a', definition: '-- CREATE\nCREATE   PROC dbo.a AS SELECT 1' } }), '-- CREATE\nCREATE OR ALTER   PROC dbo.a AS SELECT 1');
 		assert.throws(() => build('P24', {}, {}), /encrypted/);
 	});
 
