@@ -18,6 +18,10 @@
 
 const MAX_FILE_CHARS = 1000000;
 
+// The code snippets of SSMS (.snippet) are the same file, with other names for the caret and
+// the selection. The line their CDATA starts with is not part of the code.
+const fromSsms = sql => sql.replace(/\$end\$/gi, '$CURSOR$').replace(/\$selected\$/gi, '$SELECTEDTEXT$').replace(/^[ \t]*\n/, '').replace(/\s+$/, '');
+
 // A numeric reference outside Unicode stays as it is instead of throwing.
 function fromCode(match, code) {
     return Number.isInteger(code) && code >= 0 && code <= 0x10FFFF ? String.fromCodePoint(code) : match;
@@ -228,7 +232,8 @@ function parseSqlPromptSnippetFiles(files) {
     for (const file of files) {
         let parsed;
         try { parsed = parseSqlPromptSnippetFile(file.text); } catch (error) { parsed = { snippets: [], errors: [`Cannot be read: ${error.message}`] }; }
-        for (const snippet of parsed.snippets) snippets.push(Object.assign({ source: file.path }, snippet));
+        const ssms = /\.snippet$/i.test(file.path);
+        for (const snippet of parsed.snippets) snippets.push(Object.assign({ source: file.path }, snippet, ssms ? { sql: fromSsms(snippet.sql) } : null));
         for (const error of parsed.errors) skipped.push({ path: file.path, reason: error });
     }
     return { snippets, skipped };

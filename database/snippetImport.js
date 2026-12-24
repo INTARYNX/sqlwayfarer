@@ -16,7 +16,8 @@ const { MAX_FILE_CHARS } = require('./sqlPromptSnippet');
 // Finding the snippet files the user picked (files, or a folder with its
 // subfolders), and merging what was read into the snippets already saved.
 
-const EXTENSION = '.sqlpromptsnippet';
+// SQL Prompt, and the code snippets of SSMS.
+const EXTENSIONS = ['.sqlpromptsnippet', '.snippet'];
 const MAX_FILES = 5000;
 const MAX_DEPTH = 8;
 
@@ -51,7 +52,7 @@ async function collectSnippetFiles(paths, fsApi = fs) {
             const full = path.join(dir, entry.name);
             if (entry.isSymbolicLink()) continue; // never follow a link out of the folder
             if (entry.isDirectory()) await walk(full, depth + 1);
-            else if (entry.isFile() && entry.name.toLowerCase().endsWith(EXTENSION)) await readFile(full);
+            else if (entry.isFile() && EXTENSIONS.some(extension => entry.name.toLowerCase().endsWith(extension))) await readFile(full);
         }
     };
 
@@ -64,11 +65,21 @@ async function collectSnippetFiles(paths, fsApi = fs) {
     return { files, skipped, truncated };
 }
 
+// The folder a file sits in below the one the user picked: "Index" for picked/Index/a.snippet.
+function snippetFolderOf(file, picked) {
+    for (const root of picked) {
+        const relative = path.relative(root, path.dirname(file));
+        if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return relative.split(path.sep).join('/');
+    }
+    return '';
+}
+
 // A parsed snippet in the shape the extension stores.
 function toStoredSnippet(parsed, now = Date.now()) {
-    const stored = { name: parsed.name, sql: parsed.sql, createdAt: now, source: 'SQL Prompt' };
+    const stored = { name: parsed.name, sql: parsed.sql, createdAt: now, source: /\.snippet$/i.test(parsed.source || '') ? 'SSMS' : 'SQL Prompt' };
     if (parsed.abbreviation) stored.abbreviation = parsed.abbreviation;
     if (parsed.description) stored.description = parsed.description;
+    if (parsed.folder) stored.folder = parsed.folder;
     if (parsed.placeholders && parsed.placeholders.length) stored.placeholders = parsed.placeholders;
     return stored;
 }
@@ -116,4 +127,4 @@ function mergeSnippets(existing, imported, overwrite, reserved = []) {
     return { snippets, added: plan.fresh.length, overwritten, leftOut: plan.duplicates.length - overwritten };
 }
 
-module.exports = { collectSnippetFiles, toStoredSnippet, planImport, mergeSnippets, uniqueNames, EXTENSION };
+module.exports = { collectSnippetFiles, toStoredSnippet, planImport, mergeSnippets, uniqueNames, snippetFolderOf, EXTENSIONS };

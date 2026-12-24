@@ -9,8 +9,8 @@ function createVsCodeImportUi(vscode) {
         async pickSource() {
             const picked = await vscode.window.showQuickPick([
                 { label: '$(files) Choose snippet files…', value: 'files' },
-                { label: '$(folder-opened) Choose a folder…', description: 'every .sqlpromptsnippet file in it, subfolders included', value: 'folder' }
-            ], { title: 'Import SQL Prompt snippets', placeHolder: 'Where are the snippets?' });
+                { label: '$(folder-opened) Choose a folder…', description: 'every .snippet and .sqlpromptsnippet file in it, the subfolders become folders', value: 'folder' }
+            ], { title: 'Import snippets (SSMS, SQL Prompt)', placeHolder: 'Where are the snippets?' });
             return picked ? picked.value : undefined;
         },
 
@@ -19,9 +19,9 @@ function createVsCodeImportUi(vscode) {
                 canSelectMany: source === 'files',
                 canSelectFiles: source === 'files',
                 canSelectFolders: source === 'folder',
-                filters: source === 'files' ? { 'SQL Prompt snippets': ['sqlpromptsnippet'], 'All files': ['*'] } : undefined,
+                filters: source === 'files' ? { 'Snippets of SSMS and SQL Prompt': ['snippet', 'sqlpromptsnippet'], 'All files': ['*'] } : undefined,
                 openLabel: 'Import',
-                title: source === 'files' ? 'Import SQL Prompt snippets' : 'Import every snippet of a folder'
+                title: source === 'files' ? 'Import snippets' : 'Import every snippet of a folder'
             });
             return uris ? uris.map(uri => uri.fsPath) : undefined;
         },

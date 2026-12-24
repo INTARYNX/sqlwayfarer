@@ -1,6 +1,6 @@
 'use strict';
 
-const { collectSnippetFiles, toStoredSnippet, mergeSnippets, planImport } = require('../../database/snippetImport');
+const { collectSnippetFiles, toStoredSnippet, mergeSnippets, planImport, snippetFolderOf } = require('../../database/snippetImport');
 const { parseSqlPromptSnippetFiles } = require('../../database/sqlPromptSnippet');
 
 // The editor API is loaded when a dialog is needed, so the rest of this file
@@ -9,6 +9,16 @@ const BUILTIN_NAMES = require('../../webview/builtinSnippets').map(s => s.name);
 const vscodeApi = () => require('vscode');
 
 const SNIPPETS_KEY = 'sqlwayfarer.customSnippets';
+const FOLDERS_KEY = 'sqlwayfarer.snippetFolders';
+const GroupPaths = require('../../webview/groupPaths');
+
+// The fields of the form that may be left out: undefined keeps what is saved.
+function applyDetails(snippet, { description, folder } = {}) {
+    if (description !== undefined) snippet.description = String(description).trim();
+    if (folder !== undefined) snippet.folder = GroupPaths.clean(folder);
+    for (const name of ['description', 'folder']) if (!snippet[name]) delete snippet[name];
+    return snippet;
+}
 
 // Custom snippets are personal productivity templates, not tied to a single
 // project, so they're stored in globalState (like the query history and the
@@ -27,6 +37,50 @@ class SnippetHandlers {
 
     async handleGetSnippets() {
         this._post({ command: 'snippetsLoaded', snippets: this._getSnippets() });
+        this._post({ command: 'snippetFoldersLoaded', folders: this._getFolders() });
+    }
+
+    // === Folders ============================================================
+    // A snippet carries the path of its folder; the folders are kept too, for the empty ones.
+
+    _getFolders() {
+        const paths = [...this._globalState.get(FOLDERS_KEY, []), ...this._getSnippets().map(s => s.folder || '')];
+        return [...new Set(paths.flatMap(path => GroupPaths.chain(path)))].sort(GroupPaths.compare);
+    }
+
+    async _saveFolders(folders, snippets = null) {
+        if (snippets) await this._globalState.update(SNIPPETS_KEY, snippets);
+        await this._globalState.update(FOLDERS_KEY, folders);
+        if (snippets) this._broadcast({ command: 'snippetsLoaded', snippets });
+        this._broadcast({ command: 'snippetFoldersLoaded', folders: this._getFolders() });
+    }
+
+    _refuse(message) { this._post({ command: 'snippetError', message }); }
+
+    // A new folder, or another name or place for the one at `original`: its snippets follow.
+    async handleSaveSnippetFolder({ parent = '', name, original = null }) {
+        const leaf = GroupPaths.name(name);
+        if (!leaf) return this._refuse('Enter a name.');
+        const path = GroupPaths.join(parent, leaf);
+        const folders = this._getFolders();
+        if (folders.some(other => GroupPaths.same(other, path) && other !== original)) return this._refuse(`There is already a folder named '${leaf}' here.`);
+        if (original === null) return this._saveFolders([...folders, path]);
+        if (GroupPaths.isInside(parent, original)) return this._refuse('A folder cannot be moved into itself.');
+        return this._saveFolders(
+            folders.map(folder => GroupPaths.rebase(folder, original, path)),
+            this._getSnippets().map(s => s.folder ? { ...s, folder: GroupPaths.rebase(s.folder, original, path) } : s));
+    }
+
+    // With the snippets it holds.
+    async handleDeleteSnippetFolder(path) {
+        return this._saveFolders(
+            this._getFolders().filter(folder => !GroupPaths.isInside(folder, path)),
+            this._getSnippets().filter(s => !s.folder || !GroupPaths.isInside(s.folder, path)));
+    }
+
+    async handleMoveSnippet(name, folder) {
+        // The folder it leaves stays, even empty.
+        return this._saveFolders(this._getFolders(), this._getSnippets().map(s => s.name === name ? applyDetails({ ...s }, { folder }) : s));
     }
 
     // window.prompt() isn't implemented in Electron's webview renderer (it
@@ -53,7 +107,7 @@ class SnippetHandlers {
 
     // Adding a snippet with an existing name overwrites it, so re-saving a
     // tweaked version doesn't pile up duplicates.
-    async handleAddSnippet(name, sql, abbreviation) {
+    async handleAddSnippet(name, sql, abbreviation, details) {
         if (!name || !name.trim() || !sql || !sql.trim()) return;
         const all = this._getSnippets();
         const snippets = all.filter(s => s.name !== name.trim());
@@ -61,7 +115,7 @@ class SnippetHandlers {
         const snippet = Object.assign({}, all.find(s => s.name === name.trim()), { name: name.trim(), sql, createdAt: Date.now() });
         if (abbreviation && abbreviation.trim()) snippet.abbreviation = abbreviation.trim();
         else if (abbreviation !== undefined) delete snippet.abbreviation;
-        snippets.push(snippet);
+        snippets.push(applyDetails(snippet, details));
         snippets.sort((a, b) => a.name.localeCompare(b.name));
         await this._globalState.update(SNIPPETS_KEY, snippets);
         this._broadcast({ command: 'snippetsLoaded', snippets });
@@ -71,7 +125,7 @@ class SnippetHandlers {
     // submit a name collision, but never trust that as the only guard against
     // silently destroying a different snippet - if the target name is already
     // used by another snippet, refuse instead of dropping it.
-    async handleUpdateSnippet(oldName, newName, sql, abbreviation) {
+    async handleUpdateSnippet(oldName, newName, sql, abbreviation, details) {
         if (!newName || !newName.trim() || !sql || !sql.trim()) return;
         const trimmedNew = newName.trim();
         const snippets = this._getSnippets();
@@ -90,7 +144,7 @@ class SnippetHandlers {
             if (abbreviation && abbreviation.trim()) next.abbreviation = abbreviation.trim();
             else delete next.abbreviation;
         }
-        updated.push(next);
+        updated.push(applyDetails(next, details));
         updated.sort((a, b) => a.name.localeCompare(b.name));
         await this._globalState.update(SNIPPETS_KEY, updated);
         this._broadcast({ command: 'snippetsLoaded', snippets: updated });
@@ -102,10 +156,11 @@ class SnippetHandlers {
         this._broadcast({ command: 'snippetsLoaded', snippets });
     }
 
-    // Imports SQL Prompt snippets (.sqlpromptsnippet) from files or a folder:
+    // Imports the snippets of SSMS (.snippet) and SQL Prompt (.sqlpromptsnippet) from files or a folder:
     // asks what to import, reads it, says what was found, and merges it with
     // the saved snippets once the user agrees.
-    async handleImportSnippets() {
+    // into: the folder they go to.
+    async handleImportSnippets(into = '') {
         const ui = this._importUi || require('./snippetImportUi').createVsCodeImportUi(vscodeApi());
         const source = await ui.pickSource();
         if (!source) return;
@@ -115,12 +170,15 @@ class SnippetHandlers {
         const { files, skipped: unreadable, truncated } = await collectSnippetFiles(paths);
         const parsed = parseSqlPromptSnippetFiles(files);
         const skipped = [...unreadable, ...parsed.skipped];
-        const imported = parsed.snippets.map(snippet => toStoredSnippet(snippet));
+        const imported = parsed.snippets.map(snippet => {
+            const found = snippetFolderOf(snippet.source, source === 'folder' ? paths : []);
+            return toStoredSnippet({ ...snippet, folder: found && into ? GroupPaths.join(into, found) : found || into });
+        });
         if (imported.length === 0) {
             this._post({ command: 'snippetsImported', added: 0, overwritten: 0, leftOut: 0, skippedFiles: skipped.length });
             ui.info(skipped.length
                 ? `No snippet could be read (${skipped.length} file${skipped.length === 1 ? '' : 's'} skipped): ${skipped[0].reason}`
-                : 'No .sqlpromptsnippet file found.');
+                : 'No .snippet or .sqlpromptsnippet file found.');
             return;
         }
 
@@ -132,6 +190,7 @@ class SnippetHandlers {
         const result = mergeSnippets(this._getSnippets(), imported, choice === 'overwrite', BUILTIN_NAMES);
         await this._globalState.update(SNIPPETS_KEY, result.snippets);
         this._broadcast({ command: 'snippetsLoaded', snippets: result.snippets });
+        this._broadcast({ command: 'snippetFoldersLoaded', folders: this._getFolders() });
         this._post({ command: 'snippetsImported', added: result.added, overwritten: result.overwritten, leftOut: result.leftOut, skippedFiles: skipped.length });
     }
 
