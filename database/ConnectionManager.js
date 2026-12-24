@@ -174,8 +174,24 @@ class ConnectionManager {
         }
         const source = this._tokenSources.get(config);
         // Its own pool: sql.connect() would share mssql's one global pool between every connection.
-        if (!source) return new sql.ConnectionPool(config).connect();
-        return this._createEntraPool(config, source).connect();
+        const pool = source ? this._createEntraPool(config, source) : new sql.ConnectionPool(config);
+        const reasons = [];
+        pool.config.beforeConnect = connection => connection.on('errorMessage', token => reasons.push(token));
+        try {
+            return await pool.connect();
+        } catch (error) {
+            throw ConnectionManager._explainLogin(error, reasons, config);
+        }
+    }
+
+    // A database that does not exist or cannot be opened ends as "Login failed for user", the last
+    // of the two errors of the server: the first one is the reason. A port nobody listens on ends as
+    // "Could not connect (sequence)", which is a word of the driver.
+    static _explainLogin(error, reasons, config) {
+        const reason = reasons.find(token => token.number !== 18456 && token.class > 10);
+        if (error.code === 'ELOGIN' && reason) error.message = `${reason.message} ${error.message}`;
+        else if (/Could not connect \(sequence\)/.test(error.message)) error.message = `Nothing answers at ${config.server}${config.port ? `, port ${config.port}` : ''}: check the name, the port, the firewall, and that TCP/IP is enabled for this instance.`;
+        return error;
     }
 
     // Starts renewing the token of the connection that just became the active

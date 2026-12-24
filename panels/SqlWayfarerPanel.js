@@ -27,7 +27,7 @@ const { readAutocompleteSettings } = require('./autocompleteSettings');
 const { readFormatSettings } = require('./formatSettings');
 const { readSessionOptions } = require('../database/sessionOptions');
 const SyntaxHandlers = require('./handlers/SyntaxHandlers');
-const { isConnectionLostMessage } = require('../database/connectionLoss');
+const { isConnectionLostMessage, readableConnectionMessage } = require('../database/connectionLoss');
 
 // Messages whose text can tell that the connection was lost.
 const ERROR_COMMANDS = new Set(['error', 'queryError']);
@@ -435,6 +435,7 @@ class SqlWayfarerPanel {
             // Connected: Claude Code can reach this tab.
             if (this._claudeLink) this._claudeLink.refresh();
         }
+        if (ERROR_COMMANDS.has(message.command)) message.message = readableConnectionMessage(message.message);
         this._panel.webview.postMessage(message);
         this._watchConnection(message);
     }

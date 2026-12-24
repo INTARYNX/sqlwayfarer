@@ -58,6 +58,15 @@ suite('live SQL Server: an account that is only db_datareader', function () {
 		assert.match(posts.find(post => post.action === 'S0').report.note, /blocked sessions/);
 	});
 
+	test('a login that fails says why, when the server says it', async () => {
+		const live = JSON.parse(LIVE_CONFIG);
+		const attempt = changes => new ConnectionManager(liveStorage()).testConnection({ server: live.server, username: live.user, password: live.password, encrypt: false, trustServerCertificate: true, ...changes }).then(() => 'connected', error => error.message);
+		const messages = await Promise.all([attempt({ database: 'WayfarerNoSuchDatabase' }), attempt({ password: 'wrong' }), attempt({ server: '127.0.0.1', port: 14999 })]);
+		assert.match(messages[0], /WayfarerNoSuchDatabase/);
+		assert.doesNotMatch(messages[1], /WayfarerNoSuch|undefined/);
+		assert.match(messages[2], /^Nothing answers at 127\.0\.0\.1, port 14999/);
+	});
+
 	test('the Explorer is told that the account does not see everything', async () => {
 		const posts = [];
 		const handlers = new DatabaseHandlers(message => posts.push(message), databaseService, null, null, () => DB);

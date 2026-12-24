@@ -31,4 +31,10 @@ function isConnectionLostMessage(text) {
     return LOSS_PATTERNS.some(pattern => pattern.test(text));
 }
 
-module.exports = { isConnectionLostMessage };
+// tedious names the states of its own machine ("Requests can only be made in the LoggedIn state,
+// not the Final state"): what it means is said instead.
+function readableConnectionMessage(text) {
+    return typeof text === 'string' ? text.replace(/Requests can only be made in the \w+ state, not the \w+ state\.?/i, 'The connection to the server is closed.') : text;
+}
+
+module.exports = { isConnectionLostMessage, readableConnectionMessage };

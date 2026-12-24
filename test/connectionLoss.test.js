@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { isConnectionLostMessage } = require('../database/connectionLoss');
+const { isConnectionLostMessage, readableConnectionMessage } = require('../database/connectionLoss');
 
 suite('isConnectionLostMessage', () => {
 	test('recognises what the drivers say when the connection is gone', () => {
@@ -18,6 +18,11 @@ suite('isConnectionLostMessage', () => {
 		]) {
 			assert.ok(isConnectionLostMessage(text), text);
 		}
+	});
+
+	test('the states of the driver are not shown', () => {
+		assert.strictEqual(readableConnectionMessage('Failed: Requests can only be made in the LoggedIn state, not the Final state'), 'Failed: The connection to the server is closed.');
+		assert.strictEqual(readableConnectionMessage(undefined), undefined);
 	});
 
 	test('an ordinary SQL error is not a lost connection', () => {
