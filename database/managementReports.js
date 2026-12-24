@@ -197,7 +197,7 @@ class ManagementReports {
        bs.backup_finish_date AS BackupFinishDate, ISNULL(bs.compressed_backup_size, bs.backup_size) AS BackupSize,
        bs.is_copy_only AS IsCopyOnly, bmf.physical_device_name AS PhysicalDeviceName,
        bs.backup_set_uuid AS BackupSetGUID, bs.differential_base_guid AS DifferentialBaseGUID,
-       bs.first_recovery_fork_guid AS FirstRecoveryForkID, bs.last_recovery_fork_guid AS RecoveryForkID,
+       bs.first_recovery_fork_guid AS FirstRecoveryForkID, bs.last_recovery_fork_guid AS RecoveryForkID, bs.fork_point_lsn AS ForkPointLSN,
        bmf.family_sequence_number AS FamilySequenceNumber,
        (SELECT COUNT(DISTINCT f.family_sequence_number) FROM msdb.dbo.backupmediafamily f WHERE f.media_set_id = bs.media_set_id) AS FamilyCount
 FROM msdb.dbo.backupset bs

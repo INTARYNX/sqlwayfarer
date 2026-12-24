@@ -78,6 +78,7 @@ function setFromHeader(file, row) {
         // The branch of the history of the database: a restore that is recovered starts another one.
         firstFork: pick(row, 'FirstRecoveryForkID') || pick(row, 'RecoveryForkID') || null,
         lastFork: pick(row, 'RecoveryForkID') || null,
+        forkLsn: toLsn(pick(row, 'ForkPointLSN')),
         setGuid: pick(row, 'BackupSetGUID') || null,
         baseGuid: pick(row, 'DifferentialBaseGUID') || null,
         // A backup written on several files at once needs them all: which one this is, of how many
@@ -131,15 +132,18 @@ function dedupe(sets) {
 // The log backups that follow `fromLsn` without a gap: each one starts at or before the
 // end of the previous one and goes further. `gap` is the next log backup that does not
 // connect to the chain, when there is one. `fork` is the branch of the backup it starts from: after a
-// restore in the past, the log backups of the abandoned branch have LSNs that would connect.
+// restore in the past, the log backups of the abandoned branch have LSNs that would connect. The one that
+// starts the new branch is only reached from its fork point or before, and is taken first: past the
+// abandoned one, it could not be restored any more.
 function logChain(logs, fromLsn, fork = null) {
     let branch = fork;
     const chain = [];
     let current = fromLsn;
     for (;;) {
         const next = logs
-            .filter(log => compareLsn(log.firstLsn, current) <= 0 && compareLsn(log.lastLsn, current) > 0 && sameFork(log.firstFork, branch))
-            .sort((a, b) => compareLsn(a.lastLsn, b.lastLsn))[0];
+            .filter(log => compareLsn(log.firstLsn, current) <= 0 && compareLsn(log.lastLsn, current) > 0 && sameFork(log.firstFork, branch)
+                && !(startsBranch(log) && log.forkLsn !== null && compareLsn(log.forkLsn, current) < 0))
+            .sort((a, b) => (startsBranch(b) - startsBranch(a)) || (startsBranch(a) ? compareText(b.finish, a.finish) : compareLsn(a.lastLsn, b.lastLsn)))[0];
         if (!next) break;
         chain.push(next);
         current = next.lastLsn;
@@ -150,6 +154,9 @@ function logChain(logs, fromLsn, fork = null) {
         .sort((a, b) => compareLsn(a.firstLsn, b.firstLsn))[0] || null;
     return { chain, gap, endLsn: current };
 }
+
+// A log backup that begins on a branch and ends on another: the database was restored in between.
+const startsBranch = log => !sameFork(log.firstFork, log.lastFork);
 
 // Two branches are only known to differ when both are known.
 function sameFork(a, b) {

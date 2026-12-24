@@ -75,6 +75,8 @@ suite('live SQL Server: reports that are acted upon', function () {
 		await run(`BACKUP LOG ${DB} TO DISK = ${file('abandoned.trn')}`);
 		await run(`ALTER DATABASE ${DB} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; RESTORE DATABASE ${DB} FROM DISK = ${file('full_1.bak')}, DISK = ${file('full_2.bak')} WITH REPLACE, NORECOVERY; RESTORE LOG ${DB} FROM DISK = ${file('log1.trn')} WITH RECOVERY; ALTER DATABASE ${DB} SET MULTI_USER`);
 		await run('INSERT dbo.Steps VALUES (40)', DB);
+		// The new log goes further than the abandoned one: its LSNs alone would put it after.
+		await run('SELECT a.* INTO dbo.Filler FROM sys.all_columns a; DROP TABLE dbo.Filler', DB);
 		await run(`BACKUP LOG ${DB} TO DISK = ${file('after.trn')}`);
 
 		for (const [id, database, given] of [['B21', null, { folder, databaseFilter: DB, target: BACK, replace: 'YES' }], ['B25', DB, { target: BACK, replace: 'YES' }]]) {

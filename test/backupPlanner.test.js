@@ -136,6 +136,20 @@ suite('Restore planner: the chains of a folder', () => {
 		assert.deepStrictEqual(demo.plans.map(plan => plan.steps.map(set => set.file)), [['full2.bak'], ['full2.bak', 'new.trn'], ['full.bak'], ['full.bak', 'log1.trn', 'old.trn']]);
 	});
 
+	test('the log of the new branch follows its fork point, never the abandoned log nor a backup made after it', () => {
+		const fork = (first, last, point) => ({ FirstRecoveryForkID: first, RecoveryForkID: last, ForkPointLSN: point });
+		for (const end of [350, 900]) {
+			const [demo] = planRestores(sets(
+				['full.bak', header(1, 100, 200, '2026-12-10T01:00:00Z', fork('F1', 'F1'))],
+				['log1.trn', header(2, 150, 300, '2026-12-10T02:00:00Z', fork('F1', 'F1'))],
+				['abandoned.trn', header(2, 300, 400, '2026-12-10T03:00:00Z', fork('F1', 'F1'))],
+				['late.bak', header(1, 410, 420, '2026-12-10T04:00:00Z', fork('F1', 'F1'))],
+				['after.trn', header(2, 300, end, '2026-12-10T05:00:00Z', fork('F1', 'F2', 300))]
+			));
+			assert.deepStrictEqual(demo.plans.map(plan => plan.steps.map(set => set.file)), [['late.bak'], ['full.bak'], ['full.bak', 'log1.trn', 'after.trn']], String(end));
+		}
+	});
+
 	test('databases are separate, and one can be asked for', () => {
 		const other = sets(['D:/bk/other.bak', header(1, 10, 20, '2026-12-09T01:00:00Z', { DatabaseName: 'Other' })]);
 		const all = planRestores(folder().concat(other));
