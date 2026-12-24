@@ -224,6 +224,10 @@ the table and writes the script. The script is one transaction in one batch, so:
 - an expression that names a column the script adds or renames goes through
   `sp_executesql` (`late`), because the batch is bound before it runs.
 
+A view or a function bound to the column (`WITH SCHEMABINDING`) is not dropped: an `ALTER` takes its
+binding away and gives it back (`database/boundModules.js`), so its permissions, descriptions and
+triggers stay; only the indexes and the statistics of a view are made again.
+
 `test/liveTableDesigner.test.js` runs the scripts, random edits included, and reads
 the table again: sent back untouched, it must give "no changes".
 
@@ -265,6 +269,39 @@ Code can end our transaction and keep changes: a marker row in a temporary table
 searched in the code before the run (`cautions`) and shown in the confirmation, which is
 asked every time. `webview/footprintProof.js` adds up the runs of an object and compares them
 with the footprint. `test/e2e/fixtures/proof.json` holds two real answers.
+
+### What cannot be seen is said
+
+The server often answers less instead of failing, and an empty list then reads as "nothing":
+
+- an account without `VIEW DEFINITION` is not shown the objects it has no right on, and without
+  `VIEW SERVER STATE` only sees its own session. `database/permissionErrors.js` says which permission
+  is missing, in an error (`explainPermission`) or under a report (`leftOut`), and the Explorer has a
+  notice. `test/liveLowRights.test.js` runs every report as a `db_datareader`;
+- an encrypted module has no code to parse: its entry in the index is `unreadable`, its writes come
+  from `is_updated` of the server, and the footprint names it. A `TRUNCATE` or dynamic SQL inside is
+  not known;
+- a module that uses a synonym names the synonym only: `database/synonyms.js`, both ways.
+
+A query about permissions never does a `USE` on the pool: the connection would stay in the database
+and keep it from being restored.
+
+### What the code does not say
+
+The footprint also follows what the server does by itself. Each cause is a flag of `viaTriggerFrom`:
+
+- `cascade`, `history`, `check` (`database/tableEffects.js`): foreign keys, SYSTEM_VERSIONING, the functions
+  of a constraint or of a security policy;
+- `queue` (`database/serviceBroker.js`): a message sent starts the procedure of the queue, later;
+- `ddl` (`database/ddlTriggers.js`): the triggers ON DATABASE. They are in no schema and not in the index;
+  the same module writes the "Fires ..." notes at the top of the scripts of the designer.
+
+`database/graphSyntax.js` rewrites MATCH and `$node_id`, at the same length, for a grammar that does not know them.
+An index older than `LAST_ANALYSIS_VERSION` stays usable: its modules are only offered for an update.
+
+In the designer, an `ADD ... PREDICATE` goes through `sp_executesql`: the server compares it with the policy as it
+was when the batch was compiled. The server carries most changes of a table to its history; SYSTEM_VERSIONING is
+only turned off for what it refuses (the key, mostly). `test/liveHardCases.test.js` runs all of this.
 
 ### The Recorder tab
 
