@@ -48,7 +48,7 @@ suite('databaseScript: the whole database as a script', () => {
 	test('the script creates every kind of object, in the order that makes them possible', () => {
 		const script = buildDatabaseScript(model(), { now: new Date('2026-12-18T10:00:00Z') });
 		assert.ok(script.startsWith("-- SQL Wayfarer: full script of the database Demo\n-- Generated from the catalog of the database. Run it on an empty database with collation Latin1_General_CI_AS."));
-		assert.ok(script.includes('-- Not scripted (the catalog model does not hold them): 1 temporalTables, 2 otherIndexes.'));
+		assert.ok(script.includes('-- Not scripted (to be made by hand): 1 temporal table, 2 columnstore, XML or hash indexes.'));
 		for (const fragment of [
 			'CREATE SCHEMA [sales]',
 			'CREATE TYPE [dbo].[Code] FROM varchar(10) NOT NULL',

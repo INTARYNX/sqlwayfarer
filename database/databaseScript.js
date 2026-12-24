@@ -28,11 +28,20 @@ function emptyModel(model) {
     };
 }
 
+// What a kind is called, for one and for several (webview/compareManager.js has its own).
+const KIND_LABELS = {
+    clrObjects: 'CLR object', ddlTriggers: 'database trigger', otherIndexes: 'columnstore, XML or hash index',
+    temporalTables: 'temporal table', memoryOptimizedTables: 'memory-optimized table', fileTables: 'file table', graphTables: 'graph table',
+    partitionedTables: 'partition scheme of a table', maskedColumns: 'column mask', permissions: 'permission', descriptions: 'description', userStatistics: 'user-created statistic',
+    boundDefaults: 'bound default or rule', numberedProcedures: 'numbered procedure', securityPolicies: 'security policy'
+};
+const PLURALS = { otherIndexes: 'columnstore, XML or hash indexes', partitionedTables: 'partition schemes of tables', boundDefaults: 'bound defaults or rules', securityPolicies: 'security policies' };
+
 function notScriptedNote(notCompared) {
     const parts = Object.entries(notCompared || {})
         .filter(([, count]) => Number(count) > 0)
-        .map(([kind, count]) => `${count} ${kind}`);
-    return parts.length ? `-- Not scripted (the catalog model does not hold them): ${parts.join(', ')}.` : '';
+        .map(([kind, count]) => (Number(count) === 1 ? `1 ${KIND_LABELS[kind] || kind}` : `${count} ${PLURALS[kind] || (KIND_LABELS[kind] ? `${KIND_LABELS[kind]}s` : kind)}`));
+    return parts.length ? `-- Not scripted (to be made by hand): ${parts.join(', ')}.` : '';
 }
 
 function buildDatabaseScript(model, options = {}) {
