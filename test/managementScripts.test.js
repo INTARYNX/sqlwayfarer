@@ -326,6 +326,14 @@ suite('Management scripts: security', () => {
 });
 
 suite('Management scripts: maintenance', () => {
+	test('a columnstore index is rebuilt without SORT_IN_TEMPDB, the others with it', () => {
+		const context = { columnstores: [{ schema_name: 'dbo', table_name: 'Facts', index_name: 'CCI' }], tables: [{ schema: 'dbo', name: 'Facts' }, { schema: 'dbo', name: 'T' }] };
+		const all = buildManagementScript('M1', 'Db', {}, context).split('GO');
+		assert.deepStrictEqual(all.map(part => part.includes('SORT_IN_TEMPDB')), [false, true]);
+		assert.ok(!buildManagementScript('M1', 'Db', { tableName: 'DBO.facts', indexName: 'cci' }, context).includes('SORT_IN_TEMPDB'));
+		assert.ok(buildManagementScript('M1', 'Db', { tableName: 'dbo.Facts', indexName: 'IX' }, context).includes('SORT_IN_TEMPDB'));
+	});
+
 	const suffix = 'REBUILD WITH (ONLINE = OFF, SORT_IN_TEMPDB = ON)';
 
 	test('M1 rebuilds one index, one table or every user table', () => {

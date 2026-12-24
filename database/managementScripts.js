@@ -825,7 +825,13 @@ ${option === 'AUTOMATIC_TUNING' ? '-- The Query Store must be on ("Query Store: 
             if (partition !== null && !text(p.tableName)) throw new Error('A partition needs a table name.');
             const waiting = online && wait !== null ? ` (WAIT_AT_LOW_PRIORITY (MAX_DURATION = ${wait} MINUTES, ABORT_AFTER_WAIT = SELF))` : '';
             const set = [`ONLINE = ${online ? 'ON' : 'OFF'}${waiting}`, resumable ? 'RESUMABLE = ON' : 'SORT_IN_TEMPDB = ON', ...(dop === null ? [] : [`MAXDOP = ${dop}`])];
-            const suffix = `REBUILD${partition === null ? '' : ` PARTITION = ${partition}`} WITH (${set.join(', ')})`;
+            // A columnstore index is not sorted: the server refuses SORT_IN_TEMPDB for it.
+            const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+            const suffixFor = (schema, name, index) => {
+                const columnstore = (c.columnstores || []).some(row => same(row.schema_name, schema) && same(row.table_name, name) && (!index || same(row.index_name, index)));
+                const options = columnstore ? set.filter(option => !option.startsWith('SORT_IN_TEMPDB')) : set;
+                return `REBUILD${partition === null ? '' : ` PARTITION = ${partition}`} WITH (${options.join(', ')})`;
+            };
             const allNote = `-- Note: ALTER INDEX ALL ... REBUILD also enables again any disabled index${online ? '' : ', and ONLINE = OFF locks the table during the rebuild'}.\n`;
             const tableRaw = text(p.tableName);
             const indexName = text(p.indexName);
@@ -833,12 +839,13 @@ ${option === 'AUTOMATIC_TUNING' ? '-- The Query Store must be on ("Query Store: 
             if (tableRaw) {
                 const table = qualifiedObject(tableRaw, 'Table name');
                 const target = indexName ? `ALTER INDEX ${bracketIdentifier(indexName)} ON ${table}` : `ALTER INDEX ALL ON ${table}`;
-                return `${indexName ? '' : allNote}${target} ${suffix};`;
+                const { schema, name } = splitObjectName(tableRaw, 'Table name');
+                return `${indexName ? '' : allNote}${target} ${suffixFor(schema, name, indexName)};`;
             }
             const tables = c.tables || [];
             if (!tables.length) throw new Error('No user table was found in the database.');
             return '-- Rebuilds every index of every user table in the database.\n' + allNote +
-                tables.map(t => `ALTER INDEX ALL ON ${qualified(t.schema, t.name)} ${suffix};`).join('\nGO\n');
+                tables.map(t => `ALTER INDEX ALL ON ${qualified(t.schema, t.name)} ${suffixFor(t.schema, t.name)};`).join('\nGO\n');
         }
         case 'M2': {
             const table = qualifiedObject(p.tableName, 'Table name');

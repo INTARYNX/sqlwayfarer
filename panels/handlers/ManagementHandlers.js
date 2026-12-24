@@ -641,6 +641,12 @@ class ManagementHandlers {
                 const tableRaw = String(p.tableName == null ? '' : p.tableName).trim();
                 const context = {};
                 if (!tableRaw) context.tables = await this._tables(db);
+                if (action === 'M1') {
+                    context.columnstores = await this._rows(db, `
+                        SELECT SCHEMA_NAME(t.schema_id) AS schema_name, t.name AS table_name, i.name AS index_name
+                        FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id
+                        WHERE i.type IN (5, 6)`);
+                }
                 return { script: buildManagementScript(action, db, p, context), database: db };
             }
             default:
