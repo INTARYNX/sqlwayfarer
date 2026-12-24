@@ -11,6 +11,7 @@
 //
 // A small XML file: the operations (Create, Alter, Drop, TableRebuild...), each with its
 // objects, and the alerts (data that may be lost), which an object points to by number.
+// The alert "DataMotion" only names a table that is rebuilt: its rows are copied, not lost.
 
 const ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
@@ -30,11 +31,12 @@ function attribute(tag, name) {
 // "SqlTableValuedFunction" -> "table valued function"
 const typeWords = type => type.replace(/^Sql/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
 
-// { operations: [{ name, items: [{ name, type, issues }] }], alerts: [text] }
+// { operations: [{ name, items: [{ name, type, issues }] }], alerts: [text], rebuilt: [table] }
 function parseDeployReport(xml) {
     if (!/<DeploymentReport\b/.test(xml)) throw new Error('The report of SqlPackage could not be read.');
     const texts = new Map();
     const alerts = [];
+    const rebuilt = [];
     const operations = [];
     let alert = null, operation = null, item = null;
     for (const [tag, closing, name] of String(xml).matchAll(/<(\/?)([A-Za-z]+)(?:\s+[\w:]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>/g)) {
@@ -51,13 +53,14 @@ function parseDeployReport(xml) {
             const id = attribute(tag, 'Id');
             if (alert !== null) {
                 const text = attribute(tag, 'Value');
-                alerts.push(text);
-                if (id) texts.set(id, text);
+                const moved = alert === 'DataMotion';
+                (moved ? rebuilt : alerts).push(text);
+                if (id) texts.set(id, moved ? 'The table is rebuilt: its rows are copied to a new one.' : text);
             } else if (item) item.issues.push(id);
         }
     }
     for (const op of operations) for (const one of op.items) one.issues = one.issues.map(id => texts.get(id)).filter(Boolean);
-    return { operations: operations.filter(op => op.items.length), alerts };
+    return { operations: operations.filter(op => op.items.length), alerts, rebuilt };
 }
 
 module.exports = { parseDeployReport };

@@ -108,7 +108,7 @@ suite('SqlPackage: the report', () => {
 	});
 
 	test('nothing to do, and a file that is no report', () => {
-		assert.deepStrictEqual(parseDeployReport('<DeploymentReport xmlns="x"><Alerts /></DeploymentReport>'), { operations: [], alerts: [] });
+		assert.deepStrictEqual(parseDeployReport('<DeploymentReport xmlns="x"><Alerts /></DeploymentReport>'), { operations: [], alerts: [], rebuilt: [] });
 		assert.throws(() => parseDeployReport('<html></html>'), /could not be read/);
 	});
 });

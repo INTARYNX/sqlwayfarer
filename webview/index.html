@@ -486,7 +486,7 @@
                             <span id="dacpacFile" class="dacpac-file">No file</span>
                             <button id="dacpacRunBtn" class="primary" disabled title="What has to change in the database to be like the file. Nothing is changed."><i class="codicon codicon-git-compare"></i> Compare</button>
                             <button id="dacpacCancelBtn" hidden title="Stop the comparison"><i class="codicon codicon-debug-stop"></i> Stop</button>
-                            <label class="compare-option" title="Off: what is in the database and not in the file is left alone. The users, the roles and the permissions are never dropped."><input type="checkbox" id="dacpacDropExtra"> Drop what is not in the file</label>
+                            <label class="compare-option" title="Off: the objects that are in the database and not in the file are left alone. The columns that a table has and the file does not are dropped either way. The users, the roles and the permissions are never dropped."><input type="checkbox" id="dacpacDropExtra"> Drop what is not in the file</label>
                             <label class="compare-option" title="Off: the script stops before a change that would lose rows, when the table has some."><input type="checkbox" id="dacpacDataLoss"> Allow data loss</label>
                             <span class="dacpac-files">
                                 <button id="dacpacExtractBtn" disabled title="Write the schema of the database in a DACPAC file"><i class="codicon codicon-package"></i> Extract DACPAC…</button>

@@ -167,6 +167,8 @@ class DacpacManager {
         line('compare-heading', `${result.database} → ${DacpacManager.baseName(result.path)}`);
         line('compare-counts', count === 0 ? 'The database is already like the file.' : result.operations.map(op => `${op.items.length} ${(DACPAC_OPERATIONS[op.name] || { label: op.name }).label.toLowerCase()}`).join(' · '));
         if (result.alerts.length) line('compare-skipped', `${result.alerts.length} warning${result.alerts.length === 1 ? '' : 's'} from SqlPackage`);
+        const rebuilt = (result.rebuilt || []).length;
+        if (rebuilt) line('compare-counts', `${rebuilt} table${rebuilt === 1 ? ' is' : 's are'} rebuilt: the rows are copied, which can be long.`);
         el.counts.textContent = `${count} object${count === 1 ? '' : 's'}`;
         if (count > 0) {
             // One element per line, to go to the one of an object.
