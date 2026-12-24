@@ -9,6 +9,7 @@ const { decodePlanBuffer, parsePlanFile, MAX_PLAN_FILE_BYTES } = require('../../
 const { describeColumn } = require('../../database/columnTypes');
 const { cellValue } = require('../../database/exactValues');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
+const { endOfComment } = require('../../database/sqlComment');
 const { splitBatches } = require('../../database/sqlBatches');
 const { prepareSqlcmd } = require('../../database/sqlcmd');
 const { QuerySession } = require('../../database/QuerySession');
@@ -74,8 +75,7 @@ function splitTopLevelStatements(sql) {
             continue;
         }
         if (ch === '/' && sql[i + 1] === '*') {
-            const end = sql.indexOf('*/', i + 2);
-            const stop = end === -1 ? n : end + 2;
+            const stop = endOfComment(sql, i);
             current += sql.slice(i, stop);
             i = stop;
             continue;

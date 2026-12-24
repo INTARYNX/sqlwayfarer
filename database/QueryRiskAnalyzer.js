@@ -1,5 +1,7 @@
 'use strict';
 
+const { endOfComment } = require('./sqlComment');
+
 // Removes line/block comments and single-quoted string literals so the
 // regex-based scans below never match text that isn't actually executable SQL
 // (a comment mentioning "DROP TABLE", or a string literal containing "where").
@@ -19,8 +21,7 @@ function stripCommentsAndStrings(sql, keepStrings = false) {
             continue;
         }
         if (sql[i] === '/' && sql[i + 1] === '*') {
-            const end = sql.indexOf('*/', i + 2);
-            const stop = end === -1 ? n : end + 2;
+            const stop = endOfComment(sql, i);
             result += ' '.repeat(stop - i);
             i = stop;
             continue;

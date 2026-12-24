@@ -1,5 +1,6 @@
 const assert = require('assert');
 const QueryRiskAnalyzer = require('../database/QueryRiskAnalyzer');
+const { splitBatches } = require('../database/sqlBatches');
 const { dmlStatements } = require('../database/dmlScan');
 
 // What is said before a query runs: the UPDATE and DELETE that touch every row. A script of an old
@@ -43,6 +44,13 @@ suite('UPDATE and DELETE of a script', () => {
 			'ALTER TABLE dbo.C ADD CONSTRAINT f FOREIGN KEY (p) REFERENCES dbo.P ON DELETE CASCADE ON UPDATE SET NULL', 'GRANT DELETE ON dbo.A TO u', 'UPDATE STATISTICS dbo.A',
 			'CREATE TRIGGER t ON dbo.A AFTER UPDATE, DELETE AS IF UPDATE(x) SELECT 1', 'SELECT t.[update], t.delete_date FROM dbo.A t', "SELECT 'DELETE dbo.A' -- UPDATE dbo.A SET x = 1"
 		]) assert.deepStrictEqual(risks(sql), [], sql);
+	});
+
+	test('a comment in a comment does not end it: nothing in it runs', () => {
+		const sql = '/* a /* b */ DELETE dbo.A\nGO\nDROP TABLE dbo.B\nGO */\nSELECT 1';
+		assert.deepStrictEqual(risks(sql), []);
+		assert.deepStrictEqual(splitBatches(sql).map(batch => batch.sql), [sql]);
+		assert.deepStrictEqual(risks('/* a */ DELETE dbo.A /* never closed /* '), ['DELETE without WHERE on dbo.A']);
 	});
 
 	test('a script of a megabyte is read at once', () => {

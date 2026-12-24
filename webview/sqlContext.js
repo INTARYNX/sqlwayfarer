@@ -44,9 +44,15 @@ class SqlContext {
                 continue;
             }
             if (ch === '/' && text[i + 1] === '*') {
-                const close = text.indexOf('*/', i + 2);
-                const end = close < 0 ? n : close + 2;
-                literals.push({ start: i, end, closed: close >= 0 });
+                // The comments nest, as on the server.
+                let depth = 1;
+                let end = i + 2;
+                while (end < n && depth > 0) {
+                    if (text[end] === '*' && text[end + 1] === '/') { depth--; end += 2; }
+                    else if (text[end] === '/' && text[end + 1] === '*') { depth++; end += 2; }
+                    else end++;
+                }
+                literals.push({ start: i, end, closed: depth === 0 });
                 i = end;
                 continue;
             }

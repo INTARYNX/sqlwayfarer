@@ -7,6 +7,8 @@
  */
 'use strict';
 
+const { endOfComment } = require('./sqlComment');
+
 // === GO batches ===
 //
 // SSMS/sqlcmd's "GO" batch separator - not real T-SQL, so it must never
@@ -63,8 +65,7 @@ function splitBatches(sql) {
             continue;
         }
         if (ch === '/' && sql[i + 1] === '*') {
-            const end = sql.indexOf('*/', i + 2);
-            const stop = end === -1 ? n : end + 2;
+            const stop = endOfComment(sql, i);
             lineNo += countNewlines(sql.slice(i, stop));
             lineBuffer += sql.slice(i, stop);
             i = stop;
