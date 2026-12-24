@@ -54,6 +54,23 @@ suite('BabelfishSqlParser.analyzeJoins', () => {
 		assert.strictEqual(parseJoins('SELECT * FROM dbo.A a CROSS JOIN dbo.B b').joins[0].kind, 'cross');
 	});
 
+	test('a function that returns rows is a source: what is joined to it is not joined to the table before', () => {
+		const links = sql => parseJoins(sql).joins.map(join => `${join.from}->${join.to}`).sort();
+		const expected = ['dbo.a->dbo.fw_x', 'dbo.fw_x->dbo.b'];
+		assert.deepStrictEqual(links('SELECT 1 FROM dbo.A a JOIN dbo.fw_X(1) x ON x.i = a.i JOIN dbo.B b ON b.j = x.j'), expected);
+		assert.deepStrictEqual(links('SELECT 1 FROM dbo.A a CROSS APPLY dbo.fw_X(a.i) x JOIN dbo.B b ON b.j = x.j'), expected);
+		assert.deepStrictEqual(links('SELECT 1 FROM dbo.A a JOIN (SELECT i, j FROM dbo.fw_X(1)) x ON x.i = a.i JOIN dbo.B b ON b.j = x.j'), expected);
+		assert.deepStrictEqual(links('SELECT 1 FROM dbo.A a JOIN (VALUES (1)) v (i) ON v.i = a.i JOIN dbo.B b ON b.j = v.i'), [], 'nothing is guessed');
+	});
+
+	test('the WHERE joins too: a subquery to the statement around it, and FROM a, b', () => {
+		const joins = sql => parseJoins(sql).joins.map(join => [join.from, join.to, join.kind, join.condition, join.confident]);
+		assert.deepStrictEqual(joins('SELECT 1 FROM dbo.A a WHERE EXISTS (SELECT 1 FROM dbo.B b WHERE b.i = a.i AND b.z = 1)'), [['dbo.a', 'dbo.b', 'correlated', 'b.i = a.i', true]]);
+		assert.deepStrictEqual(joins('SELECT 1 FROM dbo.A a, dbo.B b WHERE a.i = b.i'), [['dbo.a', 'dbo.b', 'where', 'a.i = b.i', true]]);
+		assert.deepStrictEqual(joins('SELECT 1 FROM dbo.A a, dbo.B b WHERE a.i = 1'), [['dbo.a', 'dbo.b', 'comma', '', false]]);
+		assert.deepStrictEqual(joins('SELECT 1 FROM dbo.A a WHERE a.i = a.j'), []);
+	});
+
 	test('a join whose condition does not qualify its columns is not confident', () => {
 		const result = parseJoins('SELECT * FROM dbo.A a JOIN dbo.B b ON a.Id = b.Id AND a.X = b.Y');
 		assert.strictEqual(result.joins[0].confident, true);
@@ -147,6 +164,15 @@ suite('QueryGraphService.buildGraph', () => {
 		assert.strictEqual(graph.joins[0].to, 'dbo.Customers');
 		assert.strictEqual(graph.joins[0].condition, 'o.CustomerId = c.Id');
 		assert.strictEqual(graph.joins[0].confident, true);
+	});
+
+	test('a filter function stands for the table it reads', () => {
+		const index = makeIndex([...Object.values(INDEX.objects), { name: 'fwOrders', schema: 'dbo', qualifiedName: 'dbo.fwOrders', type: 'IF', dependencies: ['dbo.Orders'], columnRefs: { 'dbo.orders': { id: ['SELECT'] } } },
+			{ name: 'fnBoth', schema: 'dbo', qualifiedName: 'dbo.fnBoth', type: 'IF', columnRefs: { 'dbo.orders': {}, 'dbo.customers': {} } }]);
+		const graph = QueryGraphService.buildGraph({ index, parsed: parseJoins('SELECT 1 FROM dbo.fwOrders(1) o JOIN dbo.Customers c ON c.Id = o.CustomerId') });
+		assert.deepStrictEqual(graph.joins.map(join => [join.from, join.to, join.columns]), [['dbo.Orders', 'dbo.Customers', { 'dbo.Orders': ['customerid'], 'dbo.Customers': ['id'] }]]);
+		const several = QueryGraphService.buildGraph({ index, parsed: parseJoins('SELECT 1 FROM dbo.fnBoth(1) o JOIN dbo.OrderLines c ON c.Id = o.CustomerId') });
+		assert.deepStrictEqual([several.joins, several.unresolved], [[], []]);
 	});
 
 	test('the tables of a called procedure are reached, with their provenance', () => {

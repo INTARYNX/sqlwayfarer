@@ -2,7 +2,7 @@
 
 // The join graph of a SQL text.
 const TSqlParser = require('./generated/TSqlParser');
-const { cleanTableKey, aliasName, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
+const { cleanTableKey, aliasName, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources, userFunction } = require('./sqlParseHelpers');
 
 /**
  * Join graph of a SQL text: which sources are joined to which, and on which
@@ -18,7 +18,10 @@ const { cleanTableKey, aliasName, firstCtx, findFirstRule, findAllRule, DERIVED,
  *  - `joins`: [{ from, to, condition, columns, confident, kind }]
  *    `columns` maps each side of the join to the columns its condition uses
  *    `confident` is false when the condition does not qualify its columns:
- *    the partner is then taken from the join order, not from the condition
+ *    the partner is then taken from the join order, not from the condition.
+ *    `from` or `to` is the name of a function when the source is one: the caller
+ *    knows which tables it reads. `kind` is 'correlated' for a subquery tied to
+ *    the statement around it, 'where' for a join written in the WHERE
  *
  * The tree is walked directly rather than through the visitor mechanism, so
  * the traversal (and the statement scoping) is fully under our control.
@@ -46,8 +49,16 @@ class JoinGraphVisitor {
             tables: [...this._tables],
             functions: [...this._functions],
             possibleSystemCalls: [...this._possibleSystemCalls],
-            joins: this._joins
+            joins: this._certainJoins()
         };
+    }
+
+    // FROM a, b and CROSS APPLY (SELECT ...) say no condition: once the WHERE gave it, the link
+    // without one says nothing more.
+    _certainJoins() {
+        const pair = join => [join.from, join.to].sort().join('|');
+        const known = new Set(this._joins.filter(join => join.kind === 'where' || join.kind === 'correlated').map(pair));
+        return this._joins.filter(join => join.condition || !known.has(pair(join)));
     }
 
     _isStatement(ruleIndex) {
@@ -70,7 +81,7 @@ class JoinGraphVisitor {
         if (this._isStatement(node.ruleIndex)) {
             // A CTE lives for its statement only: the names start again.
             if (scopes.length === 0) ctes = new Set();
-            const scope = { aliases: new Map(), tables: new Set(), derived: new Map() };
+            const scope = { aliases: new Map(), tables: new Set(), derived: new Map(), called: this._functionAliases(node) };
             collectStatementScope(node, scope, ctes);
             collectDerivedSources(node, scope, ctes);
             scopes.push(scope);
@@ -79,6 +90,7 @@ class JoinGraphVisitor {
             }
             this._collectFunctions(node);
             this._collectJoins(node, scopes, ctes, true);
+            this._collectWhereJoins(node, scopes, ctes);
             const count = node.getChildCount();
             for (let i = 0; i < count; i++) this._walk(node.getChild(i), scopes, ctes);
             scopes.pop();
@@ -87,6 +99,55 @@ class JoinGraphVisitor {
 
         const count = node.getChildCount();
         for (let i = 0; i < count; i++) this._walk(node.getChild(i), scopes, ctes);
+    }
+
+    // FROM dbo.fn_Orders(1) o: alias -> function.
+    _functionAliases(node) {
+        const out = new Map();
+        for (const item of findAllRule(node, TSqlParser.RULE_table_source_item)) {
+            // (SELECT ... FROM dbo.fn_Orders(1)) o is the function too.
+            const inner = userFunction(item) || !firstCtx(item.derived_table ? item.derived_table() : null) ? [] : findAllRule(firstCtx(item.derived_table()), TSqlParser.RULE_table_source_item).map(userFunction).filter(Boolean);
+            const name = userFunction(item) || (new Set(inner).size === 1 ? inner[0] : null);
+            const aliasCtx = name && firstCtx(item.as_table_alias ? item.as_table_alias() : null);
+            const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
+            if (aliasNode) out.set(aliasName(aliasNode), name);
+        }
+        return out;
+    }
+
+    // The joins the WHERE of a statement says: a subquery tied to the statement around it
+    // (EXISTS (SELECT 1 FROM b WHERE b.id = a.id)), and FROM a, b WHERE a.id = b.id.
+    _collectWhereJoins(node, scopes, ctes) {
+        const own = scopes.length - 1;
+        const levelOf = ref => {
+            for (let i = own; i >= 0; i--) if (scopes[i].aliases.has(ref.qualifier) || scopes[i].tables.has(ref.qualifier)) return i;
+            return -1;
+        };
+        const commas = findAllRule(node, TSqlParser.RULE_table_sources).some(list => (list.table_source_item ? list.table_source_item() : []).length > 1);
+        const visit = (current, isRoot) => {
+            if (!current || current.symbol !== undefined) return;
+            // The ON of a join was read with the join, a nested statement reads its own WHERE.
+            if (!isRoot && (this._isStatement(current.ruleIndex) || current.ruleIndex === TSqlParser.RULE_table_sources)) return;
+            if (current.ruleIndex === TSqlParser.RULE_predicate) {
+                const sides = current.expression ? [].concat(current.expression() || []) : [];
+                const compared = firstCtx(current.comparison_operator ? current.comparison_operator() : null);
+                if (compared && sides.length === 2 && !sides.some(side => findFirstRule(side, TSqlParser.RULE_subquery))) {
+                    const refs = sides.map(side => this._conditionRefs(side, scopes, ctes));
+                    if (refs.every(list => list.length === 1 && list[0].table && list[0].qualifier) && refs[0][0].qualifier !== refs[1][0].qualifier) {
+                        const [first, second] = refs.map(list => ({ ...list[0], level: levelOf(list[0]) })).sort((a, b) => a.level - b.level);
+                        const correlated = second.level === own && first.level >= 0 && first.level < own;
+                        if (correlated || (commas && first.level === own && second.level === own)) {
+                            const columns = { [first.table]: [first.column] };
+                            columns[second.table] = [...(columns[second.table] || []), second.column];
+                            this._addJoin(first.table, second.table, this._text(current), columns, true, correlated ? 'correlated' : 'where');
+                        }
+                        return;
+                    }
+                }
+            }
+            for (let i = 0; i < current.getChildCount(); i++) visit(current.getChild(i), false);
+        };
+        visit(node, true);
     }
 
     // The functions called by a statement. Only schema-qualified ones are
@@ -151,7 +212,7 @@ class JoinGraphVisitor {
     }
 
     _recordJoin(node, nested, scopes, ctes) {
-        const rightTables = this._sources(nested[1], scopes);
+        let rightTables = this._sources(nested[1], scopes);
         const leftTables = this._sources(nested[0], scopes);
         if (rightTables.length === 0) return;
 
@@ -159,6 +220,9 @@ class JoinGraphVisitor {
         const condition = conditionCtx ? this._text(conditionCtx) : '';
         const kind = this._joinKind(node);
         const refs = conditionCtx ? this._conditionRefs(conditionCtx, scopes, ctes) : [];
+        // The grammar reads "c CROSS APPLY fn(c.id) x JOIN b ON ..." as c APPLY (fn JOIN b): b is
+        // not what c is applied to.
+        if (!conditionCtx && kind === 'apply') rightTables = this._sources(this._firstLeaf(nested[1]), scopes);
         // The aliases of each side: a self-join has the same table on both
         // sides, and the alias is what tells the two apart.
         const leftAliases = this._aliasesOf(nested[0]);
@@ -168,6 +232,7 @@ class JoinGraphVisitor {
             const columns = {};
             const partners = new Set();
             let confident = true;
+            let opaque = false; // tied to a source that has no table: VALUES, a function of the server...
 
             for (const ref of refs) {
                 if (ref.table) {
@@ -184,6 +249,8 @@ class JoinGraphVisitor {
                     } else if (ref.table !== rt) {
                         partners.add(ref.table);
                     }
+                } else if (ref.qualifier) {
+                    if (leftAliases.has(ref.qualifier)) opaque = true;
                 } else {
                     // Unqualified column: which side it belongs to is unknown.
                     confident = false;
@@ -192,7 +259,7 @@ class JoinGraphVisitor {
                 }
             }
 
-            if (partners.size === 0) {
+            if (partners.size === 0 && !opaque) {
                 // No qualified partner in the condition: fall back to the join
                 // order, but the edge is no longer certain.
                 for (const lt of leftTables) if (lt !== rt) partners.add(lt);
@@ -201,6 +268,12 @@ class JoinGraphVisitor {
 
             for (const pt of partners) this._addJoin(pt, rt, condition, columns, confident, kind);
         }
+    }
+
+    // The first source of a chain of joins.
+    _firstLeaf(node) {
+        const nested = node && node.table_source_item ? node.table_source_item() : [];
+        return nested.length ? this._firstLeaf(nested[0]) : node;
     }
 
     // The aliases of the sources of one side of a join: the alias is what
@@ -242,7 +315,7 @@ class JoinGraphVisitor {
                 if (resolved === DERIVED) {
                     // A derived table: the columns belong to its base tables.
                     const base = this._expandAlias(qualifier, scopes);
-                    resolved = base.length ? base[0] : null;
+                    resolved = base.length ? base[0] : this._functionOf(qualifier, scopes);
                 } else {
                     const base = this._expandAlias(resolved, scopes);
                     resolved = base.length ? base[0] : resolved;
@@ -253,6 +326,11 @@ class JoinGraphVisitor {
             refs.push({ table, column, qualifier: qualifier || null });
         }
         return refs;
+    }
+
+    _functionOf(alias, scopes) {
+        for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].called.has(alias)) return scopes[i].called.get(alias);
+        return null;
     }
 
     // The physical tables of a source: the leaves of its table_source_item
@@ -289,6 +367,11 @@ class JoinGraphVisitor {
                 if (fon) {
                     const table = cleanTableKey(fon.getText());
                     if (!out.includes(table)) out.push(table);
+                } else if (userFunction(node)) {
+                    out.push(userFunction(node));
+                } else if (firstCtx(node.derived_table ? node.derived_table() : null)) {
+                    // The tables of a subquery are read below: they are what it is shown through.
+                    for (let i = 0; i < node.getChildCount(); i++) this._leafTables(node.getChild(i), out);
                 }
                 return out;
             }

@@ -315,6 +315,7 @@ function collectDerivedSources(node, scope, ctes) {
 }
 
 module.exports = {
+    userFunction,
     extractFromFullObjectName,
     extractFromDdlObject,
     cleanTableKey,

@@ -167,12 +167,21 @@ class QueryGraphService {
         // === the join edges, between the nodes of the graph ===
         const joins = [];
         const seenJoins = new Set();
+        // A function that returns rows is drawn through the tables it reads: the one of a filter
+        // (SELECT * FROM t WHERE ...) stands for it, several cannot tell which one is joined.
+        const behind = name => {
+            const fn = resolver.resolveCode(name, null);
+            if (!fn) return undefined;
+            const read = new Set(Object.keys(fn.columnRefs || {}).map(key => resolver.resolveTable(key, fn.schema)).filter(Boolean));
+            return read.size === 1 ? [...read][0] : null;
+        };
+        const sourceOf = name => resolver.resolveTable(name, null) || behind(name);
         for (const join of (parsed && parsed.joins) || []) {
-            const fromEntry = resolver.resolveTable(join.from, null);
-            const toEntry = resolver.resolveTable(join.to, null);
+            const fromEntry = sourceOf(join.from);
+            const toEntry = sourceOf(join.to);
             if (!fromEntry || !toEntry) {
-                if (!fromEntry) unresolved.add(QueryGraphService._clean(join.from));
-                if (!toEntry) unresolved.add(QueryGraphService._clean(join.to));
+                if (fromEntry === undefined) unresolved.add(QueryGraphService._clean(join.from));
+                if (toEntry === undefined) unresolved.add(QueryGraphService._clean(join.to));
                 continue;
             }
             const from = fromEntry.qualifiedName;
@@ -184,7 +193,7 @@ class QueryGraphService {
             // The columns of the condition, keyed by the resolved table name.
             const columns = {};
             for (const [tableKey, cols] of Object.entries(join.columns || {})) {
-                const te = resolver.resolveTable(tableKey, null);
+                const te = sourceOf(tableKey);
                 const name = te ? te.qualifiedName : tableKey;
                 columns[name] = cols;
             }
