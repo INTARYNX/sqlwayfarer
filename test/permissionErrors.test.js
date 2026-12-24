@@ -17,6 +17,12 @@ suite('permissionErrors', () => {
 		assert.match(explainPermission(refused('Caller does not have permissions to execute the stored procedure.')).message, /securityadmin/);
 	});
 
+	test('a refusal of msdb says which role to ask for', () => {
+		assert.match(explainPermission(new Error("The SELECT permission was denied on the object 'sysjobs', database 'msdb', schema 'dbo'.")).message, /'sysjobs'.*SQLAgentReaderRole/);
+		const other = "The SELECT permission was denied on the object 'T', database 'Shop', schema 'dbo'.";
+		assert.strictEqual(explainPermission(new Error(other)).message, other);
+	});
+
 	test('any other error is left as it is', () => {
 		assert.strictEqual(explainPermission(refused('Invalid object name.', 'x permission denied')).message, 'Invalid object name.');
 		assert.strictEqual(explainPermission(null), null);

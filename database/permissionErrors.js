@@ -6,11 +6,17 @@
 // action.", the only one the driver throws. The first one is what the user needs.
 
 const NAMED = /permission (?:was )?denied/i;
+// The Agent, the backups and the mails are in msdb, which has roles of its own.
+const IN_MSDB = /^The (?:SELECT|EXECUTE) permission was denied on the object '.+', database 'msdb'/i;
 const VAGUE = /^(?:The user does not have permission to perform this action|Caller does not have permissions? to execute)/i;
 
 // Rewrites the message of the error in place (its number, its class and its stack stay) and
 // answers it. Any other error is left as it is.
 function explainPermission(error) {
+    if (error && IN_MSDB.test(String(error.message || ''))) {
+        error.message = `This account may not read or run this in msdb (${String(error.message).replace(/\.$/, '')}). An administrator can make it a member of a role of msdb: db_datareader to read, SQLAgentUserRole, SQLAgentReaderRole or SQLAgentOperatorRole for the jobs.`;
+        return error;
+    }
     if (!error || !VAGUE.test(String(error.message || ''))) return error;
     const named = (Array.isArray(error.precedingErrors) ? error.precedingErrors : []).map(item => String((item && item.message) || '')).find(text => NAMED.test(text));
     if (!named) {
