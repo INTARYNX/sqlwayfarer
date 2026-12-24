@@ -7731,12 +7731,12 @@ textarea.db-cell-input {
 .rec-tools input[type="text"] { width: 170px; margin: 0; padding: 3px 6px; font-size: 12px; }
 .rec-table { position: relative; flex: 1 1 200px; min-height: 90px; overflow: auto; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; background: var(--vscode-editor-background); }
 .rec-table:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-.rec-row { display: grid; grid-template-columns: var(--rec-columns); min-width: max-content; height: 22px; line-height: 22px; font-size: 12px; }
+.rec-row { display: grid; grid-template-columns: var(--rec-columns); min-width: var(--rec-least); height: 22px; line-height: 22px; font-size: 12px; }
 .rec-head { position: sticky; top: 0; z-index: 1; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
 .rec-head .rec-cell { margin: 0; padding: 0 8px; border: none; border-radius: 0; background: transparent; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: 22px; text-align: left; }
 .rec-head .rec-cell.number { text-align: right; }
 .rec-head .rec-cell:hover { color: var(--vscode-foreground); }
-.rec-space { position: relative; min-width: max-content; }
+.rec-space { position: relative; min-width: var(--rec-least); }
 .rec-space .rec-row { position: absolute; left: 0; right: 0; cursor: pointer; }
 .rec-space .rec-row:hover { background: var(--vscode-list-hoverBackground); }
 .rec-space .rec-row.active { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }

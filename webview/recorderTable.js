@@ -56,6 +56,10 @@ class RecorderTable {
             this.host.scrollTop = 0;
             this.host.scrollLeft = 0;
             this.host.style.setProperty('--rec-columns', columns.map(c => c.width).join(' '));
+            // Each row is a grid of its own: they line up because they all have this width, and not
+            // the one of their text.
+            const least = columns.reduce((sum, c) => sum + Number(/\d+/.exec(c.width)[0]), 0);
+            this.host.style.setProperty('--rec-least', `${least}px`);
         }
         this.rows = rows;
         this.keyOf = keyOf;

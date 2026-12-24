@@ -115,6 +115,37 @@ suite('e2e: the Recorder tab', function () {
 		});
 	}
 
+	test('the columns of every row stand under their header, whatever the text', async () => {
+		const check = checker();
+		const p = await open('dark', { width: 1000, height: 700 });
+		const long = 'SELECT ' + 'SomeLongColumnName, '.repeat(60);
+		const edges = () => p.evaluate(() => {
+			const lefts = row => [...row.children].map(cell => Math.round(cell.getBoundingClientRect().left)).join();
+			const table = document.getElementById('recTable');
+			return { head: lefts(table.querySelector('.rec-head')), rows: [...new Set([...table.querySelectorAll('.rec-space .rec-row')].map(lefts))], count: Math.round(table.querySelector('.rec-head [data-column=count], .rec-head [data-column=sessions]').getBoundingClientRect().right - table.getBoundingClientRect().right) };
+		});
+		await p.say(state({ people: [...PEOPLE, { application: 'A very long name of an application '.repeat(6), login: 'x', computer: 'y', database: 'z', sessions: 1, session: 71, idleSeconds: 3 }] }));
+		let seen = await edges();
+		check(seen.rows.length === 1 && seen.rows[0] === seen.head, `who is connected: ${JSON.stringify(seen)}`);
+		await p.fill('#recLogin', 'me');
+		await p.click('#recStartBtn');
+		await p.say({ command: 'recorderStarted', minutes: 15 });
+		await p.say({ command: 'recorderEvents', groups: [GROUPS[0], { ...GROUPS[1], label: long }], rows: [ROWS[1], ROWS[2], row(9, 2, 50, 4, long)], lost: 0 });
+		seen = await edges();
+		check(seen.rows.length === 1 && seen.rows[0] === seen.head, `the calls: ${JSON.stringify(seen)}`);
+		check(seen.count < 0, 'the counts are on screen, not after a text of 1200 characters');
+		await p.click('#recTabs >> text=In order');
+		seen = await edges().catch(() => p.evaluate(() => {
+			const lefts = r => [...r.children].map(c => Math.round(c.getBoundingClientRect().left)).join();
+			const table = document.getElementById('recTable');
+			return { head: lefts(table.querySelector('.rec-head')), rows: [...new Set([...table.querySelectorAll('.rec-space .rec-row')].map(lefts))] };
+		}));
+		check(seen.rows.length === 1 && seen.rows[0] === seen.head, `one by one: ${JSON.stringify(seen)}`);
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
 	test('no permission, a session left behind, Azure, a refusal; nothing goes out of a narrow page', async () => {
 		const check = checker();
 		const p = await open('dark', { width: 620, height: 700 });
