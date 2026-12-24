@@ -76,4 +76,24 @@ suite('e2e: the query graph on AdventureWorks data', function () {
 		await p.close();
 		check.done();
 	});
+
+	test('the graph of a query stays with its tab: another query is not hidden behind it', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(200); };
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['AdventureWorks'], currentDatabase: 'AdventureWorks' });
+		await p.evaluate(() => window.footprintManager.openQueryGraph('select 1'));
+		await post(GRAPH);
+		const visible = () => p.isVisible('#writeFootprintOverlay');
+		check(await visible(), 'the graph is open');
+		const first = await p.evaluate(() => window.queryFileManager.activeTabId);
+		await post({ command: 'scriptGenerated', script: 'SELECT 2' });
+		check(!(await visible()), 'not over the script that just arrived');
+		await p.evaluate(id => window.queryFileManager.switchTab(id), first);
+		check(await visible() && await p.evaluate(() => window.footprintManager._cy.width() > 100), 'back with its query');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });

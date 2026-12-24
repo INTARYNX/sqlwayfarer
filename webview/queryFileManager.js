@@ -1081,6 +1081,7 @@ class QueryFileManager {
     // === Rendering ===
 
     render() {
+        if (window.footprintManager) window.footprintManager.onQueryTabShown(this.activeTabId);
         const active = this._activeTab();
         // The tab on screen is the most recently used one: the list orders the others by it.
         if (active) active.lastUsed = this._useClock = (this._useClock || 0) + 1;

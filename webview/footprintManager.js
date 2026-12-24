@@ -463,6 +463,16 @@ class FootprintManager {
         if (this._open && this._mode === 'query' && this._ownerQueryTabId === id) this.close();
     }
 
+    // Hooked from QueryFileManager.render: over the text of another query, the graph would hide what
+    // is being edited. It comes back with its own tab.
+    onQueryTabShown(id) {
+        if (!this._open || this._mode !== 'query' || this._ownerQueryTabId === null) return;
+        const shown = this._ownerQueryTabId === id;
+        if (shown === this.overlay.classList.contains('visible')) return;
+        this.overlay.classList.toggle('visible', shown);
+        if (shown) this.onAppTabChanged('query');
+    }
+
     // Hooked from ExplorerManager.closeObjectTab: same as onQueryTabClosed,
     // for a Table footprint and the Explorer object tab it came from.
     onObjectTabClosed(id) {
