@@ -22,6 +22,8 @@ It was made to maintain a legacy database: hundreds of tables, procedures that c
 
 **A button never changes your database behind your back.** The table designer, the row editor and the administration actions write a script. You read it, and you run it.
 
+How it compares with SSMS and with the MSSQL extension of Microsoft: [189 features side by side](https://www.intarynx.com/blog/ssms-vs-mssql-extension-vs-sql-wayfarer/), with sources, and what it does not do.
+
 ## Get started
 
 1. Install it from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=intarynx.sqlwayfarer).
