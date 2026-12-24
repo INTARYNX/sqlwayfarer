@@ -52,6 +52,14 @@ suite('planEvidence', () => {
 });
 
 suite('ExecutionProof (the code that ran)', () => {
+	test('the module of a statement, from its text: not from a string, not when two have it', () => {
+		const locate = ExecutionProof.locator([
+			{ id: 1, definition: "CREATE PROC a AS EXEC('DELETE dbo.T'); INSERT dbo.A VALUES (1) -- UPDATE dbo.C" },
+			{ id: 2, definition: 'CREATE PROC b AS INSERT dbo.B VALUES (1); SELECT 1' }, { id: 3, definition: 'CREATE PROC c AS SELECT 1' }, { id: 4, definition: null }
+		]);
+		assert.deepStrictEqual(['INSERT dbo.A VALUES (1)', 'INSERT dbo.B VALUES (1)', 'DELETE dbo.T', 'UPDATE dbo.C', 'SELECT 1', ''].map(locate), [1, 2, 0, 0, -2, 0]);
+	});
+
 	const parser = new BabelfishSqlParser();
 	parser.setEnabled(true);
 	const definition = 'CREATE PROC dbo.P @a int AS\nIF @a = 1\n  UPDATE dbo.A SET x = 1;\nELSE\n  DELETE dbo.B;\nSELECT 1 AS n FROM dbo.C;\nSELECT 1 AS n FROM dbo.C;';

@@ -41,7 +41,7 @@ const REACHABLE_SQL = `
         SET @added += @@ROWCOUNT;
         SET @round += 1;
     END;
-    SELECT SCHEMA_NAME(o.schema_id) + '.' + o.name AS name, m.definition
+    SELECT o.object_id AS id, SCHEMA_NAME(o.schema_id) + '.' + o.name AS name, m.definition
     FROM @seen s JOIN sys.objects o ON o.object_id = s.id JOIN sys.sql_modules m ON m.object_id = s.id;`;
 
 const CAUTIONS = [
@@ -49,6 +49,9 @@ const CAUTIONS = [
     { kind: 'outside', pattern: /\b(xp_cmdshell|sp_OACreate|sp_invoke_external_rest_endpoint|OPENQUERY|OPENROWSET|OPENDATASOURCE)\b|\)\s*AT\s+\[?\w/i },
     { kind: 'job', pattern: /\bsp_start_job\b/i }
 ];
+// The number given to a statement whose text is in several modules.
+const SEVERAL_MODULES = -2;
+
 const withoutComments = text => String(text || '').replace(/'(?:[^']|'')*'|--[^\r\n]*|\/\*[\s\S]*?\*\//g, match => (match[0] === "'" ? match : ' '));
 
 class ExecutionProof {
@@ -59,11 +62,34 @@ class ExecutionProof {
         this._parser = parser;
     }
 
+    async _reachable(database, objectName) {
+        return (await this._connection.executeQueryInDatabase(database, REACHABLE_SQL, { name: objectName })).recordset;
+    }
+
+    // Before SQL Server 2022, a plan does not say which module its statement is from: it is the
+    // one the text is written in. Not in a string or a comment, where it can be dynamic SQL.
+    static locator(modules) {
+        const codes = modules.filter(m => m.definition).map(({ id, definition }) => ({
+            id, definition, hidden: definition.replace(/'(?:[^']|'')*'|--[^\r\n]*|\/\*[\s\S]*?\*\//g, match => '\0'.repeat(match.length))
+        }));
+        const known = new Map();
+        return text => {
+            if (!known.has(text)) {
+                const holds = ({ definition, hidden }) => {
+                    for (let at = definition.indexOf(text); text && at >= 0; at = definition.indexOf(text, at + 1)) if (hidden[at] !== '\0') return true;
+                    return false;
+                };
+                const found = codes.filter(holds);
+                known.set(text, found.length === 1 ? found[0].id : found.length ? SEVERAL_MODULES : 0);
+            }
+            return known.get(text);
+        };
+    }
+
     // What could outlive the rollback, with the modules it was seen in: [{ kind, modules }].
     async cautions(database, objectName) {
-        const { recordset } = await this._connection.executeQueryInDatabase(database, REACHABLE_SQL, { name: objectName });
         const found = new Map();
-        for (const { name, definition } of recordset) {
+        for (const { name, definition } of await this._reachable(database, objectName)) {
             for (const { kind } of ExecutionProof.cautionsOf(definition)) found.set(kind, [...(found.get(kind) || []), name]);
         }
         return [...found].map(([kind, modules]) => ({ kind, modules }));
@@ -77,12 +103,14 @@ class ExecutionProof {
 
     // Runs the call. Resolves with what was seen, even when the call failed part way:
     // { evidence, modules, errors, messages, results, durationMs, stopped, kept }.
-    async run(database, call, { signal = null, onProgress = () => {} } = {}) {
+    // `objectName` is what the call is about.
+    async run(database, call, { objectName = null, signal = null, onProgress = () => {} } = {}) {
         const batches = splitBatches(call);
         if (batches.length !== 1 || batches[0].repeat !== 1) throw new Error(batches.length ? 'Only one batch can be run here: remove GO.' : 'Type the call to run.');
+        const reachable = objectName ? await this._reachable(database, objectName) : [];
         const connection = await this._connection.acquireConnection();
         const batch = text => connection.createRequest().batch(text);
-        const evidence = new PlanEvidence();
+        const evidence = new PlanEvidence(ExecutionProof.locator(reachable));
         const outcome = { errors: [], messages: [], results: { sets: 0, rows: 0 }, stopped: null, kept: 'no' };
         const startedAt = Date.now();
         let truncated = [];
@@ -180,10 +208,10 @@ class ExecutionProof {
             const module = known.get(statement.moduleId);
             // The number of an object of another database can be the one of an object of this one.
             const isIts = module && (!module.definition || module.definition.includes(statement.text));
-            const id = isIts ? module.id : statement.moduleId > 0 ? -1 : 0;
+            const id = isIts ? module.id : statement.moduleId > 0 ? -1 : statement.moduleId;
             if (!modules.has(id)) {
                 modules.set(id, {
-                    id, name: isIts ? module.name : id ? 'Another database' : 'Dynamic SQL and the call itself',
+                    id, name: isIts ? module.name : id === SEVERAL_MODULES ? 'Written in several modules' : id ? 'Another database' : 'Dynamic SQL and the call itself',
                     type: isIts ? module.type.trim() : null, definition: (isIts && module.definition) || null, statements: []
                 });
             }

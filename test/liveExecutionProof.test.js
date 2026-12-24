@@ -2,6 +2,7 @@
 const assert = require('assert');
 const ConnectionManager = require('../database/ConnectionManager');
 const ExecutionProof = require('../database/ExecutionProof');
+const { PlanEvidence } = require('../database/planEvidence');
 const BabelfishSqlParser = require('../database/BabelfishSqlParser');
 const { liveStorage } = require('./support/liveTabs');
 
@@ -61,8 +62,16 @@ END`,
 	});
 	suiteTeardown(async () => { if (manager) { await drop(); await manager.dispose(); } });
 
-	test('triggers, dynamic SQL, cascades and TRUNCATE are seen, and nothing is kept', async () => {
-		const result = await proof.run(DATABASE, 'EXEC dbo.PlaceOrder @customer = 1, @year = 2026;');
+	test('triggers, dynamic SQL, cascades and TRUNCATE are seen, and nothing is kept', () => placeOrder());
+
+	test('the same when the plans do not name their module, as before SQL Server 2022', async () => {
+		const { add } = PlanEvidence.prototype;
+		PlanEvidence.prototype.add = function (xml) { return add.call(this, String(xml).replace(/ ParentObjectId="[^"]*"/g, '')); };
+		try { await placeOrder(); } finally { PlanEvidence.prototype.add = add; }
+	});
+
+	async function placeOrder() {
+		const result = await proof.run(DATABASE, 'EXEC dbo.PlaceOrder @customer = 1, @year = 2026;', { objectName: 'dbo.PlaceOrder' });
 		assert.deepStrictEqual([result.errors, result.stopped, result.kept, result.results], [[], null, 'no', { sets: 1, rows: 1 }]);
 		const { tables, columns, opaque } = result.evidence;
 		assert.deepStrictEqual(tables.map(t => t.name).sort(), ['Archive_2026', 'Audit', 'Customers', 'Orders']);
@@ -83,7 +92,7 @@ END`,
 		assert.deepStrictEqual(module('dbo.trOrders').statements.map(s => [s.line, s.rows]), [[2, 1]]);
 
 		assert.strictEqual(await value('SELECT (SELECT COUNT(*) FROM dbo.Customers) * 100 + (SELECT COUNT(*) FROM dbo.Staging) * 10 + (SELECT COUNT(*) FROM dbo.Audit)'), 220);
-	});
+	}
 
 	test('a procedure with its own transaction is rolled back too', async () => {
 		assert.strictEqual((await proof.run(DATABASE, 'EXEC dbo.OwnTransaction')).kept, 'no');

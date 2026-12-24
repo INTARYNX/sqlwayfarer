@@ -67,6 +67,7 @@ class ProofHandlers {
             if (controller.signal.aborted) { fail('', true); return; }
             this._post({ command: 'proofProgress', database, objectName, plans: 0 });
             const result = await this._proof.run(database, call, {
+                objectName,
                 signal: controller.signal,
                 onProgress: plans => this._post({ command: 'proofProgress', database, objectName, plans })
             });

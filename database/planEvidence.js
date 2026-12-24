@@ -99,6 +99,7 @@ function assignmentsOf(statement) {
     }).filter(Boolean);
 }
 
+// `moduleId` is null when the server does not say it (before SQL Server 2022).
 // One plan: { type, text, order, moduleId, elapsedMs, rows, touches, assignments, opaque }, or
 // null when it holds no statement. A touch is { table, write, rows }.
 function readPlan(xml) {
@@ -134,7 +135,7 @@ function readPlan(xml) {
     });
     return {
         type: attributes.StatementType || '', text: attributes.StatementText || '',
-        order: Number(attributes.StatementCompId) || 0, moduleId: Number(attributes.ParentObjectId) || 0,
+        order: Number(attributes.StatementCompId) || 0, moduleId: attributes.ParentObjectId === undefined ? null : Number(attributes.ParentObjectId) || 0,
         elapsedMs, rows: rows || 0, touches: [...touches.values()], assignments: assignmentsOf(statement), opaque: [...opaque]
     };
 }
@@ -142,7 +143,9 @@ function readPlan(xml) {
 // === The evidence of a whole execution, built plan after plan ===
 
 class PlanEvidence {
-    constructor() {
+    // `locate` finds the module of a statement from its text, when the plan does not tell it.
+    constructor(locate = () => 0) {
+        this._locate = locate;
         this.plans = 0;
         this.unreadable = 0;
         this.tables = new Map();
@@ -156,7 +159,8 @@ class PlanEvidence {
         let plan;
         try { plan = readPlan(xml); } catch { plan = null; }
         if (!plan) { this.unreadable++; return; }
-        const { type, text, order, moduleId } = plan;
+        const { type, text, order } = plan;
+        const moduleId = plan.moduleId === null ? this._locate(text) : plan.moduleId;
         const key = `${moduleId}|${order}|${text}`;
         const statement = this.statements.get(key) || { moduleId, order, type, text, count: 0, elapsedMs: 0, rows: 0 };
         this.statements.set(key, statement);
