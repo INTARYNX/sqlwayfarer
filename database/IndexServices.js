@@ -570,6 +570,11 @@ class IndexService {
         return this._parserPool.analyzeOperations(definitions);
     }
 
+    // The tables and the joins of a query, read in the worker pool too.
+    async analyzeJoins(sql) {
+        return this._parserPool.analyzeJoins(sql);
+    }
+
     // Current object list of the database, shared by full and incremental indexing.
     async _getLiveObjects(database) {
         const result = await this._connectionManager.executeQueryInDatabase(database, `

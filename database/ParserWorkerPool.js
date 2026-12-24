@@ -63,11 +63,7 @@ class ParserWorkerPool {
     }
 
     _parseInProcess(definition) {
-        if (!this._fallbackParser) {
-            this._fallbackParser = new BabelfishSqlParser();
-            this._fallbackParser.setEnabled(true);
-        }
-        return this._fallbackParser.analyzeDefinition(definition);
+        return this._parser().analyzeDefinition(definition);
     }
 
     // Full analysis of a definition: { columns, writes }.
@@ -118,11 +114,33 @@ class ParserWorkerPool {
     }
 
     _parseOperationsInProcess(definition) {
+        return this._parser().analyzeOperations(definition);
+    }
+
+    // The tables of a query and its joins. A script of a megabyte would take minutes: past the
+    // time given, the thread that reads it is ended, and TOO_LONG is thrown.
+    async analyzeJoins(sql, timeoutMs = 20000) {
+        const pool = this._ensurePool();
+        if (!pool) return this._parser().analyzeJoins(sql);
+        const abort = new AbortController();
+        const timer = setTimeout(() => abort.abort(), timeoutMs);
+        try {
+            return await pool.run({ mode: 'joins', definition: sql }, { signal: abort.signal });
+        } catch (error) {
+            if (!abort.signal.aborted) throw error;
+            throw Object.assign(new Error('This text is too long to draw its graph: select the statement to look at, and try again.'), { code: 'TOO_LONG' });
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // The parser of this thread, when no other one can be used.
+    _parser() {
         if (!this._fallbackParser) {
             this._fallbackParser = new BabelfishSqlParser();
             this._fallbackParser.setEnabled(true);
         }
-        return this._fallbackParser.analyzeOperations(definition);
+        return this._fallbackParser;
     }
 
     async dispose() {

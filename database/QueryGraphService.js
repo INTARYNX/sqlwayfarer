@@ -38,7 +38,8 @@ class QueryGraphService {
             return QueryGraphService.emptyGraph();
         }
         const index = await this._indexService.requireIndex(database);
-        const parsed = this._sqlParser.analyzeJoins(sql);
+        // In a worker: a long script would hold every extension of VS Code.
+        const parsed = this._indexService.analyzeJoins ? await this._indexService.analyzeJoins(sql) : this._sqlParser.analyzeJoins(sql);
         if (!parsed) {
             return { ...QueryGraphService.emptyGraph(), parseFailed: true };
         }

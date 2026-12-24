@@ -46,6 +46,14 @@ suite('ParserWorkerPool', () => {
 		);
 	});
 
+	test('the joins of a query are read by a worker, and a text that takes too long is given up', async function () {
+		this.timeout(30000);
+		pool = new ParserWorkerPool();
+		assert.deepStrictEqual((await pool.analyzeJoins('SELECT 1 FROM dbo.A a JOIN dbo.B b ON b.id = a.id')).joins.length, 1);
+		await assert.rejects(pool.analyzeJoins('SELECT a.x FROM dbo.A a JOIN dbo.B b ON b.id = a.id WHERE a.y = 1\n'.repeat(20000), 300), error => error.code === 'TOO_LONG');
+		assert.deepStrictEqual((await pool.analyzeJoins('SELECT 1 FROM dbo.A')).tables, ['dbo.a'], 'the pool still works');
+	});
+
 	test('falls back to in-process parsing when the pool cannot be created', async () => {
 		pool = new ParserWorkerPool();
 		// Simulate workers failing to spawn (e.g. a sandboxed environment).
