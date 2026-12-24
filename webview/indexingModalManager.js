@@ -7,7 +7,8 @@
  */
 'use strict';
 
-// Blocking modal shown while database indexing is running
+// The window shown while the index of a database is built. It can be put away: the build goes on, and
+// only the Explorer waits for it.
 class IndexingModalManager {
     constructor() {
         this.overlay = document.getElementById('indexingModalOverlay');
@@ -15,6 +16,8 @@ class IndexingModalManager {
         this.progressFill = document.getElementById('indexingProgressFill');
         this.progressText = document.getElementById('indexingProgressText');
         this.cancelBtn = document.getElementById('indexingCancelBtn');
+        this.hideBtn = document.getElementById('indexingHideBtn');
+        this.hideBtn.addEventListener('click', () => this._close());
         this._previousFocus = null;
         this.database = null;
         this.cancelBtn.addEventListener('click', () => {
@@ -26,16 +29,16 @@ class IndexingModalManager {
             vscode.postMessage({ command: 'cancelIndexing', database: this.database });
         });
         // Focus trap: the overlay blocks the clicks but not the keyboard -
-        // without it, a Ctrl+Enter in the query editor would run a query on
-        // the single connection while the indexing is going, and Tab would
-        // reach the UI in the background.
+        // without it, a Ctrl+Enter would run the query of the editor behind it,
+        // and Tab would reach the UI in the background.
         document.addEventListener('keydown', (e) => {
             if (!this.overlay.classList.contains('visible')) return;
             if (e.key === 'Tab' || !this.overlay.contains(e.target)) {
                 e.preventDefault();
                 e.stopPropagation();
-                this.cancelBtn.focus();
-            }
+                const next = document.activeElement === this.hideBtn && !this.cancelBtn.disabled ? this.cancelBtn : this.hideBtn;
+                next.focus();
+            } else if (e.key === 'Escape') this._close();
         }, true);
     }
 
@@ -45,9 +48,20 @@ class IndexingModalManager {
         this.progressFill.style.width = '0%';
         this.progressText.textContent = '';
         this.cancelBtn.disabled = false;
+        this._open();
+    }
+
+    _open() {
         this.overlay.classList.add('visible');
         this._previousFocus = document.activeElement;
-        this.cancelBtn.focus();
+        this.hideBtn.focus();
+    }
+
+    // The window that was put away, while the build it is about goes on. False when there is none.
+    reopen() {
+        if (!this.database) return false;
+        this._open();
+        return true;
     }
 
     updateProgress(progress, current, total, message) {
@@ -58,12 +72,19 @@ class IndexingModalManager {
         }
     }
 
-    hide() {
+    // The build is over (of the database it is about, when the message says which).
+    hide(database) {
+        if (database && this.database && database !== this.database) return;
+        this._close();
+        this.database = null;
+    }
+
+    _close() {
+        if (!this.overlay.classList.contains('visible')) return;
         this.overlay.classList.remove('visible');
         if (this._previousFocus && typeof this._previousFocus.focus === 'function') {
             this._previousFocus.focus();
         }
         this._previousFocus = null;
-        this.database = null;
     }
 }

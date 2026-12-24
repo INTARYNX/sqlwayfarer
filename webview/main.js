@@ -330,7 +330,7 @@ class MessageHandler {
                 // its own - this is the only signal that it's done, so hide (or
                 // cancel the still-pending scheduled show of) the progress modal here too.
                 if (this.indexingModalManager) {
-                    this.indexingModalManager.hide();
+                    this.indexingModalManager.hide(message.database);
                 }
                 break;
 
@@ -354,7 +354,7 @@ class MessageHandler {
                     this.objectsTabManager.onIndexingCompleted(message.database, message.success, message.message);
                 }
                 if (this.indexingModalManager) {
-                    this.indexingModalManager.hide();
+                    this.indexingModalManager.hide(message.database);
                 }
                 this.explorerManager.onIndexingSettled(message.database);
                 break;
@@ -397,7 +397,7 @@ class MessageHandler {
                     this.objectsTabManager.onIndexingCancelled(message);
                 }
                 if (this.indexingModalManager) {
-                    this.indexingModalManager.hide();
+                    this.indexingModalManager.hide(message.database);
                 }
                 // No per-database info on cancellation - unlock unconditionally.
                 this.explorerManager.setPanelsLocked(false);
@@ -844,7 +844,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const codeViewManager = new CodeViewManager();
     const detailsTabManager = new DetailsTabManager();
     const objectsTabManager = new ObjectsTabManager();
-    const indexingModalManager = new IndexingModalManager();
+    const indexingModalManager = window.indexingModalManager = new IndexingModalManager();
     const queryManager = new QueryManager();
     const queryFileManager = new QueryFileManager(queryManager);
     queryManager.openScriptInNewTab = text => queryFileManager.addDraftTabWithContent(text);

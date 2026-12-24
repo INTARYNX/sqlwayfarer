@@ -1130,7 +1130,7 @@
         </div>
     </div>
 
-    <!-- Indexing Progress Modal (blocking) -->
+    <!-- Indexing Progress Modal: only the Explorer waits for the index, the rest can be used meanwhile -->
     <div id="indexingModalOverlay" class="modal-overlay indexing-modal-overlay">
         <div class="modal-dialog modal-dialog-small">
             <div class="modal-header">
@@ -1145,6 +1145,7 @@
             </div>
             <div class="modal-footer">
                 <button id="indexingCancelBtn">Cancel</button>
+                <button id="indexingHideBtn" class="primary" title="The Explorer waits for the index; the other tabs do not. The dot of the index, in the Explorer, shows this window again.">Continue in the background</button>
             </div>
         </div>
     </div>

@@ -140,7 +140,11 @@ class ObjectsTabManager {
             this.forceReindexBtn.addEventListener('click', () => this.handleForceReindex());
         }
         if (this.indicatorBtn) {
-            this.indicatorBtn.addEventListener('click', () => this.openModal());
+            this.indicatorBtn.addEventListener('click', () => {
+                // While the index is built, the dot shows the progress that was put away.
+                if (this.status === 'indexing' && window.indexingModalManager && window.indexingModalManager.reopen()) return;
+                this.openModal();
+            });
         }
         // The notice's buttons, and any "Build index" link shown in place of a missing result.
         document.addEventListener('click', (e) => {

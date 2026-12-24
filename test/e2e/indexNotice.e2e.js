@@ -60,6 +60,16 @@ suite('e2e: the dependency index is never built on its own', function () {
 			check(!(await noticeVisible()) && (await dot()).includes('dot-indexing') && await locked(), theme + ': and shows it is working');
 			await post({ command: 'indexingStarted', database: 'AppDb', forced: false });
 			check(await p.evaluate(() => document.getElementById('indexingModalOverlay').classList.contains('visible')), theme + ': the progress window opens at once');
+			// Put away, and shown again by the dot of the index.
+			await p.click('#indexingHideBtn');
+			await post({ command: 'indexingProgress', database: 'AppDb', progress: 40, current: 4, total: 10, message: 'dbo.vOrders' });
+			await p.click('[data-tab=query]');
+			check(!(await p.isVisible('#indexingModalOverlay')) && await p.isVisible('#queryInput'), theme + ': the other tabs can be used while the index is built');
+			await p.click('[data-tab=explorer]');
+			await p.click('#objectsIndicatorBtn');
+			check(await p.isVisible('#indexingModalOverlay') && /40%/.test(await p.textContent('#indexingProgressText')), theme + ': the dot shows the progress again');
+			await post({ command: 'indexingCompleted', database: 'Other', success: true, message: '' });
+			check(await p.isVisible('#indexingModalOverlay'), theme + ': the end of another build does not close it');
 			await post({ command: 'indexResult', indexData: { database: 'AppDb', totalObjects: 1, objects: {} }, database: 'AppDb' });
 			check(!(await noticeVisible()) && (await dot()).includes('dot-ready') && !(await locked()), theme + ': done: ready, unlocked');
 			check(!(await p.evaluate(() => document.getElementById('indexingModalOverlay').classList.contains('visible'))), theme + ': progress window closed');
