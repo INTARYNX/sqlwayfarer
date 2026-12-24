@@ -227,6 +227,18 @@ the table and writes the script. The script is one transaction in one batch, so:
 `test/liveTableDesigner.test.js` runs the scripts, random edits included, and reads
 the table again: sent back untouched, it must give "no changes".
 
+### DACPAC and BACPAC files
+
+`database/sqlPackage.js` runs the `SqlPackage` of the computer (never shipped: its license is
+not MIT), for `panels/handlers/DacpacHandlers.js` and the DACPAC view of the Compare tab
+(`webview/dacpacManager.js`). The arguments go through a private file, never the command line,
+which every program can read. In that file `\"` writes a quote *and* closes the quoted text:
+that was found by trying, not in a documentation. An existing database is never changed: the
+script goes to the editor in SQLCMD mode, which it needs to stop at its first error.
+
+`test/liveDacpac.test.js` drives the real tool: it needs `SQLWAYFARER_TEST_SQLPACKAGE` (its
+path) besides `SQLWAYFARER_TEST_SQL`, and is skipped without, so in the CI too.
+
 ### The diagram of a plan
 
 `webview/planDiagram.js` draws the ShowPlan XML itself, with the classes, the style sheet

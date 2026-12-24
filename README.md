@@ -84,6 +84,8 @@ Against another database or a snapshot: tables, indexes, constraints, code, and 
 ![Compare: what differs between two versions of the database, with the code of a changed procedure side by side](images/readme/compare.png)
 <!-- /auto -->
 
+Or against a **DACPAC** file: what would change in the database to be like the file, and the script. DACPAC and BACPAC files are also extracted, exported and imported. This part uses [SqlPackage](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage), a free tool of Microsoft with its own license: it is not shipped with the extension, and its telemetry is turned off when the extension runs it.
+
 ## Look after the server
 
 <!-- auto:image:management -->
