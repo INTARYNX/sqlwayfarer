@@ -159,4 +159,25 @@ suite('e2e: the Explorer on AdventureWorks data', function () {
 		await p.close();
 		check.done();
 	});
+
+	test('an object of another database says which one, and what is not known without its index', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['AppDb', 'Archive'], currentDatabase: 'AppDb' });
+		await post({ command: 'objectsLoaded', database: 'AppDb', objects: [{ name: 'dbo.T', object_name: 'T', schema_name: 'dbo', qualified_name: 'dbo.T', object_type: 'Table' }] });
+		await post({ command: 'indexStatus', database: 'AppDb', state: 'ready' });
+		await p.evaluate(() => window.explorerManager.revealExternalObject('Archive', 'dbo', 'Clients'));
+		await post({ command: 'tableDetailsLoaded', database: 'Archive', tableName: 'dbo.Clients', columns: [], indexes: [], foreignKeys: [], dependencies: { dependsOn: [], referencedBy: [], notIndexed: true }, stats: null });
+		check((await p.textContent('.object-header-name')) === 'Archive.dbo.Clients', 'the database is in the name: ' + await p.textContent('.object-header-name'));
+		const text = await p.textContent('#detailsContent');
+		check(/index of Archive is not built/.test(text) && /Not known without the index/.test(text), 'the missing index is the one of its database');
+		check(!(await p.$('#detailsContent [data-index-action=build]')), 'no button that would build the other one');
+		await p.click('#objectList [role=option], #objectList .object-item');
+		check((await p.textContent('.object-header-name')) === 'dbo.T', 'nothing is added to an object of the database of the selector');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
 });

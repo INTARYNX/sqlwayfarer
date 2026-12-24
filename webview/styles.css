@@ -667,6 +667,8 @@ label {
     font-size: 16px;
     font-weight: 600;
 }
+/* The database, when it is not the one of the selector. */
+.object-header-database { color: var(--sw-warn); }
 .object-header-schema { font-weight: normal; color: var(--vscode-descriptionForeground); }
 .object-header-type { font-size: 12px; color: var(--vscode-descriptionForeground); }
 

@@ -261,7 +261,7 @@ suite('live SQL Server: autocompletion queries and index lifecycle', function ()
 		test('nothing is built, or even queried, while the user has not asked', async () => {
 			queryLog = [];
 			assert.strictEqual(await service.peekIndex(DB), null);
-			assert.deepStrictEqual(await dependencies.getDependencies(DB, 'Sales.vOrderTotals'), { dependsOn: [], referencedBy: [] });
+			assert.deepStrictEqual(await dependencies.getDependencies(DB, 'Sales.vOrderTotals'), { dependsOn: [], referencedBy: [], notIndexed: true });
 			assert.deepStrictEqual(await dependencies.getDependencyTree(DB, 'Sales.vOrderTotals'), { name: 'Sales.vOrderTotals', dependencies: [] });
 			assert.strictEqual(await service.getColumnUsage(DB, 'dbo.Employees'), null);
 			assert.deepStrictEqual(await service.getIndexStatus(DB), { state: 'none' });

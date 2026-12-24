@@ -43,11 +43,13 @@ class ExplorerDetailsMethods {
         const row = listed && this._objectItemsByName && this._objectItemsByName.get(listed.name);
         const button = (id, icon, label, title) => `<button id="${id}" class="object-action" title="${title}"><i class="codicon codicon-${icon}"></i><span>${label}</span></button>`;
         const isData = type === 'Table' || type === 'View';
+        // The selector at the top says another database: the one of the object is written with its name.
+        const elsewhere = database !== appState.currentDatabase;
         header.innerHTML = `
             <span class="instance-icon" data-icon="${this.escapeHtml(type || '')}">${swObjectIcon(type, null)}</span>
-            <span class="object-header-name" title="${this.escapeHtml(`${type || 'Object'} ${database}.${qualifiedName}`)}"><span class="object-header-schema">${this.escapeHtml(schema)}.</span>${this.escapeHtml(name)}</span>
+            <span class="object-header-name" title="${this.escapeHtml(`${type || 'Object'} ${database}.${qualifiedName}`)}">${elsewhere ? `<span class="object-header-database">${this.escapeHtml(database)}.</span>` : ''}<span class="object-header-schema">${this.escapeHtml(schema)}.</span>${this.escapeHtml(name)}</span>
             ${type ? `<span class="object-header-type">${this.escapeHtml(type)}</span>` : ''}
-            ${['Procedure', 'Function', 'View'].includes(type) ? '<button id="writeFootprintBtn" class="object-action primary" title="Graph the tables this object reads and writes, including tables reached through trigger cascades"><i class="codicon codicon-type-hierarchy"></i><span>Table footprint</span></button>' : ''}
+            ${!elsewhere && ['Procedure', 'Function', 'View'].includes(type) ? '<button id="writeFootprintBtn" class="object-action primary" title="Graph the tables this object reads and writes, including tables reached through trigger cascades"><i class="codicon codicon-type-hierarchy"></i><span>Table footprint</span></button>' : ''}
             ${this.buildStatsSection(stats)}
             <span class="object-header-actions">
                 ${isData ? button('showRowsBtn', 'table', 'Rows', 'Its rows, in the Data tab') : ''}
@@ -215,6 +217,11 @@ class ExplorerDetailsMethods {
     // Shown in place of a result that needs the dependency index while it is
     // not built: an empty result would read as "no dependencies".
     indexMissingHtml() {
+        // An object of another database: the index that counts is the one of its database.
+        if (this._detailsDatabase() !== appState.currentDatabase) {
+            return appState.currentDependencies && appState.currentDependencies.notIndexed
+                ? `<p class="placeholder-text index-missing">The dependency index of ${this.escapeHtml(this._detailsDatabase())} is not built, so what uses it is not known. Pick that database at the top to build it.</p>` : '';
+        }
         if (appState.indexState !== 'none') {
             return appState.partialView ? '<p class="placeholder-text">This account does not see every object of the database (VIEW DEFINITION is missing): there may be others.</p>' : '';
         }
@@ -578,7 +585,7 @@ class ExplorerDetailsMethods {
             });
             html += '</table>';
         } else {
-            html += '<p class="details-none">None.</p>';
+            html += dependencies.notIndexed ? '<p class="details-none">Not known without the index.</p>' : '<p class="details-none">None.</p>';
         }
 
         // The references of THIS object the server could not bind. It is

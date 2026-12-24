@@ -912,7 +912,7 @@ suite('IndexService never builds on its own', () => {
 		const service = makeService(objectsV1);
 		const dependencies = new DependencyService({ executeQueryInDatabase: async () => { queries++; return { recordset: [] }; } }, null);
 		dependencies.setIndexService(service);
-		assert.deepStrictEqual(await dependencies.getDependencies('Db', 'dbo.V1'), { dependsOn: [], referencedBy: [] });
+		assert.deepStrictEqual(await dependencies.getDependencies('Db', 'dbo.V1'), { dependsOn: [], referencedBy: [], notIndexed: true });
 		assert.deepStrictEqual(await dependencies.getDependencyTree('Db', 'dbo.V1'), { name: 'dbo.V1', dependencies: [] });
 		assert.strictEqual(await service.getColumnUsage('Db', 'dbo.T1'), null);
 		assert.deepStrictEqual(await service.getObjectDependencies('Db', 'dbo.V1'), []);

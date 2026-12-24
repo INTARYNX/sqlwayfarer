@@ -79,7 +79,7 @@ class DependencyService {
             if (!this._indexService) return { dependsOn: [], referencedBy: [] };
 
             const index = await this._indexService.peekIndex(database);
-            if (!index || !index.objects) return { dependsOn: [], referencedBy: [] };
+            if (!index || !index.objects) return { dependsOn: [], referencedBy: [], notIndexed: true };
 
             const cleanName = objectName.replace(/[\[\]]/g, '');
             let objectData = index.objects[cleanName];
