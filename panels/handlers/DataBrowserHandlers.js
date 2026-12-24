@@ -99,6 +99,7 @@ class DataBrowserHandlers {
         if (!objectRow) throw new Error(`The table or view ${schema}.${name} was not found in ${database}.`);
         const objectId = objectRow.object_id;
         const isTable = objectRow.object_type === 'U';
+        const insteadOf = String(objectRow.instead_of || '').split('\n').filter(Boolean).map(line => ({ event: line.slice(0, line.indexOf(' ')), trigger: line.slice(line.indexOf(' ') + 1) }));
 
         const cols = await this._connectionManager.executeQueryInDatabase(database, OBJECT_COLUMNS_SQL, { objectId });
         const columns = (cols.recordset || []).map(row => {
@@ -157,7 +158,7 @@ class DataBrowserHandlers {
         else if (key.length === 0) readOnlyReason = 'No primary key or unique key of NOT NULL columns: rows cannot be addressed safely, so this table is read-only.';
         else if (!columns.some(column => column.editable)) readOnlyReason = 'Every column is computed, identity or of a type that cannot be edited.';
 
-        return { database, schema, name, type: isTable ? 'table' : 'view', columns, key, editable, readOnlyReason };
+        return { database, schema, name, type: isTable ? 'table' : 'view', columns, key, editable, readOnlyReason, insteadOf };
     }
 
     _publicMeta(meta) {

@@ -127,7 +127,9 @@ function formatValue(value) {
 // === Reading: metadata, pages ===============================================
 
 const FIND_OBJECT_SQL = `
-    SELECT o.object_id AS object_id, RTRIM(o.type) AS object_type
+    SELECT o.object_id AS object_id, RTRIM(o.type) AS object_type,
+           (SELECT te.type_desc + ' ' + t.name + CHAR(10) FROM sys.triggers t JOIN sys.trigger_events te ON te.object_id = t.object_id
+            WHERE t.parent_id = o.object_id AND t.is_instead_of_trigger = 1 AND t.is_disabled = 0 FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)') AS instead_of
     FROM sys.objects o
     JOIN sys.schemas s ON s.schema_id = o.schema_id
     WHERE s.name = @schema AND o.name = @name AND o.type IN ('U', 'V')
@@ -455,13 +457,18 @@ function buildChangeScript(meta, changes, { database = '', now = new Date(), not
 
     if (blocks.length === 0) throw new Error('There are no changes to generate.');
 
+    // An INSTEAD OF trigger takes the place of the statement: a script that ends well may have changed nothing.
+    const counted = { DELETE: summary.deletes, UPDATE: summary.updates, INSERT: summary.inserts };
+    const replaced = (meta.insteadOf || []).filter(item => counted[item.event] > 0)
+        .map(item => `The trigger ${item.trigger} runs INSTEAD OF the ${item.event}: it decides what is written. Refresh the table after to see what was.`);
+
     const stamp = (now instanceof Date ? now : new Date(now)).toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
     const total = summary.deletes + summary.updates + summary.inserts;
     const header = [
         `-- SQL Wayfarer: Data Browser changes to ${commentName(meta.schema)}.${commentName(meta.name)}`,
         `-- ${database ? `Database: ${commentName(database)}   ` : ''}Generated: ${stamp}`,
         `-- ${summary.updates} update(s), ${summary.inserts} insert(s), ${summary.deletes} delete(s)`,
-        ...notes.map(note => `-- ${commentName(note)}`),
+        ...[...replaced, ...notes].map(note => `-- ${commentName(note)}`),
         'BEGIN TRY',
         '    BEGIN TRANSACTION;',
         ''

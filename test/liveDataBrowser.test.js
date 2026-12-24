@@ -104,6 +104,15 @@ suite('Live: the Data tab', function () {
 		assert.match(columns, /Period of a versioned table/);
 	});
 
+	test('a trigger that runs instead of the change is said in the script', async () => {
+		await runScript(manager, DB, 'CREATE TABLE guarded (id int PRIMARY KEY, v int NULL);\nINSERT guarded VALUES (1, 1);\nGO\nCREATE TRIGGER [no change] ON guarded INSTEAD OF UPDATE, DELETE AS SELECT @@ROWCOUNT;\nGO\nCREATE TRIGGER off_now ON guarded INSTEAD OF INSERT AS RETURN;\nGO\nDISABLE TRIGGER off_now ON guarded;');
+		const rows = await open('guarded');
+		const script = await scriptOf('guarded', [{ rowId: rows[0].id, cells: [{ column: 'v', value: '2' }] }]);
+		assert.match(script, /-- The trigger no change runs INSTEAD OF the UPDATE: it decides/);
+		assert.doesNotMatch(script, /INSTEAD OF the DELETE|off_now/);
+		assert.doesNotMatch(await scriptOf('t0', [{ rowId: (await open('t0'))[0].id, cells: [{ column: 'v', value: '1' }] }]), /INSTEAD OF/);
+	});
+
 	test('a time zone written as Z is taken', async () => {
 		const rows = await open('t9');
 		await run(await scriptOf('t9', [{ rowId: rows[0].id, cells: [{ column: 'v', value: '2024-01-31T10:54:37Z' }] }]));
