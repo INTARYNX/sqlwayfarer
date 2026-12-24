@@ -18,6 +18,13 @@ suite('IndexHandlers', () => {
 		assert.deepStrictEqual(posts.map(p => [p.command, p.success, p.database]), [['indexingCancelled', true, 'Db'], ['indexingCancelled', true, 'Current']]);
 	});
 
+	test('an update that ends says the index is ready: the page keeps the state it was told', async () => {
+		const posts = [];
+		const handlers = new IndexHandlers(m => posts.push(m), { getIndex: async () => ({ objects: {} }) }, {}, () => 'Db');
+		await handlers.handleGetIndex('Db');
+		assert.deepStrictEqual(posts.map(post => [post.command, post.state]).slice(-2), [['indexResult', undefined], ['indexStatus', 'ready']]);
+	});
+
 	test('the friendly message does not depend on the case of the driver text', () => {
 		const handlers = new IndexHandlers(() => {}, {}, {}, () => null);
 		const friendly = text => handlers._getUserFriendlyIndexingError(new Error(text));

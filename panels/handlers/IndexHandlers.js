@@ -202,6 +202,7 @@ class IndexHandlers {
 
             const index = await this._buildIndex(database, progressCallback);
             this._post({ command: 'indexResult', indexData: index, database });
+            this._post({ command: 'indexStatus', database, state: 'ready' });
             debug(`Index retrieved for database: ${database}`);
 
         } catch (error) {
