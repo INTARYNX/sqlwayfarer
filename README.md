@@ -94,6 +94,7 @@ Or against a **DACPAC** file: what would change in the database to be like the f
 
 - **Management**: <!-- auto:managementReports -->98<!-- /auto --> read-only reports and <!-- auto:managementScripts -->202<!-- /auto --> scripts. Health, waits, blocking, deadlocks, Query Store, backups and restores, Always On, security, index maintenance, and a live activity monitor.
 - **Agent**: <!-- auto:agentReports -->21<!-- /auto --> reports and <!-- auto:agentScripts -->51<!-- /auto --> scripts for SQL Server Agent. A timeline of the jobs, a job editor, operators, alerts, proxies.
+- **Recorder**: what an application really sends while you use it, in place of the Profiler. Its calls are put together (`GetCustomer` ×240), with their time, their errors and their values, and each one opens as a query you can run. It listens to who you choose, never to the whole server, and removes its event session at the end.
 
 The scripts are tested by the CI on SQL Server <!-- auto:servers -->2017, 2019, 2022 and 2025<!-- /auto -->. What your version or edition does not have is greyed out.
 
@@ -147,6 +148,7 @@ One exception, off by default: an experimental feature lets you connect Claude C
 - **Dynamic SQL** is followed only when the statement is a literal, or a variable given a single literal. A statement built at run time is only searched for names, and those tables are marked *possible*.
 - **The footprint lists every path of the code**, so it can show more than one run does. A table that is not written on every run has a dotted border.
 - **The Proof tab of the footprint really runs the call you give it**, in a transaction that is rolled back, after asking you each time. It then marks what the run confirmed, what it did not see and what the code did not announce, such as a table named by dynamic SQL. A rollback does not undo everything: another server, a program, a job or an identity value. You are told before the run when the code can do one of these.
+- **The Recorder** needs two permissions, `ALTER ANY EVENT SESSION` and `VIEW SERVER STATE`, and does not work on Azure SQL Database. The values of the calls can be personal data: they stay in memory, unless you export them. When thousands of calls come in each second some can be missed, and it says how many.
 - **It is young.** It is tested on AdventureWorks, on a generated database of 700 tables, on live servers and on one real work database. If it is wrong on yours, that is the most useful [bug report](https://github.com/intarynx/sqlwayfarer/issues).
 
 ## About

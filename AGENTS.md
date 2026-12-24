@@ -257,11 +257,31 @@ reads. No Extended Events: the event of the actual plans slowed the whole server
 - `TRUNCATE`: seen through its `Sch-M` lock, read before the rollback;
 - the inside of a scalar function that is not inlined: said (`opaque`), never guessed.
 
+Before SQL Server 2022 a plan does not name its module: `ExecutionProof.locator` finds it from the
+text of the statement (`test/liveExecutionProof.test.js` runs both ways on any version).
+
 Code can end our transaction and keep changes: a marker row in a temporary table tells
 (`kept`), and the connection is thrown away after each run. What a rollback does not undo is
 searched in the code before the run (`cautions`) and shown in the confirmation, which is
 asked every time. `webview/footprintProof.js` adds up the runs of an object and compares them
 with the footprint. `test/e2e/fixtures/proof.json` holds two real answers.
+
+### The Recorder tab
+
+`database/Recorder.js` creates an event session for one recording, always filtered, and drops it at
+the end, when the tab is closed and when VS Code closes (`deactivate`). What a crash leaves is offered
+for removal in the tab. What was measured, and must stay so:
+
+- the server cuts the XML of a ring buffer at 4 MB without a word: the buffer is small (700 KB) and
+  read again at once while a lot comes in. `event_sequence` tells what is new, and what was lost;
+- never the event of the plans (see above). The statements are an option;
+- a procedure that fails half way ends as "OK": its errors are events of their own, given to the
+  call of the same session that ends next (`CallReader`). A statement that fails has no end.
+
+`database/callText.js` finds the query again in what a driver sends (`sp_executesql`, `sp_prepexec`,
+`sp_execute` and its handle) and the key its other calls share. `webview/recorderTable.js` only draws
+the rows on screen. `test/liveRecorder.test.js` runs its application in another process, because the
+recorder leaves out what comes from its own.
 
 ### Business domains (experimental)
 
