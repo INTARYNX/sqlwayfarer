@@ -5,9 +5,13 @@
 // which permission is missing, and what the account does not see is never taken for "nothing".
 const assert = require('assert');
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const sql = require('mssql');
 const ConnectionManager = require('../database/ConnectionManager');
 const DatabaseService = require('../database/DatabaseService');
+const IndexService = require('../database/IndexServices');
 const ScriptGeneratorService = require('../database/ScriptGeneratorService');
 const ManagementHandlers = require('../panels/handlers/ManagementHandlers');
 const DatabaseHandlers = require('../panels/handlers/DatabaseHandlers');
@@ -43,6 +47,37 @@ suite('live SQL Server: an account that is only db_datareader', function () {
 	suiteTeardown(async () => {
 		if (manager) await manager.dispose();
 		if (admin) { try { await drop(); } finally { await admin.close(); } }
+	});
+
+	test('its index does not take the place of the one of an account that sees everything', async () => {
+		const indexDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wayfarer-lowrights-'));
+		const full = new ConnectionManager(liveStorage({ ...JSON.parse(LIVE_CONFIG), database: DB }));
+		const services = [];
+		const open = (connection, options = {}) => { const service = new IndexService(connection, new DatabaseService(connection), { indexDir, ...options }); services.push(service); return service; };
+		try {
+			await full.connectWithSaved('live');
+			const complete = open(full);
+			const limited = open(manager);
+			await complete.getIndex(DB);
+			assert.ok((await complete.peekIndex(DB)).objects['dbo.Hidden']);
+			assert.strictEqual((await limited.getIndexStatus(DB)).state, 'stale', 'it starts from the shared one');
+			await limited.getIndex(DB);
+			assert.strictEqual((await limited.peekIndex(DB)).objects['dbo.Hidden'], undefined);
+			assert.strictEqual((await limited.getIndexStatus(DB)).state, 'ready');
+			assert.strictEqual((await open(full).getIndexStatus(DB)).state, 'ready');
+			assert.ok((await open(full).peekIndex(DB)).objects['dbo.Hidden']);
+			await limited.forceReindex(DB);
+			assert.strictEqual((await open(full).getIndexStatus(DB)).state, 'ready');
+			assert.strictEqual((await limited.getBuildStats(DB)).runs.length, 2);
+			// In memory only too.
+			const memory = open(manager, { isPersistEnabled: () => false });
+			await memory.getIndex(DB);
+			assert.ok((await memory.peekIndex(DB)).objects['dbo.Orders']);
+		} finally {
+			for (const service of services) await service.dispose();
+			await full.dispose();
+			fs.rmSync(indexDir, { recursive: true, force: true });
+		}
 	});
 
 	test('no report fails without naming what is missing', async () => {

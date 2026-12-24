@@ -102,6 +102,8 @@ class IndexService {
         this._builds = new Map();
         // index file -> { mtime, index }: the parsed index peekIndex last read.
         this._peeked = new Map();
+        // connection pool -> database -> whose index this account reads (see _accountScope).
+        this._scopes = new WeakMap();
     }
 
     _persistEnabled() {
@@ -180,9 +182,9 @@ class IndexService {
         }
         if (!this._persistEnabled()) {
             const server = this._getCurrentServerName();
-            return this._memoryIndexes.get(this._buildKey(server, database)) || null;
+            return this._memoryIndexes.get(this._memoryKey(server, database, await this._accountScope(database))) || null;
         }
-        const indexFile = await this._migrateLegacyIndexFile(database);
+        const indexFile = await this._indexFileToRead(database);
         let mtime;
         try { mtime = (await fs.stat(indexFile)).mtimeMs; } catch { return null; }
         const cached = this._peeked.get(indexFile);
@@ -416,9 +418,9 @@ class IndexService {
 
     async _runGetIndex(database, build) {
         const persisted = this._persistEnabled();
-        const indexFile = persisted
-            ? await this._migrateLegacyIndexFile(database, build.server)
-            : this._getIndexFilePath(database, build.server);
+        const scope = await this._accountScope(database);
+        const indexFile = this._getIndexFilePath(database, build.server, scope);
+        const cachedFile = persisted ? await this._indexFileToRead(database, build.server, scope) : indexFile;
         if (persisted) await this._ensureIndexDir(path.dirname(indexFile));
 
         const t0 = IndexBuildStats.now();
@@ -426,8 +428,8 @@ class IndexService {
         const listMs = IndexBuildStats.now() - t0;
         const liveChecksum = this._checksumFromObjects(liveObjects);
         let index = persisted
-            ? await this._loadIndex(indexFile, { database, server: build.server })
-            : (this._memoryIndexes.get(this._buildKey(build.server, database)) || null);
+            ? await this._loadIndex(cachedFile, { database, server: build.server })
+            : (this._memoryIndexes.get(this._memoryKey(build.server, database, scope)) || null);
 
         if (!index || index.schemaChecksum !== liveChecksum || index.formatVersion < LAST_ANALYSIS_VERSION) {
             // With a cached index, only re-analyze objects whose modify_date changed
@@ -439,7 +441,7 @@ class IndexService {
                 ? await this._updateIndexIncrementally(database, index, liveObjects, liveChecksum, build.server, stats)
                 : await this._buildCompleteIndex(database, liveChecksum, liveObjects, build.server, stats);
             const saveStart = IndexBuildStats.now();
-            await this._saveIndex(indexFile, index);
+            await this._saveIndex(indexFile, index, scope);
             stats.phase('saveMs', IndexBuildStats.now() - saveStart);
             await this._recordStats(indexFile, stats, index, before);
         }
@@ -478,7 +480,8 @@ class IndexService {
     }
 
     async _runForceReindex(database, build) {
-        const indexFile = this._getIndexFilePath(database, build.server);
+        const scope = await this._accountScope(database);
+        const indexFile = this._getIndexFilePath(database, build.server, scope);
         if (this._persistEnabled()) await this._ensureIndexDir(path.dirname(indexFile));
         // The index that exists stays until the new one replaces it: a build that
         // is cancelled or fails must not leave the user without any.
@@ -489,7 +492,7 @@ class IndexService {
         stats.phase('listObjectsMs', IndexBuildStats.now() - t0);
         const index = await this._buildCompleteIndex(database, this._checksumFromObjects(liveObjects), liveObjects, build.server, stats);
         const saveStart = IndexBuildStats.now();
-        await this._saveIndex(indexFile, index);
+        await this._saveIndex(indexFile, index, scope);
         this._peeked.delete(indexFile);
         stats.phase('saveMs', IndexBuildStats.now() - saveStart);
         await this._recordStats(indexFile, stats, index, null);
@@ -505,13 +508,14 @@ class IndexService {
     }
 
     async clearIndex(database) {
-        const indexFile = this._getIndexFilePath(database);
+        const scope = await this._accountScope(database);
+        const indexFile = this._getIndexFilePath(database, this._getCurrentServerName(), scope);
         // The legacy file too: it would be migrated back on the next index
         // build, and the user asked for the index to be gone.
         const legacyFile = this._legacyIndexFilePath(database);
         this._peeked.delete(indexFile);
-        this._memoryIndexes.delete(this._buildKey(this._getCurrentServerName(), database));
-        for (const file of [indexFile, legacyFile]) {
+        this._memoryIndexes.delete(this._memoryKey(this._getCurrentServerName(), database, scope));
+        for (const file of scope ? [indexFile] : [indexFile, legacyFile]) {
             try {
                 await fs.unlink(file);
                 debug(`Cleared index for ${database}`);
@@ -522,7 +526,7 @@ class IndexService {
     }
 
     async getIndexStats(database) {
-        const indexFile = await this._migrateLegacyIndexFile(database);
+        const indexFile = await this._indexFileToRead(database);
         try {
             const stats = await fs.stat(indexFile);
             const index = await this._loadIndex(indexFile, { database, server: this._getCurrentServerName() });
@@ -1473,8 +1477,53 @@ class IndexService {
     //
     // A segment that is made of dots only (".." or ".") is turned into "_":
     // it would otherwise walk out of the cache folder.
-    _getIndexFilePath(database, server = this._getCurrentServerName()) {
-        return path.join(this._indexDir, IndexService._pathSegment(server), `${IndexService._pathSegment(database)}.json`);
+    // The '~' of an account of its own is never in a safe name: no database can take that place.
+    _getIndexFilePath(database, server = this._getCurrentServerName(), scope = '') {
+        return path.join(this._indexDir, IndexService._pathSegment(server), `${IndexService._pathSegment(database)}${scope ? `~${scope}` : ''}.json`);
+    }
+
+    // The server only shows an account the objects it has a right on. An index built by an account
+    // that does not see the whole database would take the place of the complete one, and the next
+    // account would have everything to analyze again: such an account has an index of its own.
+    // '' for the accounts that see everything: they share one.
+    async _accountScope(database) {
+        let pool = null;
+        try { pool = this._connectionManager.getPool(); } catch { /* not connected */ }
+        if (!pool || typeof pool !== 'object') return '';
+        if (!this._scopes.has(pool)) this._scopes.set(pool, new Map());
+        const known = this._scopes.get(pool);
+        if (!known.has(database)) {
+            known.set(database, (async () => {
+                try {
+                    const result = await this._connectionManager.executeQueryInDatabase(database, `SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') AS sees_all, SUSER_SNAME() AS account`);
+                    const row = result && result.recordset && result.recordset[0];
+                    if (!row || row.sees_all !== 0) return '';
+                    return crypto.createHash('md5').update(String(row.account || '').toLowerCase(), 'utf8').digest('hex').slice(0, 12);
+                } catch {
+                    known.delete(database);
+                    return '';
+                }
+            })());
+        }
+        return known.get(database);
+    }
+
+    _memoryKey(server, database, scope) {
+        return this._buildKey(server, database) + (scope ? `\u0000${scope}` : '');
+    }
+
+    // Where the index is read: an account that has none of its own yet starts from the shared one,
+    // which its first update brings to what it sees, in its own file.
+    async _indexFileToRead(database, server = this._getCurrentServerName(), scope = null) {
+        const own = scope === null ? await this._accountScope(database) : scope;
+        if (own) {
+            const file = this._getIndexFilePath(database, server, own);
+            try {
+                await fs.access(file);
+                return file;
+            } catch { /* none yet */ }
+        }
+        return this._migrateLegacyIndexFile(database, server);
     }
 
     // Where the index files were written before the server became its own
@@ -1712,7 +1761,7 @@ class IndexService {
     // The recorded builds of a database, latest first: { runs: [...] }.
     // Reads only.
     async getBuildStats(database) {
-        const file = this._statsFilePath(this._getIndexFilePath(database));
+        const file = this._statsFilePath(this._getIndexFilePath(database, this._getCurrentServerName(), await this._accountScope(database)));
         try {
             return JSON.parse(await fs.readFile(file, 'utf8'));
         } catch {
@@ -1720,9 +1769,9 @@ class IndexService {
         }
     }
 
-    async _saveIndex(indexFile, index) {
+    async _saveIndex(indexFile, index, scope = '') {
         if (!this._persistEnabled()) {
-            this._memoryIndexes.set(this._buildKey(index.server || this._getCurrentServerName(), index.database), index);
+            this._memoryIndexes.set(this._memoryKey(index.server || this._getCurrentServerName(), index.database, scope), index);
             return;
         }
         try {

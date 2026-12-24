@@ -62,6 +62,9 @@ here, but it takes ~1 min on the first run (VS Code download).
   tests fall back to `~/.vscode/sqlwayfarer/indexes/<server>/<database>.json`,
   and old files there are migrated on first use. The `<server>` segment is the
   server string of the *connection* (e.g. `localhost`), not `@@SERVERNAME`.
+  An account without `VIEW DEFINITION` on the database has a file of its own
+  (`<database>~<hash of the login>.json`), so that what it does not see is never
+  taken out of the index of the others (`_accountScope`).
   `sqlwayfarer.index.persist` set to `false` keeps the index in memory only.
   Bump `INDEX_FORMAT_VERSION` only when the shape of an index entry changes —
   it invalidates every cached index on every user's machine.
