@@ -4,6 +4,28 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.43] - 2026-12-24
+
+### Added
+
+- **DACPAC and BACPAC files.** The Compare tab extracts, exports, imports and compares them, with the SqlPackage installed on your computer. An existing database is never changed: you get a script to read and run.
+- **The Proof tab of the Table footprint.** It really runs a call, in a transaction that is rolled back, and shows which tables were touched, next to what the code said. What a rollback does not undo is shown before you confirm.
+- **The Recorder tab.** It records what an application sends to the server, with a filtered session, and puts the calls together, in order. A call opens in a query or in the Proof tab.
+- **The Table footprint and "Referenced by" follow what the code does not say:** synonyms, Service Broker queues, foreign key cascades, history tables, the functions of constraints and security policies, sequences, and the triggers of the database (`ON DATABASE`).
+- **The table designer says which triggers of the database its script fires**, and what they write.
+- **What your account is not allowed to see is said.** Without `VIEW DEFINITION` or `VIEW SERVER STATE`, SQL Server often answers less instead of failing: the Explorer, the reports and the errors now name the missing permission.
+
+### Changed
+
+- **A write in one branch of an `IF`, or in a loop, is marked as not happening on every run**, through the procedures called there too.
+- **Dynamic SQL built from constants is read.** When it depends on a parameter or on data, the footprint names the procedure.
+- **An index built by an earlier version still works.** Update it to get the new analysis.
+
+### Fixed
+
+- **The table designer keeps what is bound to a column that changes:** views and functions with `SCHEMABINDING`, security policies, XML indexes, the history of a temporal table, the permissions on a computed column, and types of another schema. What SQL Server cannot do is refused with the reason, before the script.
+- **Writes through a common table expression, a `PIVOT`, a `SWITCH`, a `BULK INSERT`, an XML `modify()` or a graph `MATCH`** are given to the right table.
+
 ## [0.99.42] - 2026-12-24
 
 ### Added
