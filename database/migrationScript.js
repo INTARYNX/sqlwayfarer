@@ -164,6 +164,11 @@ function userTypeCreate(type) {
     return `CREATE TYPE ${target} FROM ${type.type} ${type.nullable ? 'NULL' : 'NOT NULL'};`;
 }
 
+function sequenceTypeMatches(type) {
+    const { name, args } = parseType(type);
+    return `ty.name = ${N(name)}${args.length ? ` AND sq.precision = ${Number(args[0])}` : ''}`;
+}
+
 const sql = {
     createSchema: schema => batch(`IF SCHEMA_ID(${N(schema)}) IS NULL EXEC (N'CREATE SCHEMA ${escapeLiteral(q(schema))}');`),
     dropSchema: schema => batch(`IF SCHEMA_ID(${N(schema)}) IS NOT NULL EXEC (N'DROP SCHEMA ${escapeLiteral(q(schema))}');`),
@@ -223,9 +228,22 @@ const sql = {
     dropSequence: (schema, name) => batch(guarded(sequenceExists(schema, name), `DROP SEQUENCE ${tableName(schema, name)};`)),
     alterSequence(from, to) {
         const target = tableName(to.schema, to.name);
-        // ALTER SEQUENCE cannot change the data type: drop and create again.
+        const where = `sq.schema_id = SCHEMA_ID(${N(to.schema)}) AND sq.name = ${N(to.name)}`;
+        const down = String(to.increment).trim().startsWith('-');
+        // ALTER SEQUENCE cannot change the data type: the sequence is dropped and created again,
+        // and goes on after the last number the target gave, or the numbers would come back.
         if (lowerType(from.type) !== lowerType(to.type)) {
-            return [sql.dropSequence(to.schema, to.name), sql.addSequence(to)];
+            const created = `CREATE SEQUENCE ${target} AS ${to.type} START WITH `;
+            return [batch([
+                `DECLARE @start decimal(38, 0) = (SELECT CASE WHEN CONVERT(decimal(38, 0), sq.current_value) + (${to.increment}) ${down ? '<' : '>'} ${to.start} THEN CONVERT(decimal(38, 0), sq.current_value) + (${to.increment}) ELSE ${to.start} END`,
+                `    FROM sys.sequences sq JOIN sys.types ty ON ty.user_type_id = sq.user_type_id WHERE ${where} AND NOT (${sequenceTypeMatches(to.type)}));`,
+                `DECLARE @sql nvarchar(max) = N'${escapeLiteral(created)}' + CONVERT(nvarchar(40), @start) + N'${escapeLiteral(sequenceOptions(to))};';`,
+                'IF @start IS NOT NULL',
+                'BEGIN',
+                `    DROP SEQUENCE ${target};`,
+                '    EXEC (@sql);',
+                'END'
+            ].join('\n')), sql.addSequence(to)];
         }
         const batches = [];
         const optionsChanged = ['increment', 'min', 'max', 'cycling', 'cached', 'cacheSize'].some(key => from[key] !== to[key]);
@@ -238,12 +256,15 @@ const sql = {
                 `sq.is_cached <> ${to.cached ? 1 : 0}`,
                 `ISNULL(CONVERT(varchar(40), sq.cache_size), '') <> ${N(String(to.cacheSize == null ? '' : to.cacheSize))}`
             ].join(' OR ');
-            const guard = `EXISTS (SELECT 1 FROM sys.sequences sq WHERE sq.schema_id = SCHEMA_ID(${N(to.schema)}) AND sq.name = ${N(to.name)} AND (${differs}))`;
-            batches.push(batch(guarded(guard, `ALTER SEQUENCE ${target}${sequenceOptions(to)};`)));
+            batches.push(batch(guarded(`EXISTS (SELECT 1 FROM sys.sequences sq WHERE ${where} AND (${differs}))`, `ALTER SEQUENCE ${target}${sequenceOptions(to)};`)));
         }
-        if (from.start !== to.start) {
-            const guard = `EXISTS (SELECT 1 FROM sys.sequences sq WHERE sq.schema_id = SCHEMA_ID(${N(to.schema)}) AND sq.name = ${N(to.name)} AND ISNULL(CONVERT(varchar(40), sq.start_value), '') <> ${N(String(to.start == null ? '' : to.start))})`;
-            batches.push(batch(guarded(guard, `ALTER SEQUENCE ${target} RESTART WITH ${to.start};`)));
+        // RESTART moves the counter: only forward. Behind the last number that was given, the
+        // sequence would give again the numbers of rows that exist.
+        if (from.start !== to.start && to.start != null) {
+            const ahead = `CONVERT(decimal(38, 0), sq.current_value) ${down ? '>' : '<'} ${to.start}`;
+            batches.push(batch(`${guarded(`EXISTS (SELECT 1 FROM sys.sequences sq WHERE ${where} AND ${ahead})`, `ALTER SEQUENCE ${target} RESTART WITH ${to.start};`)}\n`
+                + `ELSE IF EXISTS (SELECT 1 FROM sys.sequences sq WHERE ${where} AND CONVERT(varchar(40), sq.start_value) <> ${N(String(to.start))})\n`
+                + `    PRINT ${N(`Sequence ${to.schema}.${to.name}: its counter is already past ${to.start}, so it was not started again.`)};`));
         }
         return batches;
     },
@@ -459,7 +480,7 @@ function buildMigrationScript(diff, options = {}) {
         } else if (change.kind === 'synonym') {
             synonymSteps(change, add);
         } else if (change.kind === 'sequence') {
-            sequenceSteps(change, add);
+            sequenceSteps(change, add, warnings);
         } else if (change.kind === 'userType') {
             userTypeSteps(change, add, skip, droppedColumns);
         } else {
@@ -547,10 +568,15 @@ function synonymSteps(change, add) {
     else add(PHASE.SYNONYM, change, change.ops[0], [sql.dropSynonym(change.reference.schema, change.reference.name), sql.addSynonym(change.current)], `alter synonym ${change.name}`);
 }
 
-function sequenceSteps(change, add) {
+function sequenceSteps(change, add, warnings) {
     if (change.status === 'added') add(PHASE.SEQUENCE, change, change.ops[0], sql.addSequence(change.current), `create sequence ${change.name}`);
     else if (change.status === 'removed') add(PHASE.DROP_SEQUENCE, change, change.ops[0], sql.dropSequence(change.reference.schema, change.reference.name), `drop sequence ${change.name}`);
-    else add(PHASE.SEQUENCE, change, change.ops[0], sql.alterSequence(change.reference, change.current), `alter sequence ${change.name}`);
+    else {
+        const { reference, current } = change;
+        if (lowerType(reference.type) !== lowerType(current.type)) warnings.push(`${change.name}: the type of a sequence cannot be changed. It is dropped and created again, and goes on after the last number the target gave; its permissions are lost, and a default that uses it has to be dropped first.`);
+        else if (reference.start !== current.start) warnings.push(`${change.name}: the sequence is only started at ${current.start} where its counter has not reached it yet. A counter never goes back.`);
+        add(PHASE.SEQUENCE, change, change.ops[0], sql.alterSequence(reference, current), `alter sequence ${change.name}`);
+    }
 }
 
 function userTypeSteps(change, add, skip, droppedColumns) {

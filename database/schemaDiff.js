@@ -398,7 +398,7 @@ function diffModels(reference, current) {
     for (const sequence of sequences.added) changes.push({ kind: 'sequence', name: `${sequence.schema}.${sequence.name}`, status: 'added', current: sequence, ops: [{ op: 'createSequence', sequence, risk: RISK.SAFE }] });
     for (const [before, after] of sequences.both) {
         if (sequenceSignature(before) !== sequenceSignature(after)) {
-            const risk = lower(before.type) === lower(after.type) ? RISK.SAFE : RISK.CAUTION;
+            const risk = lower(before.type) === lower(after.type) && before.start === after.start ? RISK.SAFE : RISK.CAUTION;
             changes.push({ kind: 'sequence', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, ops: [{ op: 'alterSequence', from: before, to: after, risk }] });
         }
     }

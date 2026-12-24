@@ -334,6 +334,16 @@ suite('migrationScript: synonyms, sequences and user-defined types', () => {
 		assert.ok(retyped.script.includes('CREATE SEQUENCE [dbo].[Seq] AS int START WITH 1'));
 	});
 
+	test('the counter of a sequence never goes back', () => {
+		const seq = sequence('Seq');
+		const moved = script({ sequences: [seq] }, { sequences: [sequence('Seq', { start: '1000' })] });
+		assert.ok(moved.script.includes('CONVERT(decimal(38, 0), sq.current_value) < 1000)\n    ALTER SEQUENCE [dbo].[Seq] RESTART WITH 1000;'));
+		assert.ok(moved.script.includes('PRINT N\'Sequence dbo.Seq: its counter is already past 1000'));
+		assert.ok(moved.warnings.some(w => w.includes('A counter never goes back')));
+		const down = script({ sequences: [sequence('Seq', { increment: '-1' })] }, { sequences: [sequence('Seq', { increment: '-1', start: '-10' })] });
+		assert.ok(down.script.includes('sq.current_value) > -10)'));
+	});
+
 	test('a user-defined type is created, dropped or recreated, before the tables that use it and after they are dropped', () => {
 		const code = alias('Code');
 		const created = script({}, { userTypes: [code] });
