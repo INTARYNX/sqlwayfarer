@@ -4,6 +4,30 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.42] - 2026-12-24
+
+### Added
+
+- **The side panel is laid out like the Registered Servers and the Code Snippets Manager of SSMS.**
+  - Servers and snippets are two trees, with groups inside groups, right-click menus, renaming in place, and drag and drop.
+  - A Central Management Server is opened in the tree. Its groups and servers can be added, renamed, moved and deleted, if your account may change them.
+  - Servers are imported from a CSV file, and exported to CSV or to a file that SSMS imports. No password is read from a file or written to one.
+  - The code snippets of SSMS (`.snippet`) can be imported.
+- **The folders under a table have the menus of SSMS.** Right-click Columns, Keys, Constraints, Triggers or Indexes, or one of the things they hold, to create, rename, rebuild, disable, compress or delete. The Management form opens already filled in, and writes a script that you run.
+- **A Statistics folder** under tables and views, with the date of the last update.
+
+### Changed
+
+- **A new README**, with pictures of the extension, and a link to a comparison with SSMS and the MSSQL extension.
+
+### Fixed
+
+- **A columnstore index can be rebuilt** from the Management tab. The server refused the script.
+- **One disabled index no longer makes the fragmentation report fail.**
+- **A column whose name holds a comma** can be typed in the forms, between brackets.
+- **The groups of a file exported by SSMS** keep their name when it holds a slash or an underscore.
+- **The next dates of an Agent schedule** no longer include a run at the very end of its time window, which the Agent leaves out.
+
 ## [0.99.41] - 2026-12-23
 
 ### Added
