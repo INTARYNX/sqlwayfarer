@@ -85,6 +85,18 @@ suite('graphExport: SVG and PNG', () => {
 		assert.strictEqual(GraphExport.svg(cy), GraphExport.buildSvg(GraphExport.describe(cy)));
 	});
 
+	test('the colors Cytoscape gives as numbers are colors in the SVG, and a table joined to itself has a loop', () => {
+		const cy = fakeCy([
+			fakeNode({ id: 'n1', x: 100, y: 50, width: 120, height: 40, data: { label: 'dbo.Staff' }, style: { 'background-color': [14, 99, 156], color: [255, 255, 255] } })
+		], [
+			fakeEdge({ id: 'e1', source: 'n1', target: 'n1', x1: 100, y1: 50, x2: 100, y2: 50, data: { label: 'Boss = Id' }, style: { 'line-color': [1, 2, 3], width: 2, 'target-arrow-shape': 'triangle' } })
+		]);
+		const svg = GraphExport.svg(cy);
+		assert.ok(svg.includes('fill="rgb(14,99,156)"') && svg.includes('fill="rgb(255,255,255)"'), svg);
+		assert.ok(/<path d="M 136 30 C .*stroke="rgb\(1,2,3\)"/.test(svg), svg);
+		assert.ok(!svg.includes('<line') && !/fill="\d/.test(svg));
+	});
+
 	test('png asks Cytoscape for the full graph and checks it got a PNG data URL', () => {
 		let received = null;
 		const result = 'data:image/png;base64,AAAA';

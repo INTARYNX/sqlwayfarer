@@ -8,6 +8,9 @@
 const DEFAULT_BACKGROUND = '#1e1e1e';
 const PADDING = 32;
 
+// How far out of its box the edge of a table to itself goes.
+const LOOP_SIZE = 28;
+
 // The limits of the PNG raster: a canvas bigger than this is not allocated by
 // the browser, and the export comes back empty (no data URL at all).
 const PNG_MAX_WIDTH = 4096;
@@ -38,7 +41,11 @@ function round(value) {
 function styleValue(element, name, fallback) {
     try {
         const style = element.pstyle(name);
-        if (style && style.value !== undefined && style.value !== null && style.value !== '') return style.value;
+        if (style && style.value !== undefined && style.value !== null && style.value !== '') {
+            // Cytoscape gives a color as [red, green, blue].
+            if (Array.isArray(style.value) && style.value.length === 3 && style.value.every(Number.isFinite)) return `rgb(${style.value.join(',')})`;
+            return style.value;
+        }
     } catch {
         // A headless or unrendered element has no computed style: use the fallback.
     }
@@ -142,6 +149,30 @@ function textBlock(lines, x, y, fontSize, fill, extra) {
     return parts;
 }
 
+function edgeLabel(edge, x, y, background) {
+    const lines = wrapLabel(edge.label, 30);
+    const boxWidth = Math.max(...lines.map(line => line.length)) * edge.fontSize * 0.62 + 8;
+    const boxHeight = lines.length * edge.fontSize * 1.3 + 4;
+    return [
+        `<rect x="${round(x - boxWidth / 2)}" y="${round(y - boxHeight / 2)}" width="${round(boxWidth)}" height="${round(boxHeight)}" rx="3" fill="${escapeXml(background)}" fill-opacity="0.8"/>`,
+        ...textBlock(lines, x, y, edge.fontSize, edge.labelColor)
+    ];
+}
+
+// A table joined to itself: a loop over the top right corner of its box.
+function loop(node, edge, background) {
+    const right = node.x + node.width / 2;
+    const top = node.y - node.height / 2;
+    const from = { x: right - Math.min(24, node.width / 4), y: top };
+    const to = { x: right, y: top + Math.min(12, node.height / 3) };
+    const out = LOOP_SIZE * 1.3;
+    const dash = edge.dashed ? ' stroke-dasharray="6 4"' : '';
+    const parts = [`<path d="M ${round(from.x)} ${round(from.y)} C ${round(from.x)} ${round(from.y - out)} ${round(to.x + out)} ${round(to.y)} ${round(to.x)} ${round(to.y)}" fill="none" stroke="${escapeXml(edge.color)}" stroke-width="${round(edge.width)}"${dash}/>`];
+    if (edge.arrow) parts.push(`<polygon points="${round(to.x)},${round(to.y)} ${round(to.x + 8)},${round(to.y - 4)} ${round(to.x + 8)},${round(to.y + 4)}" fill="${escapeXml(edge.color)}"/>`);
+    if (edge.label) parts.push(...edgeLabel(edge, right, top - LOOP_SIZE / 2, background));
+    return parts;
+}
+
 // The SVG of a described graph: pure string work, no Cytoscape needed.
 function buildSvg(description, options = {}) {
     const nodes = (description && description.nodes) || [];
@@ -153,6 +184,12 @@ function buildSvg(description, options = {}) {
         maxX = Math.max(maxX, node.x + node.width / 2);
         minY = Math.min(minY, node.y - node.height / 2);
         maxY = Math.max(maxY, node.y + node.height / 2);
+    }
+    for (const edge of edges) {
+        const node = edge.source === edge.target && nodes.find(n => n.id === edge.source);
+        if (!node) continue;
+        maxX = Math.max(maxX, node.x + node.width / 2 + LOOP_SIZE);
+        minY = Math.min(minY, node.y - node.height / 2 - LOOP_SIZE);
     }
     if (!Number.isFinite(minX)) { minX = 0; minY = 0; maxX = 240; maxY = 120; }
     minX -= PADDING; minY -= PADDING; maxX += PADDING; maxY += PADDING;
@@ -168,6 +205,10 @@ function buildSvg(description, options = {}) {
     for (const edge of edges) {
         const source = byId.get(edge.source);
         const target = byId.get(edge.target);
+        if (source && source === target) {
+            parts.push(...loop(source, edge, background));
+            continue;
+        }
         let x1 = edge.x1, y1 = edge.y1, x2 = edge.x2, y2 = edge.y2;
         if (source && target) {
             const dx = target.x - source.x;
@@ -189,16 +230,7 @@ function buildSvg(description, options = {}) {
         }
         const dash = edge.dashed ? ' stroke-dasharray="6 4"' : '';
         parts.push(`<line x1="${round(x1)}" y1="${round(y1)}" x2="${round(x2)}" y2="${round(y2)}" stroke="${escapeXml(edge.color)}" stroke-width="${round(edge.width)}"${dash}/>`);
-        if (edge.label) {
-            const lines = wrapLabel(edge.label, 30);
-            const midX = (x1 + x2) / 2;
-            const midY = (y1 + y2) / 2;
-            const lineHeight = edge.fontSize * 1.3;
-            const boxWidth = Math.max(...lines.map(line => line.length)) * edge.fontSize * 0.62 + 8;
-            const boxHeight = lines.length * lineHeight + 4;
-            parts.push(`<rect x="${round(midX - boxWidth / 2)}" y="${round(midY - boxHeight / 2)}" width="${round(boxWidth)}" height="${round(boxHeight)}" rx="3" fill="${escapeXml(background)}" fill-opacity="0.8"/>`);
-            parts.push(...textBlock(lines, midX, midY, edge.fontSize, edge.labelColor));
-        }
+        if (edge.label) parts.push(...edgeLabel(edge, (x1 + x2) / 2, (y1 + y2) / 2, background));
     }
     for (const node of nodes) {
         const x = node.x - node.width / 2;
