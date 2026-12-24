@@ -59,6 +59,8 @@ function toSavedConnection(entry, name) {
         trustServerCertificate: entry.trustServerCertificate !== undefined ? entry.trustServerCertificate : !isAzureHost(entry.server)
     };
     if (entry.group) config.group = entry.group;
+    if (entry.description) config.description = entry.description;
+    if (entry.production) config.production = true;
     return config;
 }
 
@@ -69,6 +71,8 @@ function mergeIntoExisting(existing, entry) {
     const merged = Object.assign({}, existing);
     delete merged.password;
     if (entry.group) merged.group = entry.group;
+    if (entry.description) merged.description = entry.description;
+    if (entry.production !== undefined) merged.production = entry.production;
     if (existing.useConnectionString) return merged;
     merged.server = entry.server;
     merged.port = entry.port || '';
