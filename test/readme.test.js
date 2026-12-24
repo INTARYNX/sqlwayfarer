@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { render, facts, README } = require('../scripts/readme/facts');
 const { SCENES } = require('../scripts/readme/scenes');
+const banner = require('../scripts/readme/banner');
 const { secretsOf } = require('../scripts/readme/demoServer');
 
 suite('README', () => {
@@ -17,6 +18,14 @@ suite('README', () => {
 			assert.ok(text.includes(`<!-- auto:image:${scene.name} -->`), `${scene.name} is not in the README`);
 			assert.ok(fs.existsSync(path.join(path.dirname(README), 'images', 'readme', `${scene.name}.${scene.kind}`)), `${scene.name}: run npm run readme:images`);
 		}
+	});
+
+	test('the banner shows what the demo procedure writes, through its triggers too', () => {
+		assert.ok(text.includes('<!-- auto:image:banner -->') && fs.existsSync(banner.FILE));
+		const names = node => [node.name, ...node.children.map(names)];
+		assert.deepStrictEqual(names(banner.footprint()), ['Sales.PlaceOrder',
+			['Sales.Orders', ['Sales.CustomerBalance']],
+			['Sales.OrderLines', ['Stock.Items', ['Stock.Reorders'], ['Audit.Changes']], ['Stock.Movements']]]);
 	});
 
 	test('a mark nobody knows is an error, and a known one is filled in whatever it held', () => {

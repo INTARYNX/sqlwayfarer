@@ -255,6 +255,9 @@ no other database; all of it is dropped at the end. The name of the machine and 
 account are replaced on the screen, and a picture that would still show one is refused.
 A new picture is an entry of `scripts/readme/scenes.js` and its mark in the README.
 
+`npm run readme:images -- banner` draws `images/banner.png` alone, on a canvas
+(`scripts/readme/banner.js`), without a server: its graph is read from `demo.sql`.
+
 ### Reference data for cross-database work
 
 `AdventureWorks` is a good cross-database target: a view created in another

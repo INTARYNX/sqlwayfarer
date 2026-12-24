@@ -3,8 +3,9 @@
  *
  *   npm run readme:images                 all of them
  *   npm run readme:images -- plan query   only these
+ *   npm run readme:images -- banner       the banner alone, drawn without a server
  *
- * Needs a SQL Server (Windows authentication on localhost, or the variable
+ * The others need a SQL Server (Windows authentication on localhost, or the variable
  * SQLWAYFARER_TEST_SQL of the live tests), sqlcmd and ffmpeg on the PATH, and
  * `npm run build` before. It opens windows of VS Code: let them work.
  */
@@ -16,6 +17,7 @@ const path = require('path');
 const demo = require('./demoServer');
 const { Session } = require('./session');
 const { SCENES } = require('./scenes');
+const { drawBanner } = require('./banner');
 
 const root = path.join(__dirname, '..', '..');
 const outDir = path.join(root, 'images', 'readme');
@@ -46,11 +48,13 @@ async function play(scenes, server, workDir) {
 
 async function main() {
     const wanted = process.argv.slice(2);
-    const unknown = wanted.filter(name => !SCENES.some(scene => scene.name === name));
-    if (unknown.length) throw new Error(`No such picture: ${unknown.join(', ')}. There are: ${SCENES.map(s => s.name).join(', ')}`);
+    const unknown = wanted.filter(name => name !== 'banner' && !SCENES.some(scene => scene.name === name));
+    if (unknown.length) throw new Error(`No such picture: ${unknown.join(', ')}. There are: banner, ${SCENES.map(s => s.name).join(', ')}`);
+    if (!wanted.length || wanted.includes('banner')) await drawBanner();
+    const chosen = SCENES.filter(scene => !wanted.length || wanted.includes(scene.name));
+    if (!chosen.length) return;
     if (!fs.existsSync(path.join(root, 'dist', 'extension.js'))) throw new Error('Run `npm run build` first: the pictures are taken on dist/.');
 
-    const chosen = SCENES.filter(scene => !wanted.length || wanted.includes(scene.name));
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wayfarer-shots-'));
     fs.mkdirSync(outDir, { recursive: true });
     let failed = [];

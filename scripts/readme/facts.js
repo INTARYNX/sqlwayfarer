@@ -16,6 +16,7 @@ const { MANAGEMENT_GROUPS } = require('../../webview/managementCatalog');
 const { AGENT_GROUPS } = require('../../webview/agentCatalog');
 const KeyboardShortcuts = require('../../webview/keyboardShortcuts');
 const { SCENES } = require('./scenes');
+const banner = require('./banner');
 
 const root = path.join(__dirname, '..', '..');
 const README = path.join(root, 'README.md');
@@ -47,7 +48,8 @@ function facts() {
         agentScripts: count(AGENT_GROUPS, 'script'),
         vscode: manifest.engines.vscode.replace(/^\D*(\d+\.\d+).*$/, '$1'),
         servers: testedServers(),
-        shortcuts: shortcuts()
+        shortcuts: shortcuts(),
+        'image:banner': `\n![${banner.alt()}](images/banner.png)\n`
     };
     // On a line of its own: what follows a comment on its line is HTML for Markdown, not a picture.
     for (const scene of SCENES) all[`image:${scene.name}`] = `\n![${scene.alt}](images/readme/${scene.name}.${scene.kind})\n`;

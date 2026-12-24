@@ -1,5 +1,9 @@
 # SQL Wayfarer
 
+<!-- auto:image:banner -->
+![SQL Wayfarer: See what your code really touches. Sales.PlaceOrder writes 2 tables in its code, and 5 more through triggers](images/banner.png)
+<!-- /auto -->
+
 **A SQL Server and Azure SQL client for VS Code that shows what your code really touches.** Free, open source, no telemetry.
 
 [![VS Code Marketplace](https://vsmarketplacebadges.dev/version/intarynx.sqlwayfarer.svg)](https://marketplace.visualstudio.com/items?itemName=intarynx.sqlwayfarer)
