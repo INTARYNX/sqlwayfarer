@@ -116,6 +116,10 @@ class SqlWayfarerPanel {
         this._claudeLink = claudeLink;
         this._panelRegistry = panelRegistry;
         this._panelRegistry.register(this);
+        this._panelRegistry.noteFront(this);
+        // Asked of the page before it was there (a new query, a snippet): sent once connected.
+        this._pageRequests = [];
+        this._pageReady = false;
 
         this._connectionStorage = connectionStorage;
         this._connectionManager = new ConnectionManager(
@@ -413,6 +417,23 @@ class SqlWayfarerPanel {
         this._panel.reveal();
     }
 
+    _askPage(message) {
+        if (this._pageReady) this.post(message);
+        else this._pageRequests.push(message);
+    }
+
+    // A new query in this tab, from the side panel.
+    newQuery() {
+        this.reveal();
+        this._askPage({ command: 'runShortcut', id: 'query.new' });
+    }
+
+    // Puts a snippet at the caret of the query, from the side panel.
+    insertSnippet(snippet) {
+        this.reveal();
+        this._askPage({ command: 'insertSnippet', snippet });
+    }
+
     // Another saved connection of the same server + login was opened: this
     // tab serves both, so it moves to that connection's database.
     selectDatabase(database) {
@@ -598,6 +619,7 @@ class SqlWayfarerPanel {
     _setupEventHandlers() {
         this._panel.onDidDispose(() => this.dispose(), null, this._disposables);
         this._panel.onDidChangeViewState(() => {
+            if (this._panel.active) this._panelRegistry.noteFront(this);
             if (this._claudeLink && this._panel.active) this._claudeLink.refresh();
             if (!this._keyboard) return;
             // Back on screen, the page says itself where the focus is.
@@ -667,7 +689,10 @@ class SqlWayfarerPanel {
             // this tab was showing instead of starting from scratch.
             case 'panelReady':
                 this._pageFresh = true;
+                this._pageReady = false;
                 await this._connect();
+                this._pageReady = true;
+                this._pageRequests.splice(0).forEach(request => this.post(request));
                 break;
             case 'getDatabases':                await d.handleGetDatabases(); break;
             // The dependency index is never built on its own: only on the

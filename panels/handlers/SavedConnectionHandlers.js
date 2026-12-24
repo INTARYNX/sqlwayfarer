@@ -35,6 +35,7 @@ class SavedConnectionHandlers {
             this._post({
                 command: 'savedConnectionsLoaded',
                 connections: this._connectionStorage.getSavedConnections(),
+                groups: this._connectionStorage.getGroups(),
                 lastConnection: this._connectionStorage.getLastConnectionName(),
                 openConnections: this._openConnectionNames()
             });

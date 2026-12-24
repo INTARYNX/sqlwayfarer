@@ -9,6 +9,8 @@
 class PanelRegistry {
     constructor() {
         this._panels = [];
+        // The last tab that was in front: where the side panel sends a snippet.
+        this._front = null;
     }
 
     register(panel) {
@@ -22,6 +24,17 @@ class PanelRegistry {
     unregister(panel) {
         const index = this._panels.indexOf(panel);
         if (index !== -1) this._panels.splice(index, 1);
+        if (this._front === panel) this._front = null;
+    }
+
+    noteFront(panel) {
+        this._front = panel;
+    }
+
+    // The tab in front, or the only one there is.
+    front() {
+        const tabs = this._panels.filter(p => p.connectionName);
+        return this._front || (tabs.length === 1 ? tabs[0] : null);
     }
 
     // Another panel (not this one) already connected to the same server+login.

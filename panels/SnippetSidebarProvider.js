@@ -7,6 +7,8 @@ const path = require('path');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
 const SavedConnectionHandlers = require('./handlers/SavedConnectionHandlers');
 const ConnectionImportHandlers = require('./handlers/ConnectionImportHandlers');
+const RegisteredServerHandlers = require('./handlers/RegisteredServerHandlers');
+const { createVsCodeRegisteredServerUi } = require('./handlers/registeredServerUi');
 const { createVsCodeConnectionImportUi } = require('./handlers/connectionImportUi');
 const ConnectionManager = require('../database/ConnectionManager');
 const debug = require('../database/debugLog');
@@ -72,18 +74,30 @@ class SnippetSidebarProvider {
             },
             whenReady: () => this._storageReady,
             onRenamed: (oldName, newName) => this._panelRegistry.renameConnection(oldName, newName),
-            openConnection: name => vscode.commands.executeCommand('sqlwayfarer.openConnection', name)
+            openConnection: name => openConnection(name)
         });
 
-        // Reads a Central Management Server or a registered servers file into new saved connections.
+        const createManager = () => new ConnectionManager(
+            this._connectionStorage,
+            createVsCodeTokenFetcher(vscode),
+            path.join(this._extensionUri.fsPath, 'helper', 'SqlWayfarerSspi.exe')
+        );
+        const openConnection = (name, options) => vscode.commands.executeCommand('sqlwayfarer.openConnection', name, options);
+
+        // The groups, the Central Management Servers and the exports.
+        const registered = new RegisteredServerHandlers(post, this._connectionStorage, {
+            createManager,
+            ui: createVsCodeRegisteredServerUi(vscode),
+            onChanged: () => connections.handleLoadConnections(),
+            openConnection
+        });
+
+        // Reads the servers of a file or of a Central Management Server.
         const connectionImport = new ConnectionImportHandlers(post, this._connectionStorage, {
-            createManager: () => new ConnectionManager(
-                this._connectionStorage,
-                createVsCodeTokenFetcher(vscode),
-                path.join(this._extensionUri.fsPath, 'helper', 'SqlWayfarerSspi.exe')
-            ),
+            createManager,
             ui: createVsCodeConnectionImportUi(vscode),
-            onImported: () => connections.handleLoadConnections()
+            onImported: () => connections.handleLoadConnections(),
+            onCmsChanged: name => registered.handleLoadCms(name)
         });
 
         // Another window of VS Code saved or deleted a connection: show the list as it is now.
@@ -97,9 +111,24 @@ class SnippetSidebarProvider {
             try {
                 switch (message.command) {
                     case 'getSnippets':         await snippets.handleGetSnippets(); break;
-                    case 'addSnippet':          await snippets.handleAddSnippet(message.name, message.sql, message.abbreviation); break;
-                    case 'updateSnippet':       await snippets.handleUpdateSnippet(message.oldName, message.newName, message.sql, message.abbreviation); break;
-                    case 'importSnippets':      await snippets.handleImportSnippets(); break;
+                    case 'addSnippet':          await snippets.handleAddSnippet(message.name, message.sql, message.abbreviation, message.details); break;
+                    case 'updateSnippet':       await snippets.handleUpdateSnippet(message.oldName, message.newName, message.sql, message.abbreviation, message.details); break;
+                    case 'importSnippets':      await snippets.handleImportSnippets(message.folder); break;
+                    case 'saveSnippetFolder':   await snippets.handleSaveSnippetFolder(message); break;
+                    case 'moveSnippet':         await snippets.handleMoveSnippet(message.name, message.folder); break;
+                    case 'confirmDeleteSnippetFolder': {
+                        const detail = message.count ? `The ${message.count} snippet${message.count === 1 ? '' : 's'} it holds will be deleted too.` : undefined;
+                        const answer = await vscode.window.showWarningMessage(`Delete the folder "${message.path.split('/').pop()}"?`, { modal: true, detail }, 'Delete');
+                        if (answer === 'Delete') await snippets.handleDeleteSnippetFolder(message.path);
+                        break;
+                    }
+                    case 'insertSnippetInQuery': {
+                        const panel = this._panelRegistry.front();
+                        if (panel) panel.insertSnippet(message.snippet);
+                        else vscode.window.showInformationMessage('Open a connection first: the snippet goes to the query of its tab.');
+                        break;
+                    }
+                    case 'copyText':            await vscode.env.clipboard.writeText(String(message.text || '')); break;
                     case 'deleteSnippet':       await snippets.handleDeleteSnippet(message.name); break;
                     // The extension asks, a webview cannot show a dialog.
                     case 'confirmDeleteSnippet': {
@@ -121,10 +150,18 @@ class SnippetSidebarProvider {
                         if (ok) await connections.handleLoadConnections();
                         break;
                     }
-                    case 'importConnections':        await connectionImport.handleImportConnections(); break;
+                    case 'importConnections':        await connectionImport.handleImportConnections(message.target); break;
+                    // Registered servers
+                    case 'saveServerGroup':          await registered.handleSaveGroup(message); break;
+                    case 'deleteServerGroup':        await registered.handleDeleteGroup(message.path); break;
+                    case 'moveRegistration':         await registered.handleMove(message); break;
+                    case 'exportConnections':        await registered.handleExport(message.group); break;
+                    case 'loadCms':                  await registered.handleLoadCms(message.name); break;
+                    case 'changeCms':                await registered.handleCmsChange(message); break;
+                    case 'openCmsServer':            await registered.handleOpenCmsServer(message); break;
                     case 'testConnection':           await connections.handleTestConnection(message.connectionConfig); break;
                     // Opens (or shows) the tab of that connection.
-                    case 'connectToSaved':           await vscode.commands.executeCommand('sqlwayfarer.openConnection', message.connectionName); break;
+                    case 'connectToSaved':           await openConnection(message.connectionName, { newQuery: message.newQuery }); break;
                     default:
                         console.warn(`Unknown command in SnippetSidebarProvider: ${message.command}`);
                 }
@@ -160,6 +197,9 @@ class SnippetSidebarProvider {
         html = html.replace('{{CODICON_STYLES_URI}}',  u('webview', 'codicons', 'codicon.css'));
         html = html.replace('{{SIDEBAR_STYLES_URI}}',  u('webview', 'sidebar.css'));
         html = html.replace('{{BUILTIN_SNIPPETS_URI}}', u('webview', 'builtinSnippets.js'));
+        html = html.replace('{{GROUP_PATHS_URI}}', u('webview', 'groupPaths.js'));
+        html = html.replace('{{POPUP_MENU_URI}}', u('webview', 'popupMenu.js'));
+        html = html.replace('{{SIDEBAR_TREE_URI}}', u('webview', 'sidebarTree.js'));
         html = html.replace('{{SNIPPET_MANAGER_URI}}', u('webview', 'snippetManager.js'));
         html = html.replace('{{SIDEBAR_CONNECTIONS_URI}}', u('webview', 'sidebarConnections.js'));
         html = html.replace('{{SIDEBAR_MAIN_URI}}',    u('webview', 'sidebarMain.js'));

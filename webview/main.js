@@ -610,6 +610,12 @@ class MessageHandler {
                 }
                 break;
 
+            // From the side panel: at the caret of the query on screen.
+            case 'insertSnippet':
+                if (window.tabManager && appState.activeTab !== 'query') window.tabManager.switchTab('query');
+                this.queryManager.insertCustomSnippet(message.snippet);
+                break;
+
             case 'snippetsLoaded':
                 if (this.queryManager) {
                     this.queryManager.onSnippetsLoaded(message.snippets);

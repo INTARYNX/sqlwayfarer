@@ -87,7 +87,11 @@ function activate(context) {
         // Palette and title bar entry.
         vscode.commands.registerCommand('sqlwayfarer.sqlwayfarer', () => launcher.openDefault()),
         // What the sidebar's Connect button runs.
-        vscode.commands.registerCommand('sqlwayfarer.openConnection', name => launcher.open(name)),
+        vscode.commands.registerCommand('sqlwayfarer.openConnection', async (name, { newQuery = false } = {}) => {
+            const panel = await launcher.open(name);
+            if (panel && newQuery) panel.newQuery();
+            return panel;
+        }),
         // Removes what the extension keeps on this computer: the index cache
         // (both the current storage folder and the old ~/.vscode one) and the
         // query history of every connection.
