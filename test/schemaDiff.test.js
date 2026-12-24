@@ -105,7 +105,7 @@ suite('schemaDiff: columns', () => {
 		assert.strictEqual(diffOf(a, b).identical, true);
 	});
 
-	test('a type: wider is safe, narrower destroys, another family is a caution', () => {
+	test('a type: wider is safe, narrower destroys', () => {
 		const change = (from, to) => diffOf(table('T', { columns: [column('c', { type: from })] }), table('T', { columns: [column('c', { type: to })] })).changes[0].ops[0];
 		assert.strictEqual(change('varchar(50)', 'varchar(100)').risk, RISK.SAFE);
 		assert.strictEqual(change('varchar(50)', 'varchar(max)').risk, RISK.SAFE);
@@ -118,10 +118,39 @@ suite('schemaDiff: columns', () => {
 		assert.strictEqual(change('decimal(10,2)', 'decimal(8,2)').risk, RISK.DESTRUCTIVE);
 		assert.strictEqual(change('datetime2(3)', 'datetime2(7)').risk, RISK.SAFE);
 		assert.strictEqual(change('datetime2(7)', 'datetime2(0)').risk, RISK.DESTRUCTIVE);
-		assert.strictEqual(change('int', 'varchar(20)').risk, RISK.CAUTION);
+		assert.strictEqual(change('int', 'varchar(20)').risk, RISK.SAFE);
 		assert.deepStrictEqual(change('int', 'bigint').changes, ['type']);
 		assert.strictEqual(typeChangeRisk('float', 'float(24)'), RISK.DESTRUCTIVE);
 		assert.strictEqual(typeChangeRisk('float(24)', 'float'), RISK.SAFE);
+	});
+
+	test('a type of another family is destructive as soon as it rounds or cuts a value', () => {
+		const lossy = [
+			['datetime', 'date'], ['datetime2(7)', 'smalldatetime'], ['datetime', 'datetime2(0)'], ['datetimeoffset(7)', 'datetime2(7)'], ['datetime2(7)', 'datetime'],
+			['decimal(10,2)', 'int'], ['money', 'int'], ['float', 'int'], ['money', 'decimal(19,2)'], ['decimal(38,10)', 'float'], ['bigint', 'float'], ['int', 'real'],
+			['nvarchar(50)', 'varchar(50)'], ['varchar(50)', 'nvarchar(20)'], ['text', 'varchar(8000)'], ['int', 'varchar(5)'], ['money', 'varchar(50)'], ['varchar(20)', 'int'],
+			['datetime', 'varchar(50)'], ['int', 'bit'], ['uniqueidentifier', 'char(30)'], ['varbinary(4)', 'binary(8)'], ['float', 'varchar(50)']
+		];
+		for (const [from, to] of lossy) assert.strictEqual(typeChangeRisk(from, to), RISK.DESTRUCTIVE, `${from} -> ${to}`);
+		const kept = [
+			['int', 'decimal(10,0)'], ['int', 'float'], ['int', 'money'], ['money', 'decimal(19,4)'], ['bit', 'int'], ['real', 'float'],
+			['varchar(50)', 'nvarchar(50)'], ['text', 'varchar(max)'], ['ntext', 'nvarchar(max)'], ['image', 'varbinary(max)'], ['int', 'varchar(11)'],
+			['date', 'datetime2(0)'], ['smalldatetime', 'datetime'], ['datetime', 'datetime2(7)'], ['datetime2(3)', 'datetimeoffset(3)'], ['uniqueidentifier', 'nvarchar(36)']
+		];
+		for (const [from, to] of kept) assert.strictEqual(typeChangeRisk(from, to), RISK.SAFE, `${from} -> ${to}`);
+		const refused = [['bigint', 'decimal(10,0)'], ['date', 'datetime'], ['money', 'smallmoney'], ['varchar(5)', 'char(10)']];
+		for (const [from, to] of refused) assert.strictEqual(typeChangeRisk(from, to), RISK.CAUTION, `${from} -> ${to}`);
+	});
+
+	test('an alias type is judged by the type it stands for, a collation by its code page', () => {
+		const typed = (type, base) => Object.assign(model({ tables: [table('T', { columns: [column('c', { type })] })], userTypes: [{ schema: 'dbo', name: 'Label', kind: 'alias', type: base, nullable: true }] }), {});
+		const risk = (before, after) => diffModels(before, after).changes.find(c => c.kind === 'table').ops[0].risk;
+		assert.strictEqual(risk(typed('nvarchar(20)', 'varchar(20)'), typed('[dbo].[Label]', 'varchar(20)')), RISK.DESTRUCTIVE);
+		assert.strictEqual(risk(typed('nvarchar(20)', 'nvarchar(20)'), typed('[dbo].[Label]', 'nvarchar(20)')), RISK.SAFE);
+		const collated = (collation, type = 'varchar(5)') => model({ tables: [table('T', { columns: [column('c', { type, collation })] })] });
+		assert.strictEqual(risk(collated('Polish_CI_AS'), collated('French_CI_AS')), RISK.DESTRUCTIVE);
+		assert.strictEqual(risk(collated('SQL_Latin1_General_CP1_CI_AS'), collated('French_CI_AS')), RISK.CAUTION);
+		assert.strictEqual(risk(collated('Polish_CI_AS', 'nvarchar(5)'), collated('French_CI_AS', 'nvarchar(5)')), RISK.CAUTION);
 	});
 
 	test('NULL to NOT NULL can fail on the data; NOT NULL to NULL cannot', () => {

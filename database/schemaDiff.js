@@ -13,7 +13,7 @@ const { normalizeDefinition } = require('./sqlHeader');
 //   safe         cannot lose data nor fail on the data that is there
 //   caution      can fail on existing data (NOT NULL, a key, a foreign key),
 //                or lose something that is not data (an index, the code of a view)
-//   destructive  loses data (a column, a table, a narrower type)
+//   destructive  loses data (a column, a table, a type that does not hold every value)
 //   manual       cannot be done in place (the identity of a column)
 
 const RISK = { SAFE: 'safe', CAUTION: 'caution', DESTRUCTIVE: 'destructive', MANUAL: 'manual' };
@@ -59,12 +59,89 @@ function parseType(type) {
 
 const toNumber = arg => (arg === 'max' ? Infinity : Number(arg));
 
+// How many whole digits an exact number type holds.
+const WHOLE_DIGITS = { bit: 1, tinyint: 3, smallint: 5, int: 10, bigint: 19, smallmoney: 6, money: 15 };
+const TEXT_TYPES = { char: 'narrow', varchar: 'narrow', text: 'narrow', nchar: 'wide', nvarchar: 'wide', ntext: 'wide' };
+const BINARY_TYPES = new Set(['binary', 'varbinary', 'image', 'timestamp', 'rowversion']);
+// The decimals of a second each type keeps (datetime keeps thirds of a hundredth: 3 is enough to hold it).
+const SECOND_DECIMALS = { smalldatetime: 0, datetime: 3 };
+
+// The digits before and after the point, or null when it is not an exact number.
+function exactDigits({ name, args }) {
+    if (name === 'decimal' || name === 'numeric') return { whole: Number(args[0]) - Number(args[1]), scale: Number(args[1]) };
+    if (name === 'money' || name === 'smallmoney') return { whole: WHOLE_DIGITS[name], scale: 4 };
+    return name in WHOLE_DIGITS ? { whole: WHOLE_DIGITS[name], scale: 0 } : null;
+}
+
+// The length of a text or binary type; the old types have no limit.
+const lengthOf = ({ name, args }) => (['text', 'ntext', 'image'].includes(name) ? Infinity : ['timestamp', 'rowversion'].includes(name) ? 8 : toNumber(args[0]));
+
+function dateDetail({ name, args }) {
+    if (name === 'date') return { day: true, decimals: null, offset: false };
+    if (name === 'time') return { day: false, decimals: Number(args[0]), offset: false };
+    if (name in SECOND_DECIMALS) return { day: true, decimals: SECOND_DECIMALS[name], offset: false, minutes: name === 'smalldatetime', short: true };
+    if (name === 'datetime2' || name === 'datetimeoffset') return { day: true, decimals: Number(args[0]), offset: name === 'datetimeoffset' };
+    return null;
+}
+
+// Two types of another family (the same name is dealt with before). SQL Server converts most of
+// them without an error while it drops what does not fit: the time of a datetime, the decimals of
+// a price, the letters a code page does not have. Only what keeps every value is not destructive.
+function familyChangeRisk(a, b) {
+    // Exact numbers: what does not fit before the point is refused, after the point it is rounded.
+    const na = exactDigits(a);
+    const nb = exactDigits(b);
+    if (na && nb) {
+        if (b.name === 'bit') return RISK.DESTRUCTIVE;
+        if (nb.scale < na.scale) return RISK.DESTRUCTIVE;
+        return nb.whole >= na.whole ? RISK.SAFE : RISK.CAUTION;
+    }
+    if (na && (b.name === 'float' || b.name === 'real')) {
+        const kept = b.name === 'real' || Number(b.args[0] || 53) <= 24 ? 6 : 15;
+        return na.whole + na.scale <= kept ? RISK.SAFE : RISK.DESTRUCTIVE;
+    }
+    if (a.name === 'real' && b.name === 'float') return RISK.SAFE;
+    // A number written as text: it only has to be long enough. The style of money rounds to cents.
+    if (na && b.name in TEXT_TYPES) {
+        if (a.name === 'money' || a.name === 'smallmoney') return RISK.DESTRUCTIVE;
+        return lengthOf(b) >= na.whole + na.scale + (na.scale > 0 ? 3 : 1) ? RISK.SAFE : RISK.DESTRUCTIVE;
+    }
+
+    const ta = TEXT_TYPES[a.name];
+    const tb = TEXT_TYPES[b.name];
+    if (ta && tb) {
+        if (ta === 'wide' && tb === 'narrow') return RISK.DESTRUCTIVE;
+        if (lengthOf(b) < lengthOf(a)) return RISK.DESTRUCTIVE;
+        // A fixed length pads every value with blanks.
+        return b.name === 'char' || b.name === 'nchar' ? RISK.CAUTION : RISK.SAFE;
+    }
+    if (BINARY_TYPES.has(a.name) && BINARY_TYPES.has(b.name)) return b.name !== 'binary' && lengthOf(b) >= lengthOf(a) ? RISK.SAFE : RISK.DESTRUCTIVE;
+    if (a.name === 'uniqueidentifier' && tb) return lengthOf(b) >= 36 ? RISK.SAFE : RISK.DESTRUCTIVE;
+
+    const da = dateDetail(a);
+    const db = dateDetail(b);
+    if (da && db) {
+        if (!db.day || !da.day || (da.offset && !db.offset)) return RISK.DESTRUCTIVE;
+        if (da.decimals !== null) {
+            if (db.decimals === null || db.decimals < da.decimals || (db.minutes && !da.minutes)) return RISK.DESTRUCTIVE;
+            // The third of a hundredth of datetime holds two decimals, not three.
+            if (b.name === 'datetime' && a.name !== 'smalldatetime' && da.decimals > 2) return RISK.DESTRUCTIVE;
+        }
+        // datetime starts in 1753 and smalldatetime in 1900: an older date is refused.
+        return db.short && !da.short ? RISK.CAUTION : RISK.SAFE;
+    }
+    return RISK.DESTRUCTIVE;
+}
+
 // How risky it is to change a column from one type to another.
 function typeChangeRisk(from, to) {
     const a = parseType(from);
     const b = parseType(to);
     if (a.name === b.name) {
-        if (SIZED.has(a.name)) return toNumber(b.args[0]) >= toNumber(a.args[0]) ? RISK.SAFE : RISK.DESTRUCTIVE;
+        if (SIZED.has(a.name)) {
+            const [la, lb] = [toNumber(a.args[0]), toNumber(b.args[0])];
+            return lb >= la ? RISK.SAFE : RISK.DESTRUCTIVE;
+        }
         if (a.name === 'decimal' || a.name === 'numeric') {
             const [pa, sa] = a.args.map(Number);
             const [pb, sb] = b.args.map(Number);
@@ -77,7 +154,31 @@ function typeChangeRisk(from, to) {
     const ia = INTEGERS.indexOf(a.name);
     const ib = INTEGERS.indexOf(b.name);
     if (ia !== -1 && ib !== -1) return ib > ia ? RISK.SAFE : RISK.DESTRUCTIVE;
-    return RISK.CAUTION;
+    return familyChangeRisk(a, b);
+}
+
+// The type a user-defined alias stands for, so that a change from or to one is judged by its values.
+function underlyingType(type, model) {
+    const udt = /^\[(.*)\]\.\[(.*)\]$/.exec(type);
+    if (udt) {
+        const alias = ((model && model.userTypes) || {})[`${udt[1].replace(/]]/g, ']')}.${udt[2].replace(/]]/g, ']')}`];
+        return alias && alias.kind === 'alias' ? alias.type : type;
+    }
+    return lower(type) === 'sysname' ? 'nvarchar(128)' : type;
+}
+
+// The code page a collation stores char and varchar in: a letter that is not in the new one becomes
+// another letter or a question mark. The families that are not known are only equal to themselves.
+function codePageOf(collation) {
+    const name = String(collation || '');
+    if (!name) return null;
+    if (/_UTF8(_|$)/i.test(name)) return 'utf8';
+    const old = /_CP(\d+)_/i.exec(name);
+    if (old) return old[1] === '1' ? '1252' : old[1];
+    if (/^(Latin1_General|French|Modern_Spanish|Traditional_Spanish|Danish_(Greenlandic_|Norwegian)|Danish|Finnish_Swedish|German_PhoneBook|Icelandic|Norwegian|Breton|Corsican|Frisian|Romansh)/i.test(name)) return '1252';
+    if (/^(Albanian|Croatian|Czech|Hungarian|Polish|Romanian|Slovak|Slovenian|Bosnian_Latin|Serbian_Latin|Turkmen)/i.test(name)) return '1250';
+    if (/^(Cyrillic|Ukrainian|Macedonian|Kazakh|Bashkir|Tatar|Yakut|Serbian_Cyrillic|Bosnian_Cyrillic)/i.test(name)) return '1251';
+    return name.replace(/_\d+/g, '').replace(/_(CI|CS|AI|AS|KI|KS|WI|WS|SC|VSS|BIN2?).*$/i, '').toLowerCase();
 }
 
 // === Matching ===
@@ -109,14 +210,14 @@ function keyedByNameOrDefinition(item, signature) {
 
 // === Tables ===
 
-function diffColumn(reference, current) {
+function diffColumn(reference, current, models) {
     const ops = [];
     const changes = [];
     let risk = RISK.SAFE;
 
     if (reference.type !== current.type) {
         changes.push('type');
-        risk = worst(risk, typeChangeRisk(reference.type, current.type));
+        risk = worst(risk, typeChangeRisk(underlyingType(reference.type, models.reference), underlyingType(current.type, models.current)));
     }
     if (reference.nullable !== current.nullable) {
         changes.push('nullable');
@@ -124,7 +225,9 @@ function diffColumn(reference, current) {
     }
     if ((reference.collation || null) !== (current.collation || null)) {
         changes.push('collation');
-        risk = worst(risk, RISK.CAUTION);
+        const narrow = [underlyingType(reference.type, models.reference), underlyingType(current.type, models.current)].some(type => TEXT_TYPES[parseType(type).name] === 'narrow');
+        const pages = [codePageOf(reference.collation || models.reference.collation), codePageOf(current.collation || models.current.collation)];
+        risk = worst(risk, narrow && pages[0] && pages[1] && pages[0] !== pages[1] && pages[1] !== 'utf8' ? RISK.DESTRUCTIVE : RISK.CAUTION);
     }
     if (JSON.stringify(reference.identity) !== JSON.stringify(current.identity)) {
         changes.push('identity');
@@ -155,7 +258,7 @@ function diffColumn(reference, current) {
 const sameKey = (a, b) => a.clustered === b.clustered && columnList(a.columns) === columnList(b.columns);
 const keySignature = key => `${key.clustered ? 'c' : 'n'}:${columnList(key.columns)}`;
 
-function diffTable(reference, current) {
+function diffTable(reference, current, models) {
     const ops = [];
 
     const columns = pair(reference.columns, current.columns, c => lower(c.name));
@@ -164,7 +267,7 @@ function diffTable(reference, current) {
         const fillsItself = column.nullable || column.identity || column.computed || column.default;
         ops.push({ op: 'addColumn', column, risk: fillsItself ? RISK.SAFE : RISK.CAUTION, needsDefault: !fillsItself });
     }
-    for (const [before, after] of columns.both) ops.push(...diffColumn(before, after));
+    for (const [before, after] of columns.both) ops.push(...diffColumn(before, after, models));
 
     const refPk = reference.primaryKey;
     const curPk = current.primaryKey;
@@ -266,7 +369,7 @@ function diffModels(reference, current) {
     for (const table of tables.removed) changes.push({ kind: 'table', name: `${table.schema}.${table.name}`, status: 'removed', reference: table, ops: [{ op: 'dropTable', risk: RISK.DESTRUCTIVE }] });
     for (const table of tables.added) changes.push({ kind: 'table', name: `${table.schema}.${table.name}`, status: 'added', current: table, ops: [{ op: 'createTable', risk: RISK.SAFE }] });
     for (const [before, after] of tables.both) {
-        const ops = diffTable(before, after);
+        const ops = diffTable(before, after, { reference, current });
         if (ops.length > 0) changes.push({ kind: 'table', name: `${after.schema}.${after.name}`, status: 'modified', reference: before, current: after, ops });
     }
 

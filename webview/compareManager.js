@@ -22,8 +22,8 @@ const COMPARE_STATUS = {
     modified: { icon: 'diff-modified', title: 'Modified since the reference' }
 };
 const COMPARE_RISK_TITLE = {
-    caution: 'Can fail on the data that is there, or loses something that is not data',
-    destructive: 'Loses data: left out of the script unless destructive changes are included',
+    caution: 'Can fail on the data that is there, or loses something that is not data (an index, a permission, code)',
+    destructive: 'Loses data (a table, a column, or a type that rounds or cuts the values): left out of the script unless destructive changes are included',
     manual: 'Cannot be done in place: left out of the script'
 };
 
