@@ -508,6 +508,13 @@ suite('e2e: the instance tree', function () {
 		check(await p.evaluate(() => window.agentManager.expandedAction) === 'AL3' && (await p.sent('agentScript')).length === 0, 'New Alert opens its form');
 		await p.menu('db:Archive', 'Tasks', 'Back Up…');
 		check(await active() === 'management' && await p.evaluate(() => window.managementManager.expandedAction) === 'B4' && await p.inputValue('#databaseSelect') === 'Archive', 'Back Up opens on the database of the row');
+		await p.menu('db:Archive', 'Tasks', 'Extract Data-tier Application…');
+		await p.menu('db:Archive', 'Tasks', 'Export Data-tier Application…');
+		check((await p.sent('extractDacpac'))[0].database === 'Archive' && (await p.sent('exportBacpac'))[0].database === 'Archive', 'Extract and Export are about the database of the row');
+		await p.menu('fld:databases', 'Import Data-tier Application…');
+		check((await p.sent('importBacpac')).length === 1, 'Import is on the Databases folder');
+		await p.menu('db:Archive', 'Tasks', 'Upgrade Data-tier Application…');
+		check(await active() === 'compare' && await p.isVisible('#compareDacpacView') && await p.inputValue('#compareDatabase') === 'Archive', 'Upgrade opens the DACPAC view on that database');
 
 		await p.say({ command: 'instanceDatabases', databases: ['AppDb'], server: { name: 'x', version: '12.0', login: 'me', engineEdition: 5, states: {} } });
 		check(await p.locator('.instance-row[data-key="fld:srv:agent"]').count() === 0 && await p.locator('.instance-row[data-key="door:srv:logins"]').count() === 1, 'no Agent on Azure SQL Database');

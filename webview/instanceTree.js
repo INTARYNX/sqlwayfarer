@@ -803,6 +803,16 @@ class InstanceTree {
         else manager.openAction(target.agent, target.values);
     }
 
+    // DACPAC and BACPAC files, with the words of SSMS (see panels/handlers/DacpacHandlers.js).
+    _dacItems(database) {
+        const send = command => () => vscode.postMessage({ command, database });
+        return [
+            { label: 'Extract Data-tier Application…', title: 'Write the schema in a DACPAC file, with SqlPackage', separatorBefore: true, onClick: send('extractDacpac') },
+            { label: 'Upgrade Data-tier Application…', title: 'Compare with a DACPAC file, and write the script that makes the database like it', onClick: () => window.compareManager.openOn(database, 'dacpac') },
+            { label: 'Export Data-tier Application…', title: 'Write the schema and the data in a BACPAC file, with SqlPackage', onClick: send('exportBacpac') }
+        ];
+    }
+
     _targetItems(targets, database) {
         return targets.filter(target => !this._isMissing(target)).map(target => ({ label: target.label, onClick: () => this.openTarget(target, database) }));
     }
@@ -888,7 +898,7 @@ class InstanceTree {
             case 'db': return [
                 newQuery,
                 { label: 'New Table…', onClick: () => window.tableDesigner.openNew(database) },
-                { label: 'Tasks', separatorBefore: true, submenu: this._targetItems(TREE_NODES.INSTANCE_DATABASE_TASKS, database) },
+                { label: 'Tasks', separatorBefore: true, submenu: [...this._targetItems(TREE_NODES.INSTANCE_DATABASE_TASKS, database), ...this._dacItems(database)] },
                 { label: 'Reports', submenu: this._targetItems(TREE_NODES.INSTANCE_DATABASE_REPORTS, database) },
                 open('Rename…', 'B17', { separatorBefore: true }),
                 open('Delete…', 'B19'),
@@ -898,7 +908,7 @@ class InstanceTree {
             ];
             case 'folder': {
                 const items = node.id === 'databases'
-                    ? this._targetItems([{ label: 'New Database…', action: 'B37' }, { label: 'Attach…', action: 'B15' }, { label: 'Restore Database…', action: 'B7' }], null)
+                    ? this._targetItems([{ label: 'New Database…', action: 'B37' }, { label: 'Attach…', action: 'B15' }, { label: 'Restore Database…', action: 'B7' }], null).concat({ label: 'Import Data-tier Application…', title: 'Create a database from a BACPAC file, with SqlPackage', onClick: () => vscode.postMessage({ command: 'importBacpac' }) })
                     : [];
                 return [...items, newQuery, ...(InstanceTree.canFilter(node) ? [this._filterMenu(node)] : []), refresh];
             }
