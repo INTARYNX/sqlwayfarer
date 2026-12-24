@@ -924,6 +924,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
         html = html.replace('{{INDEX_STATS_VIEW_URI}}',     u('webview', 'indexStatsView.js'));
         html = html.replace('{{SCHEMA_SOURCE_MANAGER_URI}}', u('webview', 'schemaSourceManager.js'));
+        html = html.replace('{{POPUP_MENU_URI}}', u('webview', 'popupMenu.js'));
         html = html.replace('{{EXPLORER_OBJECT_LIST_URI}}', u('webview', 'explorerObjectList.js'));
         html = html.replace('{{EXPLORER_DETAILS_URI}}', u('webview', 'explorerDetails.js'));
         html = html.replace('{{EXPLORER_MANAGER_URI}}', u('webview', 'explorerManager.js'));

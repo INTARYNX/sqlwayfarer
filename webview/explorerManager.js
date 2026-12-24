@@ -621,9 +621,9 @@ class ExplorerManager {
 
 // The class is written in three files, one per part of the Explorer: this one
 // (the connection, the database, the loads), explorerObjectList.js and
-// explorerDetails.js. The other two are loaded first; their methods are put on
+// explorerDetails.js. The other two are loaded first, with popupMenu.js; their methods are put on
 // ExplorerManager here.
-for (const Part of [ExplorerObjectListMethods, ExplorerDetailsMethods]) {
+for (const Part of [PopupMenuMethods, ExplorerObjectListMethods, ExplorerDetailsMethods]) {
     for (const name of Object.getOwnPropertyNames(Part.prototype)) {
         if (name === 'constructor') continue;
         Object.defineProperty(ExplorerManager.prototype, name, Object.getOwnPropertyDescriptor(Part.prototype, name));

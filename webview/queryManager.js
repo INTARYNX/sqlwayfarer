@@ -235,7 +235,7 @@ class QueryManager {
     // Double-click on an object name: a menu instead of jumping straight to the
     // Explorer, since there are now two places to look an object up. Closed by
     // an outside click or Escape like every other popup menu - see
-    // ExplorerObjectListMethods._openPopupMenu, also reused as-is by InstanceTree.
+    // PopupMenuMethods._openPopupMenu, also reused as-is by InstanceTree.
     openObjectActionsMenu(event) {
         if (!this._resolveObjectUnderCaret() || !window.explorerManager) return;
         const items = [

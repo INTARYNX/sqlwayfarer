@@ -50,7 +50,7 @@ function makeDocument() {
 // The Explorer is written in three files that share one global scope: they
 // are loaded together, the way the page loads them.
 function loadExplorer() {
-	const sources = ['explorerObjectList.js', 'explorerDetails.js', 'explorerManager.js']
+	const sources = ['popupMenu.js', 'explorerObjectList.js', 'explorerDetails.js', 'explorerManager.js']
 		.map(readWebview).join('\n');
 	return new Function('window', 'document', 'appState', 'vscode',
 		sources + '\nreturn ExplorerManager;');

@@ -54,6 +54,7 @@ export default [{
             vscode: "readonly",
             appState: "readonly",
             BUILTIN_SNIPPETS: "readonly",
+            PopupMenuMethods: "readonly",
             FileTree: "readonly",
             OpenTabsMenu: "readonly",
             KeyboardShortcuts: "readonly",
