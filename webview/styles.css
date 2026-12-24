@@ -3551,6 +3551,7 @@ table.fp-cols .fp-center { text-align: center; }
 .fp-chip.fp-write   { background: #c0392b; }
 .fp-chip.fp-read    { background: #5a6673; }
 .fp-chip.fp-trigger { background: #a85f00; border: 1px dashed #e8a33d; }
+.fp-chip.fp-queue { background: #1f7a6d; }
 .fp-chip.fp-possible { background: #4a5160; border: 1px dashed #8892a0; color: #cfd6de; }
 .fp-chip.fp-via-code  { background: #7d3c98; border: 1px dashed #c39bd3; }
 .fp-chip.fp-schema-seed  { background: #1f3a52; border: 1px solid #3794ff; }
@@ -4232,6 +4233,15 @@ table.fp-cols .fp-center { text-align: center; }
 .dep-node-external:hover polygon {
     stroke-width: 3;
 }
+/* An object whose code cannot be read: said above its dependencies. */
+.details-unreadable {
+    margin: 0 0 10px;
+    padding: 8px 12px;
+    line-height: 1.5;
+    border-left: 3px solid var(--vscode-editorWarning-foreground);
+    background: var(--vscode-textBlockQuote-background, var(--vscode-editorWidget-background));
+}
+
 /* Explorer notice: the dependency index is not built / out of date, and the choice. */
 .index-notice {
     display: flex;

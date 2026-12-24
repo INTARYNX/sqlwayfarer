@@ -212,7 +212,9 @@ class ExplorerDetailsMethods {
     // Shown in place of a result that needs the dependency index while it is
     // not built: an empty result would read as "no dependencies".
     indexMissingHtml() {
-        if (appState.indexState !== 'none') return '';
+        if (appState.indexState !== 'none') {
+            return appState.partialView ? '<p class="placeholder-text">This account does not see every object of the database (VIEW DEFINITION is missing): there may be others.</p>' : '';
+        }
         return `<p class="placeholder-text index-missing">The dependency index of this database is not built, so dependencies cannot be shown. <button class="link-btn" data-index-action="build">Build index</button></p>`;
     }
 
@@ -398,7 +400,7 @@ class ExplorerDetailsMethods {
         matching.forEach(ref => {
             const item = document.createElement('button');
             item.className = 'column-usage-item';
-            item.append(ref.object);
+            item.append(ref.ddl ? `${ref.object} (DDL trigger)` : ref.object);
             if (ref.write) {
                 const pencil = document.createElement('i');
                 pencil.className = 'codicon codicon-edit';
@@ -536,13 +538,15 @@ class ExplorerDetailsMethods {
             return '<h3><i class="codicon codicon-type-hierarchy"></i> Dependencies</h3><p>No dependency information available.</p>';
         }
 
-        let html = ExplorerDetailsMethods.heading('<i class="codicon codicon-type-hierarchy-sub"></i>', 'Depends on', (dependencies.dependsOn || []).length);
+        let html = dependencies.unreadable
+            ? '<p class="details-unreadable"><i class="codicon codicon-lock"></i> The code of this object cannot be read: it is encrypted, or this account may not see it. The references come from the server, which does not see dynamic SQL and does not say what a TRUNCATE does.</p>' : '';
+        html += ExplorerDetailsMethods.heading('<i class="codicon codicon-type-hierarchy-sub"></i>', 'Depends on', (dependencies.dependsOn || []).length);
         if (dependencies.dependsOn && dependencies.dependsOn.length > 0) {
             html += '<table><tr><th>Object</th><th>Type</th><th>Operations</th></tr>';
             dependencies.dependsOn.forEach(dep => {
                 const operations = dep.operations ? dep.operations.join(', ') : (dep.dependency_type || 'Unknown');
                 html += `<tr>
-              <td>${this.renderDependencyName(dep)}</td>
+              <td>${this.renderDependencyName(dep)}${dep.via_synonym ? ` <small>(synonym ${this.escapeHtml(dep.via_synonym)})</small>` : ''}${dep.via_queue ? ` <small>(queue ${this.escapeHtml(dep.via_queue)})</small>` : ''}</td>
               <td>${this.escapeHtml(dep.referenced_object_type)}</td>
               <td><small>${this.escapeHtml(operations)}</small></td>
           </tr>`;
@@ -558,7 +562,7 @@ class ExplorerDetailsMethods {
             dependencies.referencedBy.forEach(ref => {
                 const operations = ref.operations ? ref.operations.join(', ') : (ref.dependency_type || 'Unknown');
                 html += `<tr>
-              <td>${this._objectLink(this._detailsDatabase(), ref.referencing_object)}</td>
+              <td>${ref.ddl ? `<span title="A trigger of the database itself (ON DATABASE): it belongs to no table">${this.escapeHtml(ref.referencing_object)}</span>` : this._objectLink(this._detailsDatabase(), ref.referencing_object)}${ref.via_synonym ? ` <small>(synonym ${this.escapeHtml(ref.via_synonym)})</small>` : ''}${ref.via_queue ? ` <small>(queue ${this.escapeHtml(ref.via_queue)})</small>` : ''}${ref.via_default ? ` <small>(default ${this.escapeHtml(ref.via_default)})</small>` : ''}</td>
               <td>${this.escapeHtml(ref.referencing_object_type)}</td>
               <td><small>${this.escapeHtml(operations)}</small></td>
           </tr>`;

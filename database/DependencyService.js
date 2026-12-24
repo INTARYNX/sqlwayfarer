@@ -2,6 +2,9 @@
 
 const BabelfishSqlParser = require('./BabelfishSqlParser');
 const parseObjectName = require('./parseObjectName');
+const { synonymsOrNone } = require('./synonyms');
+const { readBroker } = require('./serviceBroker');
+const { readDdlTriggers } = require('./ddlTriggers');
 
 // The object types that have a SQL definition to parse: only those can be
 // told apart from each other by what they do to a table.
@@ -91,7 +94,9 @@ class DependencyService {
                 }
             }
 
-            if (!objectData) return { dependsOn: [], referencedBy: [] };
+            if (!objectData) return { dependsOn: [], referencedBy: await this._sequenceUsers(database, index, cleanName) };
+
+            const synonyms = await this._synonyms(database);
 
             // Optional SQL analysis: when enabled, the code of the object is
             // parsed to know the real operations it performs
@@ -108,8 +113,12 @@ class DependencyService {
             // once instead of per-dependency.
             const lowerIndex = new Map(Object.entries(index.objects).map(([k, v]) => [k.toLowerCase(), v]));
 
-            const dependsOn = (objectData.dependencies || []).map(dep => {
-                const depClean = dep.replace(/[\[\]]/g, '').toLowerCase();
+            const dependsOn = (objectData.dependencies || []).map(written => {
+                // Through a synonym, the dependency is the object behind it.
+                const depClean = written.replace(/[\[\]]/g, '').toLowerCase();
+                const behind = this._behindSynonym(written, synonyms, database);
+                const dep = behind || written;
+                const depLower = dep.replace(/[\[\]]/g, '').toLowerCase();
                 // The SQL parser qualifies its keys (schema.table, or even
                 // db.schema.table) when the source SQL gives the schema - so
                 // the full name is matched first, to avoid confusing e.g.
@@ -117,7 +126,7 @@ class DependencyService {
                 // the table without a schema (implicit resolution), the parser
                 // only knows the bare name: the last segment is matched then,
                 // with the cross-schema collision risk that implies.
-                const operations = opsMap?.[depClean] || opsMap?.[depClean.split('.').pop()] || ['REFERENCE'];
+                const operations = opsMap?.[depClean] || opsMap?.[depClean.split('.').pop()] || DependencyService._operationsFromServer(objectData, [written]);
 
                 // A dependency can point at ANOTHER database: a view of this one
                 // selecting from OtherDb.dbo.Orders. The DMV prefixes such a
@@ -130,7 +139,7 @@ class DependencyService {
                 // contain dots, 'dbo.my.table'), then the schema-qualified form
                 // for a self-qualified name ('MyDb.dbo.Orders' in MyDb).
                 const localName = parsed.database ? `${parsed.schema || 'dbo'}.${parsed.object}` : dep;
-                const localHit = index.objects[dep] || lowerIndex.get(depClean);
+                const localHit = index.objects[dep] || lowerIndex.get(depLower);
                 const depObj = localHit
                     || index.objects[localName] || lowerIndex.get(localName.toLowerCase());
                 // The index only holds the objects of the database being
@@ -140,6 +149,7 @@ class DependencyService {
 
                 return {
                     referenced_object: dep,
+                    ...(behind ? { via_synonym: written } : {}),
                     referenced_object_type: this._getTypeFromCode(depObj?.type),
                     dependency_type: 'REFERENCE',
                     operations: operations,
@@ -174,13 +184,17 @@ class DependencyService {
             for (const [key, obj] of Object.entries(index.objects)) {
                 if (!obj.dependencies?.length) continue;
                 const matched = obj.dependencies.filter(dep =>
-                    this._isDependencyOf(dep, cleanName, objectName, bareTarget, database));
+                    this._isDependencyOf(dep, cleanName, objectName, bareTarget, database)
+                    || this._isDependencyOf(this._behindSynonym(dep, synonyms, database) || dep, cleanName, objectName, bareTarget, database));
                 if (matched.length === 0) continue;
                 const entry = {
                     referencing_object: obj.name || key,
                     referencing_object_type: this._getTypeFromCode(obj.type),
                     dependency_type: 'REFERENCE'
                 };
+                const through = matched.find(dep => this._behindSynonym(dep, synonyms, database));
+                if (through) entry.via_synonym = through;
+                if (obj.unreadable) entry.operations = DependencyService._operationsFromServer(obj, matched);
                 referencedBy.push(entry);
                 referers.push({ entry, object: obj, matched });
             }
@@ -189,6 +203,10 @@ class DependencyService {
             // mirror image of the "depends on" side, which reads the same
             // operations from the definition of the selected object.
             await this._attachReferencingOperations(database, referers);
+
+            await this._addMessages(database, index, objectData, dependsOn, referencedBy);
+            await this._addSequences(database, dependsOn);
+            await this._addDdlTriggers(database, objectData, referencedBy);
 
             const incompleteList = this._listIncomplete(index);
             const unresolved = this._listUnresolved(index);
@@ -204,6 +222,8 @@ class DependencyService {
             }));
             return {
                 dependsOn, referencedBy,
+                // Its code cannot be read (encrypted): what is known comes from the server.
+                unreadable: !!objectData.unreadable,
                 // What the server could not bind for this object, and whether
                 // its references are known at all.
                 unresolvedReferences: ownReferences,
@@ -218,6 +238,95 @@ class DependencyService {
             console.error('Error getting dependencies:', error);
             return { dependsOn: [], referencedBy: [] };
         }
+    }
+
+    async _synonyms(database) {
+        return this._connectionManager ? synonymsOrNone(this._connectionManager, database) : new Map();
+    }
+
+    // The index holds no sequence: the ones an object uses take their type here.
+    async _addSequences(database, dependsOn) {
+        const unknown = dependsOn.filter(item => item.referenced_object_type === 'Object' && !item.is_external);
+        if (unknown.length === 0 || !this._connectionManager) return;
+        try {
+            const rows = (await this._connectionManager.executeQueryInDatabase(database, "SELECT LOWER(SCHEMA_NAME(schema_id) + '.' + name) AS sequence_name FROM sys.sequences")).recordset || [];
+            const sequences = new Set(rows.map(row => row.sequence_name));
+            for (const item of unknown) if (sequences.has(`${item.schema_name}.${item.object_name}`.toLowerCase())) Object.assign(item, { referenced_object_type: 'Sequence', operations: ['NEXT VALUE'] });
+        } catch { /* it stays an "Object" */ }
+    }
+
+    // Who takes the numbers of a sequence: the modules of the index, and the defaults of the tables.
+    async _sequenceUsers(database, index, name) {
+        if (!this._connectionManager) return [];
+        const lower = text => String(text || '').replace(/[\[\]]/g, '').toLowerCase();
+        const wanted = lower(name).includes('.') ? lower(name) : `dbo.${lower(name)}`;
+        try {
+            const rows = (await this._connectionManager.executeQueryInDatabase(database, `
+                SELECT s.object_id, d.table_name, d.default_name
+                FROM sys.sequences s
+                LEFT JOIN (SELECT e.referenced_id, SCHEMA_NAME(t.schema_id) + '.' + t.name AS table_name, dc.name AS default_name
+                           FROM sys.sql_expression_dependencies e JOIN sys.default_constraints dc ON dc.object_id = e.referencing_id
+                           JOIN sys.tables t ON t.object_id = dc.parent_object_id) d ON d.referenced_id = s.object_id
+                WHERE LOWER(SCHEMA_NAME(s.schema_id) + '.' + s.name) = @wanted`, { wanted })).recordset || [];
+            if (!rows.some(row => row.object_id)) return [];
+            const users = Object.values(index.objects).filter(object => (object.dependencies || []).some(dep => lower(dep) === wanted))
+                .map(object => ({ referencing_object: object.qualifiedName, referencing_object_type: this._getTypeFromCode(object.type), dependency_type: 'REFERENCE', operations: ['NEXT VALUE'] }));
+            return [...users, ...rows.filter(row => row.table_name).map(row => ({ referencing_object: row.table_name, referencing_object_type: 'Table', dependency_type: 'REFERENCE', operations: ['DEFAULT'], via_default: row.default_name }))];
+        } catch {
+            return [];
+        }
+    }
+
+    // The triggers of the database (ON DATABASE) that read or write the table.
+    async _addDdlTriggers(database, objectData, referencedBy) {
+        const self = String(objectData.qualifiedName || '').replace(/[\[\]]/g, '').toLowerCase();
+        for (const { name, entry } of await readDdlTriggers(this._connectionManager, database)) {
+            const ops = [self, self.startsWith('dbo.') ? self.slice(4) : null].flatMap(key => (key && entry.ops[key]) || []);
+            if (ops.length === 0 && !entry.dependencies.some(dep => dep.toLowerCase() === self)) continue;
+            referencedBy.push({ referencing_object: name, referencing_object_type: 'DDL trigger', dependency_type: 'REFERENCE', ddl: true, ...(ops.length ? { operations: [...new Set(ops)] } : {}) });
+        }
+    }
+
+    // What Service Broker links, and the server does not say: who sends a message to a queue, and
+    // the procedure that queue starts.
+    async _addMessages(database, index, objectData, dependsOn, referencedBy) {
+        const broker = await readBroker(this._connectionManager, database);
+        const lower = name => String(name || '').replace(/[\[\]]/g, '').toLowerCase();
+        for (const item of dependsOn) if (item.referenced_object_type === 'Object' && broker.queues.has(lower(item.referenced_object))) item.referenced_object_type = 'Queue';
+        const self = lower(objectData.qualifiedName);
+        const byName = new Map(Object.entries(index.objects).map(([key, value]) => [key.toLowerCase(), value]));
+        for (const route of broker.routes[self] || []) {
+            const entry = (name, type, operation, more) => {
+                const parsed = DependencyService.parseDependencyName(name);
+                return {
+                    referenced_object: name, referenced_object_type: type, dependency_type: 'REFERENCE', operations: [operation],
+                    is_selected: 0, is_updated: 0, is_insert_all: 0, is_delete: 0, is_external: false, external_database: null,
+                    schema_name: parsed.schema || 'dbo', object_name: parsed.object, ...more
+                };
+            };
+            dependsOn.push(entry(route.queue, 'Queue', 'SEND'));
+            if (!route.procedure) continue;
+            const known = byName.get(lower(route.procedure));
+            dependsOn.push(entry(known ? known.qualifiedName : route.procedure, this._getTypeFromCode(known && known.type), 'ACTIVATES', { via_queue: route.queue }));
+        }
+        for (const [module, routes] of Object.entries(broker.routes)) {
+            const route = routes.find(item => lower(item.procedure) === self);
+            const sender = route && byName.get(module);
+            if (sender) referencedBy.push({ referencing_object: sender.name, referencing_object_type: this._getTypeFromCode(sender.type), dependency_type: 'REFERENCE', operations: ['SEND'], via_queue: route.queue });
+        }
+    }
+
+    // The object a dependency stands for when it is a synonym, else null.
+    _behindSynonym(dep, synonyms, database) {
+        if (synonyms.size === 0) return null;
+        const clean = String(dep || '').replace(/[\[\]]/g, '');
+        return synonyms.get(DependencyService._withoutDatabasePrefix(clean, database).toLowerCase()) || null;
+    }
+
+    // What a module does to a table when its code cannot be read: the server only knows the writes.
+    static _operationsFromServer(object, names) {
+        const writes = new Set(object.unreadable ? object.tableWrites || [] : []);
+        return [names.some(name => writes.has(name.replace(/[\[\]]/g, '').toLowerCase())) ? 'WRITE' : 'REFERENCE'];
     }
 
     // The objects of the database whose references the server could not
@@ -679,6 +788,8 @@ class DependencyService {
             if (!index || !index.objects) return { name: objectName, dependencies: [] };
 
             const visited = new Set();
+            const synonyms = await this._synonyms(database);
+            const broker = await readBroker(this._connectionManager, database);
 
             // The index is keyed by the canonical name ('dbo.Orders'), but the
             // names the server reports are the ones the source wrote
@@ -719,7 +830,9 @@ class DependencyService {
                 const name = key && key.toLowerCase() === objName.replace(/[\[\]]/g, '').toLowerCase() ? key : objName;
                 if (!data?.dependencies) { visited.delete(objName); return { name, dependencies: [], external }; }
 
-                const children = data.dependencies.map(dep => buildTree(dep, level + 1));
+                const children = data.dependencies.map(dep => buildTree(this._behindSynonym(dep, synonyms, database) || dep, level + 1));
+                // The procedure that a message starts, through its queue.
+                for (const route of broker.routes[String(key).toLowerCase()] || []) if (route.procedure) children.push(buildTree(route.procedure, level + 1));
                 visited.delete(objName);
                 return { name, dependencies: children, external };
             };

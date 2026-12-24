@@ -27,6 +27,8 @@ function makeMockCm(depsByObject, options = {}) {
 		calls: () => calls,
 		getServerName: () => 'testserver',
 		executeQueryInDatabase: async (database, query, params) => {
+			// What a module without a readable code does to the tables: a question of its own.
+			if (query.includes('access_table')) return { recordset: [] };
 			calls++;
 			const objectName = params.objectName;
 			// The DMV call and the read of the definition that follows it when

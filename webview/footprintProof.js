@@ -183,6 +183,8 @@ class FootprintProof {
             if (found) found.taken = true;
             // A function is replaced by what it reads in the plan: its absence says nothing.
             if (table.kind === 'function') return { name, status: found ? 'confirmed' : 'unknown', predicted: table.access, seen: found || null };
+            // The message leaves with the transaction, which is rolled back: nobody receives it.
+            if (!found && table.viaTriggerFrom && table.viaTriggerFrom.queue) return { name, status: 'unknown', predicted: table.access, seen: null };
             if (!found) return { name, status: 'unseen', predicted: table.access, seen: null };
             const written = found.writes > 0 || found.truncated;
             const status = written ? (table.access === 'read' ? 'surprise' : 'confirmed') : found.unnamed ? 'server' : table.access === 'write' ? 'unseen' : 'confirmed';

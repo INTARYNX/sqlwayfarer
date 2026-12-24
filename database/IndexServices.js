@@ -2,6 +2,8 @@
 
 const fs = require('fs').promises;
 const debug = require('./debugLog');
+const { synonymsOrNone } = require('./synonyms');
+const { readDdlTriggers } = require('./ddlTriggers');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
@@ -18,18 +20,23 @@ const { stripCommentsAndStrings } = require('./QueryRiskAnalyzer');
 // literal in EXEC are analyzed, 12 = tableWriteConditional: the tables written only in a CATCH
 // or in a branch picked by UPDATE() / inserted / deleted, and the statements held by a variable
 // that is given a literal once, 13 = unresolvedRefs: the references the server could not
-// bind, told apart from the dependencies).
+// bind, told apart from the dependencies, 14 = `unreadable` for the encrypted modules, `conditionalCalls`, `dynamicUnread`, a CTE that
+// ends with its statement, and the columns written by a method: .modify(), .WRITE()).
 // Bumping it invalidates every cached index on every user's machine, so it
 // is only for a change the next versions CANNOT read: a field that is
 // simply absent is read as empty, and does not need a new format.
-const INDEX_FORMAT_VERSION = 13;
+const INDEX_FORMAT_VERSION = 14;
 
 // The formats this version can READ. A format is added here when the entries
 // it writes stay readable by the next ones - a field that is simply absent
 // is read as empty. Throwing a cached index away forces every user to
 // rebuild it, on every database, for nothing: a format that only adds a
 // field does not need that.
-const SUPPORTED_INDEX_VERSIONS = [13, 12];
+const SUPPORTED_INDEX_VERSIONS = [14, 13, 12];
+
+// Before this one, the code of some modules was not read well enough: the index is still used, and
+// the next update analyzes its modules again.
+const LAST_ANALYSIS_VERSION = 14;
 
 // Counts the temporary files written in this process, so that two writes
 // that run at the same time - two builds of the same database, or a build
@@ -210,13 +217,15 @@ class IndexService {
         let changes = null;
         try {
             const live = await this._getLiveObjects(database);
-            stale = index.schemaChecksum !== this._checksumFromObjects(live);
+            const outdated = IndexService._analyzedBefore(index);
+            const anyOutdated = Object.values(index.objects || {}).some(outdated);
+            stale = anyOutdated || index.schemaChecksum !== this._checksumFromObjects(live);
             if (stale) {
                 // The date is the first control (free). It moves for reasons that leave the
                 // text alone, so a module whose date moved is confirmed by its text.
                 const confirmed = await this._confirmUnchanged(database, index.objects || {}, live);
-                stale = this._hasChanges(index.objects || {}, live, confirmed);
-                if (stale) changes = this.diffAgainstSchema(index.objects || {}, live, confirmed);
+                stale = anyOutdated || this._hasChanges(index.objects || {}, live, confirmed);
+                if (stale) changes = this.diffAgainstSchema(index.objects || {}, live, confirmed, outdated);
             }
         } catch (error) {
             console.warn('Could not compare the index with the schema:', error.message);
@@ -234,7 +243,7 @@ class IndexService {
     // with the live objects (the same rule _updateIndexIncrementally applies):
     // { modified: [qualifiedName], added: [...], removed: [...] }, sorted.
     // An entry whose last analysis was incomplete counts as modified.
-    diffAgainstSchema(cachedObjects, liveObjects, confirmed = new Set()) {
+    diffAgainstSchema(cachedObjects, liveObjects, confirmed = new Set(), outdated = () => false) {
         const modified = [];
         const added = [];
         const seen = new Set();
@@ -247,7 +256,7 @@ class IndexService {
             const cached = cachedObjects[key];
             if (!cached) added.push(key);
             else if ((cached.checksum !== this._entryChecksum(obj) && !confirmed.has(key))
-                || cached.dependenciesIncomplete
+                || cached.dependenciesIncomplete || outdated(cached)
                 || this._hasResolvableRef(cached, exists)) modified.push(key);
         }
         const removed = Object.keys(cachedObjects).filter(key => !seen.has(key));
@@ -408,7 +417,7 @@ class IndexService {
             ? await this._loadIndex(indexFile, { database, server: build.server })
             : (this._memoryIndexes.get(this._buildKey(build.server, database)) || null);
 
-        if (!index || index.schemaChecksum !== liveChecksum) {
+        if (!index || index.schemaChecksum !== liveChecksum || index.formatVersion < LAST_ANALYSIS_VERSION) {
             // With a cached index, only re-analyze objects whose modify_date changed
             // (plus additions/removals) instead of rebuilding everything.
             const stats = new IndexBuildStats(index ? 'incremental' : 'full', IndexService.CONCURRENT_BATCH_SIZE);
@@ -665,7 +674,7 @@ class IndexService {
         const parseErrors = {};
         const nameMap = this._buildNameMap(objects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects), server);
+        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, unreadableKeys, definitionHashes } = await this._analyzeDependencies(database, objects, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(objects), server);
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(index.objects, dependencies);
         this._attachColumnRefs(index.objects, columnRefs);
@@ -674,6 +683,7 @@ class IndexService {
         this._attachPossibleRefs(index.objects, possibleRefs);
         this._attachUnresolvedRefs(index.objects, unresolvedRefs);
         this._attachDefinitionHashes(index.objects, definitionHashes);
+        for (const key of unreadableKeys) if (index.objects[key]) index.objects[key].unreadable = true;
         this._markIncompleteDependencies(index.objects, failedKeys);
         this._markApproximateDependencies(index.objects, approximateKeys);
 
@@ -693,6 +703,7 @@ class IndexService {
         // The objects that exist now: a reference the server could not bind
         // may have become bindable since the last build.
         const exists = this._liveNameLookup(liveObjects);
+        const outdated = IndexService._analyzedBefore(cachedIndex);
 
         for (const obj of liveObjects) {
             const key = this._removeBrackets(obj.qualified_name);
@@ -709,10 +720,10 @@ class IndexService {
             // The same goes for a reference the server could not bind to an
             // object of THIS database: the missing table may have been
             // created since, and the module itself did not change at all.
-            if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete
+            if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete && !outdated(cached)
                 && !this._hasResolvableRef(cached, exists)) {
                 objects[key] = cached;
-            } else if (confirmed.has(key)) {
+            } else if (confirmed.has(key) && !outdated(cached)) {
                 // The date moved, the text did not: nothing to analyze again.
                 objects[key] = { ...cached, checksum, modifyDate: obj.modify_date, createDate: obj.create_date };
             } else {
@@ -732,7 +743,7 @@ class IndexService {
         // Name map spans ALL live objects so mentions of unchanged tables are caught.
         const nameMap = this._buildNameMap(liveObjects);
         const analysisStart = IndexBuildStats.now();
-        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects), server);
+        const { dependencies, failedKeys, approximateKeys, unresolvedRefs, unreadableKeys, definitionHashes } = await this._analyzeDependencies(database, changed, columnRefs, nameMap, possibleRefs, tableWrites, parseErrors, stats, this._buildCatalog(liveObjects), server);
         if (stats) stats.phase('analysisMs', IndexBuildStats.now() - analysisStart);
         this._attachDependencies(objects, dependencies);
         this._attachColumnRefs(objects, columnRefs);
@@ -741,6 +752,7 @@ class IndexService {
         this._attachPossibleRefs(objects, possibleRefs);
         this._attachUnresolvedRefs(objects, unresolvedRefs);
         this._attachDefinitionHashes(objects, definitionHashes);
+        for (const key of unreadableKeys) if (objects[key]) objects[key].unreadable = true;
         this._markIncompleteDependencies(objects, failedKeys);
         this._markApproximateDependencies(objects, approximateKeys);
 
@@ -777,8 +789,11 @@ class IndexService {
             indexObjects[key].tableWrites = writes.tables;
             // What is done to each table (insert, update, delete): a trigger fires on one kind.
             indexObjects[key].tableWriteOps = writes.ops;
-            // The tables it writes only on some executions (CATCH, a branch picked by UPDATE()).
+            // The tables it writes only on some executions (CATCH, a loop, one branch of an IF).
             indexObjects[key].tableWriteConditional = writes.conditional;
+            // The procedures it calls only on some executions, and whether it runs a text nobody can read here.
+            if (writes.calls && writes.calls.length > 0) indexObjects[key].conditionalCalls = writes.calls;
+            if (writes.dynamicUnread) indexObjects[key].dynamicUnread = true;
         }
     }
 
@@ -826,6 +841,39 @@ class IndexService {
             if (key) names.add(key);
         }
         return name => names.has(String(name).replace(/[\[\]]/g, '').toLowerCase());
+    }
+
+    // What a module whose code cannot be read does to the tables, as far as the server says:
+    // { writes: ['dbo.t'], columns: { 'dbo.t': { col: { write, confident } } }, unsure: ['dbo.T'] }.
+    // `unsure`: named by the module, neither read nor written as far as the server knows (TRUNCATE).
+    async _accessesFromServer(database, qualifiedName) {
+        const seen = { writes: [], columns: {}, unsure: [] };
+        try {
+            const result = await this._connectionManager.executeQueryInDatabase(database, `
+                SELECT ISNULL(r.referenced_database_name + '.', '') + ISNULL(r.referenced_schema_name, 'dbo') + '.' + r.referenced_entity_name AS access_table,
+                       r.referenced_minor_name AS access_column, r.is_updated, r.is_selected, r.is_select_all, RTRIM(o.type) AS access_type
+                FROM sys.dm_sql_referenced_entities(@objectName, N'OBJECT') r
+                LEFT JOIN sys.objects o ON o.object_id = r.referenced_id AND r.referenced_database_name IS NULL
+                WHERE r.referenced_class = 1`, { objectName: qualifiedName });
+            for (const row of result.recordset || []) {
+                if (!row.access_table) continue;
+                const name = this._removeBrackets(row.access_table);
+                const key = name.toLowerCase();
+                if (row.access_column) {
+                    (seen.columns[key] = seen.columns[key] || {})[String(row.access_column).toLowerCase()] = { write: !!row.is_updated, confident: true };
+                } else if (row.is_updated) seen.writes.push(key);
+                else if (row.access_type === 'U' && !row.is_selected && !row.is_select_all) seen.unsure.push(name);
+            }
+        } catch (error) {
+            console.warn(`[IndexService] Could not read what ${qualifiedName} does to the tables:`, error.message);
+        }
+        return seen;
+    }
+
+    // Whether an entry comes from an older analysis of the code: a table has none.
+    static _analyzedBefore(index) {
+        if (!index || !(index.formatVersion < LAST_ANALYSIS_VERSION)) return () => false;
+        return entry => !!entry && entry.type !== 'U';
     }
 
     // The hash of the text of a module, kept to tell a real change from a date
@@ -887,6 +935,7 @@ class IndexService {
         // The references the server could not resolve, per object.
         const unresolvedByKey = {};
         const definitionHashes = {};
+        const unreadableKeys = new Set();
         const total = objects.length;
         this._reportProgress(database, 0, total, 'Analyzing dependencies...', server);
 
@@ -900,7 +949,8 @@ class IndexService {
                 batch.map(obj => this._analyzeOneObject(database, obj, columnRefsOut, nameMap, possibleRefsOut, tableWritesOut, parseErrorsOut, stats, catalog))
             );
             batch.forEach((obj, idx) => {
-                const { dependencies: objDependencies, depsFailed, depsApproximate, unresolvedRefs, definitionHash } = batchResults[idx];
+                const { dependencies: objDependencies, depsFailed, depsApproximate, unresolvedRefs, unreadable, definitionHash } = batchResults[idx];
+                if (unreadable) unreadableKeys.add(this._removeBrackets(obj.qualified_name));
                 dependencies.push(...objDependencies);
                 if (definitionHash) definitionHashes[this._removeBrackets(obj.qualified_name)] = definitionHash;
                 const key = this._removeBrackets(obj.qualified_name);
@@ -919,7 +969,7 @@ class IndexService {
             this._reportProgress(database, i + batch.length, total, `${last.schema_name}.${last.name}`, server);
         }
 
-        return { dependencies, failedKeys, approximateKeys, unresolvedRefs: unresolvedByKey, definitionHashes };
+        return { dependencies, failedKeys, approximateKeys, unresolvedRefs: unresolvedByKey, unreadableKeys, definitionHashes };
     }
 
     // The name of a referenced object, the way the index stores it: 'schema.name',
@@ -1128,6 +1178,16 @@ class IndexService {
             }
         }
 
+        // The code cannot be read: encrypted, or this account may not. The server still says which
+        // tables the module writes, and an entry that says nothing would read as "it writes nothing".
+        const unreadable = wantsDefinition && !definition;
+        if (unreadable && dmvRows) {
+            const seen = await this._accessesFromServer(database, qualifiedName);
+            if (Object.keys(seen.columns).length > 0) columnRefsOut[cleanQN] = seen.columns;
+            if (seen.writes.length > 0 && tableWritesOut) tableWritesOut[cleanQN] = { tables: seen.writes, ops: {}, conditional: [] };
+            if (seen.unsure.length > 0 && possibleRefsOut) possibleRefsOut[cleanQN] = seen.unsure;
+        }
+
         let analysis = null;
         if (wantsDefinition && definition) {
             measured.definitionChars = definition.length;
@@ -1154,7 +1214,10 @@ class IndexService {
                 // The table-level writes travel with the column lineage: a
                 // DELETE or an INSERT without a column list writes a table
                 // without writing any named column.
-                if (writes.length > 0 && tableWritesOut) tableWritesOut[cleanQN] = { tables: writes, ops: analysis.writeOps || {}, conditional: analysis.conditionalWrites || [] };
+                const calls = analysis.conditionalCalls || [];
+                if ((writes.length > 0 || calls.length > 0 || analysis.dynamicUnread) && tableWritesOut) {
+                    tableWritesOut[cleanQN] = { tables: writes, ops: analysis.writeOps || {}, conditional: analysis.conditionalWrites || [], calls, dynamicUnread: analysis.dynamicUnread };
+                }
                 // The syntax errors make the analysis partial: the tree was
                 // still walked, but not everything in it could be understood.
                 if (errors.length > 0 && parseErrorsOut) parseErrorsOut[cleanQN] = errors;
@@ -1250,7 +1313,7 @@ class IndexService {
         }
 
         if (stats) stats.recordObject(measured);
-        return { dependencies, depsFailed, depsApproximate, unresolvedRefs, definitionHash: wantsDefinition && definition ? IndexService._hash(definition) : null };
+        return { dependencies, depsFailed, depsApproximate, unresolvedRefs, unreadable, definitionHash: wantsDefinition && definition ? IndexService._hash(definition) : null };
     }
 
     /**
@@ -1265,15 +1328,19 @@ class IndexService {
         const target = IndexService._localName(clean, database);
         const bare = target.split('.').pop();
 
+        const synonyms = await synonymsOrNone(this._connectionManager, database);
         const usage = {};
-        for (const obj of Object.values(index.objects || {})) {
+        // The triggers of the database (ON DATABASE) are not objects of a schema, nor of the index.
+        const ddlTriggers = (await readDdlTriggers(this._connectionManager, database)).map(trigger => ({ ...trigger.entry, ddl: true }));
+        for (const obj of [...Object.values(index.objects || {}), ...ddlTriggers]) {
             if (!obj.columnRefs) continue;
             for (const [refTable, cols] of Object.entries(obj.columnRefs)) {
                 // Qualified refs must match exactly; bare refs (implicit schema
                 // in the source SQL) match on the last segment, same tradeoff
                 // as the operations lookup in DependencyService. A ref that
                 // names its database ('MyDb.dbo.Orders') is the local table.
-                const ref = IndexService._localName(String(refTable).toLowerCase(), database);
+                const written = IndexService._localName(String(refTable).toLowerCase(), database);
+                const ref = (synonyms.get(written) || written).toLowerCase();
                 const matches = ref === target || (!ref.includes('.') && ref === bare);
                 if (!matches) continue;
                 for (const [column, info] of Object.entries(cols)) {
@@ -1282,7 +1349,8 @@ class IndexService {
                         object: obj.qualifiedName,
                         type: obj.type,
                         write: !!info.write,
-                        confident: !!info.confident
+                        confident: !!info.confident,
+                        ...(obj.ddl ? { ddl: true } : {})
                     });
                 }
             }

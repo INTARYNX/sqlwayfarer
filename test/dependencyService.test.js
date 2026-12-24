@@ -438,8 +438,8 @@ suite('DependencyService.getDependencies: the operations of the referencing obje
 	test('the definitions of the referencing objects are read in one query', async () => {
 		let queries = 0;
 		const service = makeService({ 11: 'SELECT * FROM dbo.Orders' }, {}, (database, query) => {
-			queries++;
-			assert.ok(query.includes('sys.sql_modules'));
+			// The synonyms, Service Broker and the DDL triggers have their own reads.
+			if (query.includes('sys.sql_modules')) queries++;
 		});
 
 		await service.getDependencies('MyDb', 'dbo.Orders');
@@ -455,7 +455,7 @@ suite('DependencyService.getDependencies: the operations of the referencing obje
 			analyzeOperations: async () => []
 		});
 		service.setConnectionManager({
-			executeQueryInDatabase: async () => { queries++; return { recordset: [] }; }
+			executeQueryInDatabase: async (database, query) => { if (query.includes('sys.sql_modules')) queries++; return { recordset: [] }; }
 		});
 		service.setSqlParsingEnabled(false);
 

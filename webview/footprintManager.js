@@ -595,11 +595,19 @@ class FootprintManager {
         const targetId = `obj::${fp.target.qualifiedName}`;
         const elements = [{ data: { id: targetId, label: fp.target.qualifiedName, qname: fp.target.qualifiedName, kind: 'target' } }];
 
-        const counts = { write: 0, read: 0, trigger: 0, possible: 0, conditional: 0 };
+        const counts = { write: 0, read: 0, trigger: 0, queue: 0, cascade: 0, history: 0, check: 0, possible: 0, conditional: 0 };
+        // A message sent through Service Broker: the queue stands between the object and what the
+        // procedure it starts writes.
+        for (const message of fp.messages || []) {
+            const id = `tbl::${message.queue}`;
+            elements.push({ data: { id, label: `✉ ${message.queue}${message.procedure ? '' : '\n(starts nothing)'}`, qname: message.queue, kind: 'queue', objKind: 'queue', conditional: !message.sure } });
+            elements.push({ data: { id: `msg::${message.queue}`, source: message.from && fp.tables.some(t => t.qualifiedName === message.from) ? `tbl::${message.from}` : targetId, target: id, edge: 'message', label: 'SEND' } });
+        }
+        const onGraph = new Set([...fp.tables.map(t => t.qualifiedName), ...(fp.messages || []).map(message => message.queue)]);
         for (const t of fp.tables) {
             let kind;
             if (t.access === 'possible') { kind = 'possible'; counts.possible++; }
-            else if (t.viaTriggerOnly) { kind = 'trigger'; counts.trigger++; }
+            else if (t.viaTriggerOnly) { kind = 'trigger'; counts[FootprintManager._reachedBy(t.viaTriggerFrom)]++; }
             else if (t.access === 'write') { kind = 'write'; counts.write++; }
             else { kind = 'read'; counts.read++; }
             if (t.conditional) counts.conditional++;
@@ -612,12 +620,17 @@ class FootprintManager {
                 // from the analyzed object) so the graph shows *why* this table is
                 // here, labelled with the trigger itself instead of leaving it
                 // floating with no visible cause.
-                const from = t.viaTriggerFrom ? `tbl::${t.viaTriggerFrom.table}` : targetId;
+                // Not every cause is on the graph: a view behind its INSTEAD OF trigger, the database itself.
+                const from = t.viaTriggerFrom && onGraph.has(t.viaTriggerFrom.table) ? `tbl::${t.viaTriggerFrom.table}` : targetId;
                 const label = t.viaTriggerFrom ? FootprintManager._shortName(t.viaTriggerFrom.trigger) : '';
                 elements.push({ data: { id: `acc::${t.qualifiedName}`, source: from, target: `tbl::${t.qualifiedName}`, edge: 'access-trigger', label } });
             } else {
                 elements.push({ data: { id: `acc::${t.qualifiedName}`, source: targetId, target: `tbl::${t.qualifiedName}`,
                     edge: t.access === 'write' ? 'access-write' : 'access-read' } });
+                const also = t.alsoVia;
+                if (also && also.table !== t.qualifiedName && onGraph.has(also.table)) {
+                    elements.push({ data: { id: `also::${t.qualifiedName}`, source: `tbl::${also.table}`, target: `tbl::${t.qualifiedName}`, edge: 'access-trigger', label: FootprintManager._shortName(also.trigger) } });
+                }
             }
         }
         for (const rel of fp.relationships || []) {
@@ -626,6 +639,9 @@ class FootprintManager {
         }
 
         if (this._cy) { this._cy.destroy(); this._cy = null; }
+        const queueLegend = document.getElementById('fpLegendQueue');
+        if (queueLegend) queueLegend.hidden = !(fp.messages && fp.messages.length);
+
         this._cy = window.cytoscape({
             container: this.graphEl, elements, wheelSensitivity: 1, minZoom: 0.2, maxZoom: 3,
             boxSelectionEnabled: true,
@@ -682,16 +698,26 @@ class FootprintManager {
         }
     }
 
+    // Why the server touches a table the code does not name.
+    static _reachedBy(cause) {
+        return ['queue', 'cascade', 'history', 'check'].find(kind => cause && cause[kind]) || 'trigger';
+    }
+
     _renderMeta(fp, counts) {
         const parts = [
             `${counts.write} written`, `${counts.read} read`, `${counts.trigger} via trigger`,
             `${counts.possible} possible`, `${(fp.triggersFired || []).length} triggers fired`
         ];
+        if (fp.messages && fp.messages.length) parts.push(`${counts.queue} via ${fp.messages.length} queue${fp.messages.length > 1 ? 's' : ''}, later`);
+        if (counts.cascade) parts.push(`${counts.cascade} by the cascade of a foreign key`);
+        if (counts.history) parts.push(`${counts.history} history`);
+        if (counts.check) parts.push(`${counts.check} by a constraint or a security policy`);
         if (counts.conditional) parts.push(`${counts.conditional} not on every run (dotted)`);
         if (fp.unresolved && fp.unresolved.length) parts.push(`${fp.unresolved.length} unresolved refs`);
         if (fp.missingIndexes && fp.missingIndexes.length) parts.push(`${fp.missingIndexes.length} database${fp.missingIndexes.length > 1 ? 's' : ''} not indexed`);
         if (fp.truncatedDatabases && fp.truncatedDatabases.length) parts.push(`${fp.truncatedDatabases.length} database${fp.truncatedDatabases.length > 1 ? 's' : ''} not followed`);
         if (fp.parseIssues && fp.parseIssues.length) parts.push(`${fp.parseIssues.length} partially parsed`);
+        if (fp.unreadable && fp.unreadable.length) parts.push(`${fp.unreadable.length} unreadable`);
         if (fp.truncated) parts.push('depth-limited');
 
         this.metaEl.innerHTML = '';
@@ -732,6 +758,24 @@ class FootprintManager {
                 actions.appendChild(button);
             }
             this.metaEl.appendChild(actions);
+        }
+
+        // An encrypted module: what it does was never read.
+        if (fp.unreadable && fp.unreadable.length) {
+            const warning = document.createElement('div');
+            warning.className = 'footprint-warning';
+            warning.textContent = `The code of ${fp.unreadable.join(', ')} cannot be read (encrypted, or VIEW DEFINITION is missing). `
+                + 'Its tables come from the server, which does not see dynamic SQL and does not say what a TRUNCATE does: it may write more than what is shown.';
+            this.metaEl.appendChild(warning);
+        }
+
+        // A statement built at run time, from what the code does not say.
+        if (fp.dynamic && fp.dynamic.length) {
+            const warning = document.createElement('div');
+            warning.className = 'footprint-warning';
+            warning.textContent = `${fp.dynamic.join(', ')} ${fp.dynamic.length > 1 ? 'run' : 'runs'} SQL built at run time, from values the code does not give: `
+                + 'it may touch tables that are not shown. A run in the Proof tab tells which.';
+            this.metaEl.appendChild(warning);
         }
 
         // An object whose definition did not parse cleanly was analyzed
@@ -1446,9 +1490,10 @@ class FootprintManager {
         // the Explorer has to open it in its own database.
         const database = node.data('database') || null;
         const items = [
-            { label: 'Zoom to this table', onClick: () => cy.animate({ fit: { eles: node, padding: 80 } }, { duration: 250 }) },
-            { label: 'Reveal in Explorer', onClick: () => this._revealTable(qname, database) }
+            { label: node.data('objKind') === 'queue' ? 'Zoom to this queue' : 'Zoom to this table', onClick: () => cy.animate({ fit: { eles: node, padding: 80 } }, { duration: 250 }) }
         ];
+        // The Explorer does not list the queues.
+        if (node.data('objKind') !== 'queue') items.push({ label: 'Reveal in Explorer', onClick: () => this._revealTable(qname, database) });
         if (cy === this._schemaCy) {
             items.push({ label: 'Add adjacent tables (+1 level)', separatorBefore: true, onClick: () => this._expandOneTable(qname) });
         }
@@ -2004,6 +2049,7 @@ class FootprintManager {
             // A table-valued function: it is read like a table, but it is one -
             // it is drawn apart, so it is never mistaken for a table.
             { selector: 'node[objKind = "function"]', style: { ...node('#7d3c98'), 'border-width': 2, 'border-style': 'dashed', 'border-color': '#c39bd3' } },
+            { selector: 'node[kind = "queue"]', style: { ...node('#1f7a6d'), 'shape': 'cut-rectangle' } },
             // A table of another database: it is reached through the index of
             // that database, and drawn apart, so it is never mistaken for a
             // table of the database being analyzed.
@@ -2019,6 +2065,7 @@ class FootprintManager {
             { selector: 'edge[edge = "fk"]', style: { 'line-color': '#8892a0', 'target-arrow-color': '#8892a0' } },
             { selector: 'edge[edge = "access-write"]', style: { 'line-color': '#c0392b', 'target-arrow-color': '#c0392b', 'width': 2 } },
             { selector: 'edge[edge = "access-read"]', style: { 'line-color': '#6b7684', 'target-arrow-color': '#6b7684', 'line-style': 'dashed' } },
+            { selector: 'edge[edge = "message"]', style: { 'line-color': '#2fa08f', 'target-arrow-color': '#2fa08f', 'line-style': 'dashed', 'label': 'data(label)', 'font-size': 9, 'color': '#2fa08f', 'text-rotation': 'autorotate', 'text-margin-y': -8 } },
             { selector: 'edge[edge = "access-possible"]', style: { 'line-color': '#8892a0', 'line-style': 'dotted', 'target-arrow-shape': 'none', 'opacity': 0.7 } },
             { selector: 'edge[edge = "access-trigger"]', style: {
                 'line-color': '#e8a33d', 'target-arrow-color': '#e8a33d', 'line-style': 'dashed', 'width': 2,
