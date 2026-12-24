@@ -25,6 +25,9 @@ tsconfig.json
 vsc-extension-quickstart.md
 scripts/**
 
+# Left in dist/ by a development build
+dist/**/*.map
+
 # The sources of the editor bundle: only dist/webview/sqlEditor.js is loaded
 webview-build/**
 
