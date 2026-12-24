@@ -311,7 +311,7 @@ suite('e2e: the Compare tab', function () {
 
 			await post({ command: 'compareApplied', connection: 'Prod', database: 'Live', steps: 5, ran: 6, batches: 12, errors: [{ batch: 6, line: 40, message: 'ALTER TABLE only allows columns to be added that can contain nulls' }], stopped: false, durationMs: 2300, remaining: ['table:dbo.Customers'], remainingCount: 1, leftOut: 0 });
 			const failed = await p.textContent('#compareApplyResult');
-			check(failed.includes('stopped on an error (6 of 12 batches ran)') && failed.includes('Batch 6, line 40') && !failed.includes('Still different'), `${theme}: an error is shown with its batch and line (${failed.slice(0, 60)}…)`);
+			check(failed.includes('stopped on an error (batch 6 of 12)') && failed.includes('Batch 6, line 40') && !failed.includes('Still different'), `${theme}: an error is shown with its batch and line (${failed.slice(0, 60)}…)`);
 			check(!(await p.isDisabled('#compareApplyDatabase')) && await p.isDisabled('#compareApplyRunBtn'), `${theme}: and the dialog is free; Apply waits for a new look at the target`);
 
 			await post({ command: 'compareApplied', connection: 'Prod', database: 'Live', steps: 5, ran: 12, batches: 12, errors: [], stopped: false, durationMs: 2300, remaining: [], remainingCount: 0, leftOut: 0 });
