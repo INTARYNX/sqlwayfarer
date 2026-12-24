@@ -32,13 +32,12 @@ class JoinGraphVisitor {
         this._possibleSystemCalls = new Set();
         this._joins = [];
         this._seen = new Set();
-        this._ctes = new Set();
         this._tokens = null;
     }
 
     analyze(tree, tokens) {
         this._tokens = tokens;
-        this._walk(tree, [], this._ctes);
+        this._walk(tree, [], new Set());
         return this.getResult();
     }
 
@@ -69,6 +68,8 @@ class JoinGraphVisitor {
         if (node.ruleIndex === TSqlParser.RULE_execute_body) this._collectExecuted(node);
 
         if (this._isStatement(node.ruleIndex)) {
+            // A CTE lives for its statement only: the names start again.
+            if (scopes.length === 0) ctes = new Set();
             const scope = { aliases: new Map(), tables: new Set(), derived: new Map() };
             collectStatementScope(node, scope, ctes);
             collectDerivedSources(node, scope, ctes);

@@ -16,7 +16,8 @@ const { cleanTableKey, firstCtx, findFirstRule, findAllRule, DERIVED, collectSta
  * through the alias scopes; unqualified refs are attributed to the single
  * table in scope (confident) or to every table in scope (confident: false).
  * A CTE is only a name for the tables of its body: a write through it writes
- * them. Inside triggers the inserted/deleted pseudo-tables resolve to the
+ * them. It lives for its statement only: in the next one, the same name is a
+ * table again. Inside triggers the inserted/deleted pseudo-tables resolve to the
  * trigger's target.
  */
 class ColumnLineageVisitor extends TSqlParserVisitor {
@@ -35,8 +36,11 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this._variableKnown = new Map();
         this._variableValues = new Map();
         this._variableRuns = [];
-        this._maybe = 0; // > 0 while visiting code that runs only on some executions (CATCH, a branch chosen by UPDATE() or inserted/deleted)
-        this._sure = new Set(); // tables written at least once by code that always runs
+        this._dynamicUnread = false; // a statement is built at run time, and the code does not say which
+        this._calls = new Set(); // the procedures it calls
+        this._maybe = 0; // > 0 while visiting code that runs only on some executions (CATCH, WHILE)
+        this._branch = 0; // > 0 inside a branch of an IF
+        this._sure = new Set(); // tables written, and "exec <procedure>" called, at least once by code that always runs
     }
 
     getResult() {
@@ -75,23 +79,68 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this._variableKnown.set(name, (this._variableKnown.get(name) || 0) + 1);
     }
 
-    // EXEC(@s) / sp_executesql @s, where @s is declared and given a literal once,
-    // and appears nowhere else (not a parameter, not changed, not passed on): the
-    // statement is that literal. A variable that is built, appended to or received
-    // says nothing of what runs.
+    // The statements EXEC(...) and sp_executesql run, when the code alone says what they are.
     _resolveVariables() {
-        for (const { name, maybe } of this._variableRuns.splice(0)) {
-            const values = this._variableValues.get(name) || [];
-            if (values.length === 1 && this._variableTotal.get(name) === this._variableKnown.get(name)) {
-                this._literals.push({ text: values[0], maybe });
-            }
+        for (const { expression, maybe } of this._variableRuns.splice(0)) {
+            const text = this._fold(expression);
+            if (text === null) this._dynamicUnread = true;
+            else this._literals.push({ text, maybe });
         }
     }
 
-    // The text of a string literal alone ('...' or N'...'), or null.
-    static _loneLiteral(ctx) {
-        const match = ctx ? /^N?'((?:[^']|'')*)'$/i.exec(ctx.getText().trim()) : null;
-        return match ? match[1].replace(/''/g, "'") : null;
+    // The variables an expression reads: reading one does not change it.
+    _knowReads(expression) {
+        for (const [name] of ColumnLineageVisitor._withoutLiterals(expression).matchAll(/@[\w$#@]+/g)) this._knowVariable(name.toLowerCase());
+    }
+
+    static _withoutLiterals(expression) {
+        return String(expression).replace(/'(?:[^']|'')*'/g, "''");
+    }
+
+    // The value of an expression made of literals, QUOTENAME, CONCAT and variables that are given
+    // one value and appear nowhere they could take another (not a parameter, not passed on). Null
+    // for anything else: what is received or read from a table says nothing of what runs.
+    _fold(expression, open = new Set()) {
+        const tokens = String(expression).match(/N?'(?:[^']|'')*'|@[\w$#@]+|\w+|[^\w\s]/gi) || [];
+        let at = 0;
+        const sum = () => {
+            let text = term();
+            while (text !== null && tokens[at] === '+') { at++; const next = term(); text = next === null ? null : text + next; }
+            return text;
+        };
+        const list = () => {
+            if (tokens[at++] !== '(') return null;
+            const values = [];
+            do { const value = sum(); if (value === null) return null; values.push(value); } while (tokens[at] === ',' && ++at);
+            return tokens[at++] === ')' ? values : null;
+        };
+        const term = () => {
+            const token = tokens[at] || '';
+            if (/^N?'/i.test(token)) { at++; return token.replace(/^N/i, '').slice(1, -1).replace(/''/g, "'"); }
+            if (token[0] === '@') { at++; return this._valueOf(token.toLowerCase(), open); }
+            if (token === '(') { const values = list(); return values && values.length === 1 ? values[0] : null; }
+            if (/^(?:QUOTENAME|CONCAT)$/i.test(token)) {
+                at++;
+                const values = list();
+                if (!values) return null;
+                if (/^CONCAT$/i.test(token)) return values.join('');
+                return values.length === 1 ? `[${values[0].replace(/\]/g, ']]')}]` : null;
+            }
+            return null;
+        };
+        const text = sum();
+        return at === tokens.length ? text : null;
+    }
+
+    _valueOf(name, open) {
+        const values = this._variableValues.get(name) || [];
+        if (open.has(name) || values.length !== 1 || this._variableTotal.get(name) !== this._variableKnown.get(name)) return null;
+        return this._fold(values[0], new Set([...open, name]));
+    }
+
+    _giveValue(name, expression) {
+        this._variableValues.set(name, [...(this._variableValues.get(name) || []), expression]);
+        this._knowReads(expression);
     }
 
     // DECLARE @s nvarchar(max) = N'...' (or without a value).
@@ -100,12 +149,8 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         if (id) {
             const name = id.getText().toLowerCase();
             const expression = this._first(ctx.expression ? ctx.expression() : null);
-            const literal = ColumnLineageVisitor._loneLiteral(expression);
-            if (!expression) this._knowVariable(name);
-            else if (literal !== null) {
-                this._knowVariable(name);
-                this._variableValues.set(name, [...(this._variableValues.get(name) || []), literal]);
-            }
+            this._knowVariable(name);
+            if (expression) this._giveValue(name, expression.getText());
         }
         this.visitChildren(ctx);
     }
@@ -114,37 +159,32 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     visitSet_statement(ctx) {
         const id = ctx.LOCAL_ID ? ctx.LOCAL_ID() : null;
         const expression = this._first(ctx.expression ? ctx.expression() : null);
-        const literal = id && expression && ctx.EQUAL && ctx.EQUAL() && !(ctx.DOT && ctx.DOT()) ? ColumnLineageVisitor._loneLiteral(expression) : null;
-        if (literal !== null) {
+        if (id && expression && ctx.EQUAL && ctx.EQUAL() && !(ctx.DOT && ctx.DOT())) {
             const name = id.getText().toLowerCase();
             this._knowVariable(name);
-            this._variableValues.set(name, [...(this._variableValues.get(name) || []), literal]);
+            this._giveValue(name, expression.getText());
         }
         this.visitChildren(ctx);
     }
 
-    // The variable EXEC(@s) or sp_executesql @s runs, when that is all it does.
-    static _variableOf(body) {
-        const strings = [];
-        const collect = node => {
-            if (node.ruleIndex === TSqlParser.RULE_execute_var_string) strings.push(node.getText());
-            else for (let i = 0; i < node.getChildCount(); i++) collect(node.getChild(i));
+    // What EXEC(...) or sp_executesql runs, as it is written, or null when it is a plain call.
+    static _dynamicExpression(body) {
+        const texts = (rule, node = body, out = []) => {
+            if (node.ruleIndex === rule) out.push(node.getText());
+            else for (let i = 0; i < node.getChildCount(); i++) texts(rule, node.getChild(i), out);
+            return out;
         };
-        collect(body);
-        if (strings.length > 0) {
-            const alone = /^\((@\w+)\)(?:AS(?:LOGIN|USER)=.*)?$/i.exec(body.getText());
-            return alone ? alone[1].toLowerCase() : null;
+        if (texts(TSqlParser.RULE_execute_var_string).length > 0) {
+            const inside = /^\(([\s\S]*)\)(?:AS(?:LOGIN|USER)=.*)?$/i.exec(body.getText());
+            return inside ? inside[1] : body.getText();
         }
+        if (!/^(?:sys\.)?sp_executesql$/i.test(ColumnLineageVisitor._calledName(body))) return null;
+        return (texts(TSqlParser.RULE_execute_parameter)[0] || '').replace(/^@(?:stmt|statement)=/i, '');
+    }
+
+    static _calledName(body) {
         const nameCtx = firstCtx(body.func_proc_name_server_database_schema ? body.func_proc_name_server_database_schema() : null);
-        const name = nameCtx ? cleanTableKey(nameCtx.getText()) : '';
-        if (!/^(?:sys\.)?sp_executesql$/i.test(name)) return null;
-        const params = [];
-        const findParams = node => {
-            if (node.ruleIndex === TSqlParser.RULE_execute_parameter) params.push(node.getText());
-            else for (let i = 0; i < node.getChildCount(); i++) findParams(node.getChild(i));
-        };
-        findParams(body);
-        return params.length > 0 && /^@\w+$/.test(params[0]) ? params[0].toLowerCase() : null;
+        return nameCtx ? cleanTableKey(nameCtx.getText()) : '';
     }
 
     // What the statements of another analysis (a literal) did, as if they had
@@ -158,53 +198,24 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this._maybe++;
         for (const [table, ops] of other._writes.entries()) this._recordWrite(table, ...ops);
         this._maybe--;
+        for (const name of other._calls) this._calls.add(name);
+        if (other._dynamicUnread) this._dynamicUnread = true;
         if (always) for (const table of other._sure) this._sure.add(table);
     }
 
-    // EXEC('...') / EXEC sp_executesql N'...': the text of the literal, or null
-    // when the statement is built in a variable or by concatenation - nothing
-    // says what it holds then.
-    static _literalOf(body) {
-        const unquote = text => {
-            const match = /^N?'((?:[^']|'')*)'$/i.exec((text || '').trim());
-            return match ? match[1].replace(/''/g, "'") : null;
-        };
-        const strings = [];
-        const collect = node => {
-            if (node.ruleIndex === TSqlParser.RULE_execute_var_string) strings.push(node.getText());
-            for (let i = 0; i < node.getChildCount(); i++) collect(node.getChild(i));
-        };
-        collect(body);
-        // EXEC('...') holds one literal and nothing else: 'a' + @t is a text
-        // built at run time, whose first piece says nothing of what runs.
-        if (strings.length > 0) {
-            const alone = /^\((N?'(?:[^']|'')*')\)(?:AS(?:LOGIN|USER)=.*)?$/i.exec(body.getText());
-            return alone ? unquote(alone[1]) : null;
-        }
-        const nameCtx = firstCtx(body.func_proc_name_server_database_schema ? body.func_proc_name_server_database_schema() : null);
-        const name = nameCtx ? cleanTableKey(nameCtx.getText()) : '';
-        if (!/^(?:sys\.)?sp_executesql$/i.test(name)) return null;
-        const params = [];
-        const findParams = node => {
-            if (node.ruleIndex === TSqlParser.RULE_execute_parameter) params.push(node.getText());
-            else for (let i = 0; i < node.getChildCount(); i++) findParams(node.getChild(i));
-        };
-        findParams(body);
-        return params.length > 0 ? unquote(params[0]) : null;
-    }
-
-    visitExecute_statement(ctx) {
-        const body = this._first(ctx.execute_body ? ctx.execute_body() : null);
-        const literal = body ? ColumnLineageVisitor._literalOf(body) : null;
-        if (literal) this._literals.push({ text: literal, maybe: this._maybe > 0 });
-        else if (body) {
-            const name = ColumnLineageVisitor._variableOf(body);
+    visitExecute_body(ctx) {
+        const expression = ColumnLineageVisitor._dynamicExpression(ctx);
+        if (expression !== null) {
+            this._knowReads(expression);
+            this._variableRuns.push({ expression, maybe: this._maybe > 0 || this._branch > 0 });
+        } else {
+            const name = ColumnLineageVisitor._calledName(ctx);
             if (name) {
-                this._knowVariable(name);
-                this._variableRuns.push({ name, maybe: this._maybe > 0 });
+                this._calls.add(name);
+                if (this._maybe === 0) this._sure.add(`exec ${name}`);
             }
         }
-        this.visitChildren(ctx);
+        return this.visitChildren(ctx);
     }
 
     // Tables written by the definition, whatever the columns involved.
@@ -220,9 +231,18 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         return out;
     }
 
+    // The procedures called only by code that runs on some executions.
+    getConditionalCalls() {
+        return [...this._calls].filter(name => !this._sure.has(`exec ${name}`)).sort();
+    }
+
+    // True when a statement is built from what the code does not say. After getLiterals().
+    hasUnreadDynamic() {
+        return this._dynamicUnread;
+    }
+
     // The tables written only by code that runs on some executions: in a CATCH
-    // block, or in the branch of a trigger chosen by UPDATE(column) or by
-    // what inserted and deleted hold.
+    // block, in a loop, or in one branch of an IF.
     getConditionalWrites() {
         return this.getWrites().filter(table => !this._sure.has(table));
     }
@@ -279,18 +299,31 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         return null;
     }
 
-    // In a trigger, IF UPDATE(col) and a test on inserted / deleted pick the
-    // part that runs for this write: the branches are then conditional.
+    // A loop can run zero times.
+    visitWhile_statement(ctx) {
+        this._maybe++;
+        this.visitChildren(ctx);
+        this._maybe--;
+        return null;
+    }
+
+    // One branch runs, or none: only what both of them do is sure.
     visitIf_statement(ctx) {
-        const condition = this._first(ctx.search_condition ? ctx.search_condition() : null);
-        const picksByWrite = !!this._triggerTable && !!condition && /update\(|columns_updated\(|inserted|deleted/i.test(condition.getText());
+        const around = { maybe: this._maybe, sure: this._sure };
+        const branches = [];
         for (let i = 0; i < ctx.getChildCount(); i++) {
             const child = ctx.getChild(i);
-            const branch = picksByWrite && child.ruleIndex === TSqlParser.RULE_sql_clauses;
-            if (branch) this._maybe++;
+            if (child.ruleIndex !== TSqlParser.RULE_sql_clauses) { child.accept(this); continue; }
+            this._maybe = 0;
+            this._sure = new Set();
+            this._branch++;
             child.accept(this);
-            if (branch) this._maybe--;
+            this._branch--;
+            branches.push(this._sure);
+            this._maybe = around.maybe;
+            this._sure = around.sure;
         }
+        if (branches.length === 2 && this._maybe === 0) for (const done of branches[0]) if (branches[1].has(done)) this._sure.add(done);
         return null;
     }
 
@@ -322,16 +355,25 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         return derived ? (derived.get(name) || []) : [];
     }
 
-    // The tables a DML statement writes: the target itself, or - when the
-    // target is a CTE - the tables of the CTE body (a CTE is only a name
-    // for them).
-    _writeTargets(name) {
+    // The tables a DML statement writes: the target itself, or - when the target is a CTE or a
+    // derived table, which are only names - the tables behind it that hold the written columns.
+    // SQL Server writes one of them only; when nothing says which, all of them are kept.
+    _writeTargets(name, columns = []) {
         if (!name) return [];
         const text = this._clean(name);
-        if (this._ctes.has(text)) return this._cteTables(text);
-        const resolved = this._resolveQualifier(text);
-        if (!resolved || resolved === DERIVED) return [];
-        return [resolved];
+        const resolved = this._ctes.has(text) ? text : this._resolveQualifier(text);
+        const behind = this._scope && this._scope.writable.get(resolved === DERIVED ? text : resolved);
+        if (!behind) return !resolved || resolved === DERIVED ? [] : this._ctes.has(resolved) ? this._cteTables(resolved) : [resolved];
+        const holders = columns.map(column => behind.columns.get(column));
+        return holders.length > 0 && holders.every(Boolean) ? [...new Set(holders)] : behind.tables;
+    }
+
+    // The columns a SET list writes, without their qualifier.
+    _setColumns(ctx, rule) {
+        return this._findAll(ctx, rule).map(element => {
+            const written = element.udt_column_name || this._first(element.full_column_name ? element.full_column_name() : null);
+            return written ? this._clean(written.getText()).split('.').pop() : null;
+        }).filter(Boolean);
     }
 
     // Generic subtree walk used to pre-collect the scope of a statement
@@ -361,7 +403,8 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     _enterStatement(ctx, fn) {
         const isRoot = !this._scope;
         if (isRoot) {
-            this._scope = { aliases: new Map(), aliasScopes: [], tables: new Set(), derived: new Map(), writeTarget: null };
+            this._scope = { aliases: new Map(), aliasScopes: [], tables: new Set(), derived: new Map(), writable: new Map(), writeTargets: [] };
+            this._ctes = new Set();
             this._collectScope(ctx, this._scope);
             this._level = -1;
         }
@@ -369,17 +412,21 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         // n-th statement met is the n-th scope collected.
         this._level++;
         fn();
-        if (isRoot) this._scope = null;
+        if (isRoot) {
+            this._scope = null;
+            this._ctes = new Set();
+        }
     }
 
-    _recordColumnRef(fcnCtx, { write = false, defaultTable = null } = {}) {
+    // `defaultTables`: what an unqualified name belongs to, when it is known.
+    _recordColumnRef(fcnCtx, { write = false, defaultTables = [] } = {}) {
         const parts = this._clean(fcnCtx.getText()).split('.').filter(Boolean);
         const column = parts.pop();
         if (!column) return;
 
         if (parts.length === 0) {
-            if (defaultTable) {
-                this._record(defaultTable, column, { write, confident: true });
+            if (defaultTables.length > 0) {
+                for (const t of defaultTables) this._record(t, column, { write, confident: defaultTables.length === 1 });
                 return;
             }
             const tables = this._scope ? [...this._scope.tables].filter(t => t !== DERIVED && !this._ctes.has(t)) : [];
@@ -412,11 +459,21 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     // SET target: written column, attributed to the statement's write target
     // when unqualified. visitChildren re-records it as a read - harmless merge.
     visitUpdate_elem(ctx) {
+        this._recordMethodWrite(ctx);
         const target = this._first(ctx.full_column_name ? ctx.full_column_name() : null);
         if (target) {
-            this._recordColumnRef(target, { write: true, defaultTable: this._scope ? this._scope.writeTarget : null });
+            this._recordColumnRef(target, { write: true, defaultTables: this._scope ? this._scope.writeTargets : [] });
         }
         this.visitChildren(ctx);
+    }
+
+    // SET Payload.modify('...') on an xml column, SET Notes.WRITE(...) on a (max) one: the method
+    // writes the column, and the statement names no other.
+    _recordMethodWrite(ctx) {
+        if (!ctx.udt_column_name) return;
+        const column = this._clean(ctx.udt_column_name.getText());
+        const targets = this._scope ? this._scope.writeTargets : [];
+        for (const target of targets) this._record(target, column, { write: true, confident: targets.length === 1 });
     }
 
     visitUpdate_statement(ctx) {
@@ -427,8 +484,8 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
                 // A target that is a CTE writes the tables of its body.
                 // Also register the target as an in-scope table so unqualified
                 // WHERE columns of a FROM-less UPDATE are attributed to it.
-                const targets = this._writeTargets(ddl.getText());
-                this._scope.writeTarget = targets.length === 1 ? targets[0] : null;
+                const targets = this._writeTargets(ddl.getText(), this._setColumns(ctx, TSqlParser.RULE_update_elem));
+                this._scope.writeTargets = targets;
                 for (const target of targets) {
                     this._scope.tables.add(target);
                     this._recordWrite(target, 'update');
@@ -442,9 +499,10 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this._enterStatement(ctx, () => {
             const ddl = this._first(ctx.ddl_object ? ctx.ddl_object() : null);
             // A target that is a CTE writes the tables of its body.
-            const targets = this._writeTargets(ddl ? ddl.getText() : null);
+            const listed = this._first(ctx.insert_column_name_list ? ctx.insert_column_name_list() : null);
+            const targets = this._writeTargets(ddl ? ddl.getText() : null, listed ? listed.getText().split(',').map(column => this._clean(column).split('.').pop()) : []);
             if (targets.length > 0) {
-                this._scope.writeTarget = targets.length === 1 ? targets[0] : null;
+                this._scope.writeTargets = targets;
                 // The table is written even without a column list: the written
                 // columns are then unknown, but the write itself is certain.
                 for (const target of targets) this._recordWrite(target, 'insert');
@@ -514,14 +572,27 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this.visitChildren(ctx);
     }
 
+    // BULK INSERT fires no trigger, unless it is asked to.
+    visitBulk_insert_statement(ctx) {
+        const target = this._first(ctx.ddl_object ? ctx.ddl_object() : null);
+        if (target) this._recordWrite(this._clean(target.getText()), /FIRE_TRIGGERS/i.test(ctx.getText()) ? 'insert' : 'bulk');
+        this.visitChildren(ctx);
+    }
+
+    // ALTER TABLE a SWITCH TO b: the rows leave a table for the other, and no trigger fires.
+    visitAlter_table(ctx) {
+        if (ctx.SWITCH && ctx.SWITCH()) for (const table of ctx.table_name()) this._recordWrite(this._clean(table.getText()), 'switch');
+        this.visitChildren(ctx);
+    }
+
     visitMerge_statement(ctx) {
         this._enterStatement(ctx, () => {
             const ddl = this._first(ctx.ddl_object ? ctx.ddl_object() : null);
             // A target that is a CTE writes the tables of its body.
-            const targets = this._writeTargets(ddl ? ddl.getText() : null);
+            const targets = this._writeTargets(ddl ? ddl.getText() : null, this._setColumns(ctx, TSqlParser.RULE_update_elem_merge));
             const target = targets.length === 1 ? targets[0] : null;
             if (targets.length > 0) {
-                this._scope.writeTarget = target;
+                this._scope.writeTargets = targets;
                 // A MERGE always writes its target (insert, update or
                 // delete), even when the WHEN clauses name no column. The
                 // clauses say which of the three it does.
@@ -580,9 +651,10 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
 
     // WHEN MATCHED THEN UPDATE SET x = ...: same semantics as update_elem
     visitUpdate_elem_merge(ctx) {
+        this._recordMethodWrite(ctx);
         const target = this._first(ctx.full_column_name ? ctx.full_column_name() : null);
         if (target) {
-            this._recordColumnRef(target, { write: true, defaultTable: this._scope ? this._scope.writeTarget : null });
+            this._recordColumnRef(target, { write: true, defaultTables: this._scope ? this._scope.writeTargets : [] });
         }
         this.visitChildren(ctx);
     }

@@ -2,12 +2,15 @@
 
 // The DML operations (SELECT, INSERT, UPDATE, DELETE, MERGE) a definition does on each table.
 const TSqlParserVisitor = require('./generated/TSqlParserVisitor');
-const { extractFromFullObjectName, extractFromDdlObject, cleanTableKey, firstCtx, collectTableAliases } = require('./sqlParseHelpers');
+const { extractFromFullObjectName, extractFromDdlObject, cleanTableKey, firstCtx, collectTableAliases, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
 
 class OpsVisitor extends TSqlParserVisitor {
     constructor() {
         super();
         this._ops = new Map(); // tableName(lowercase) -> Set<operation>
+        this._ctes = null; // the CTEs of the statement being visited, null outside of one
+        this._derived = new Map(); // CTE -> the tables of its body
+        this._writable = new Map(); // CTE -> those a write through it reaches
     }
 
     getResult() {
@@ -21,8 +24,41 @@ class OpsVisitor extends TSqlParserVisitor {
     _addOp(tableName, operation) {
         if (!tableName) return;
         const t = cleanTableKey(tableName);
-        if (!this._ops.has(t)) this._ops.set(t, new Set());
-        this._ops.get(t).add(operation);
+        // A CTE is only a name for the tables of its body: a write through it
+        // writes them, and its body says itself what it reads.
+        const isCte = !!this._ctes && this._ctes.has(t);
+        if (isCte && operation === 'SELECT') return;
+        const behind = isCte && this._writable.get(t);
+        for (const table of (isCte ? (behind ? behind.tables : this._derived.get(t) || []) : [t])) {
+            if (!this._ops.has(table)) this._ops.set(table, new Set());
+            this._ops.get(table).add(operation);
+        }
+    }
+
+    // The CTEs are known for the statement they are written in, and no longer:
+    // in the next one, the same name is a table again.
+    _inStatement(ctx, fn) {
+        if (this._ctes) return fn();
+        const scope = { aliases: new Map(), tables: new Set(), derived: this._derived = new Map(), writable: this._writable = new Map() };
+        this._ctes = new Set();
+        collectStatementScope(ctx, scope, this._ctes);
+        collectDerivedSources(ctx, scope, this._ctes);
+        fn();
+        this._ctes = null;
+    }
+
+    visitBulk_insert_statement(ctx) {
+        this._addOp(this._extractFromDdlObject(firstCtx(ctx.ddl_object ? ctx.ddl_object() : null)), 'INSERT');
+        this.visitChildren(ctx);
+    }
+
+    visitAlter_table(ctx) {
+        if (ctx.SWITCH && ctx.SWITCH()) for (const table of ctx.table_name()) this._addOp(table.getText(), 'SWITCH');
+        this.visitChildren(ctx);
+    }
+
+    visitSelect_statement_standalone(ctx) {
+        this._inStatement(ctx, () => this.visitChildren(ctx));
     }
 
     // 'UPDATE t ... FROM dbo.Task t' names the target by its alias: without
@@ -66,34 +102,40 @@ class OpsVisitor extends TSqlParserVisitor {
 
     // === UPDATE ===
     visitUpdate_statement(ctx) {
-        const ddl = ctx.ddl_object ? ctx.ddl_object() : null;
-        const tableSources = ctx.table_sources ? ctx.table_sources() : null;
-        const table = this._resolveTargetAlias(this._extractFromDdlObject(ddl), tableSources);
-        this._addOp(table, 'UPDATE');
-        // The optional FROM clause (UPDATE ... FROM a JOIN b ON ...) is read, not written
-        this._collectFromTableSources(tableSources, 'SELECT');
-        // Visits the subqueries (SELECT in SET, WHERE, etc.)
-        this.visitChildren(ctx);
+        this._inStatement(ctx, () => {
+            const ddl = ctx.ddl_object ? ctx.ddl_object() : null;
+            const tableSources = ctx.table_sources ? ctx.table_sources() : null;
+            const table = this._resolveTargetAlias(this._extractFromDdlObject(ddl), tableSources);
+            this._addOp(table, 'UPDATE');
+            // The optional FROM clause (UPDATE ... FROM a JOIN b ON ...) is read, not written
+            this._collectFromTableSources(tableSources, 'SELECT');
+            // Visits the subqueries (SELECT in SET, WHERE, etc.)
+            this.visitChildren(ctx);
+        });
     }
 
     // === INSERT ===
     visitInsert_statement(ctx) {
-        const ddl = ctx.ddl_object ? ctx.ddl_object() : null;
-        const table = this._extractFromDdlObject(ddl);
-        this._addOp(table, 'INSERT');
-        this.visitChildren(ctx);
+        this._inStatement(ctx, () => {
+            const ddl = ctx.ddl_object ? ctx.ddl_object() : null;
+            const table = this._extractFromDdlObject(ddl);
+            this._addOp(table, 'INSERT');
+            this.visitChildren(ctx);
+        });
     }
 
     // === DELETE ===
     visitDelete_statement(ctx) {
-        const from = ctx.delete_statement_from ? ctx.delete_statement_from() : null;
-        const ddl = from && from.ddl_object ? from.ddl_object() : null;
-        const tableSources = ctx.table_sources ? ctx.table_sources() : null;
-        const table = this._resolveTargetAlias(this._extractFromDdlObject(ddl), tableSources);
-        this._addOp(table, 'DELETE');
-        // The optional FROM clause (DELETE ... FROM a JOIN b ON ...) is read, not written
-        this._collectFromTableSources(tableSources, 'SELECT');
-        this.visitChildren(ctx);
+        this._inStatement(ctx, () => {
+            const from = ctx.delete_statement_from ? ctx.delete_statement_from() : null;
+            const ddl = from && from.ddl_object ? from.ddl_object() : null;
+            const tableSources = ctx.table_sources ? ctx.table_sources() : null;
+            const table = this._resolveTargetAlias(this._extractFromDdlObject(ddl), tableSources);
+            this._addOp(table, 'DELETE');
+            // The optional FROM clause (DELETE ... FROM a JOIN b ON ...) is read, not written
+            this._collectFromTableSources(tableSources, 'SELECT');
+            this.visitChildren(ctx);
+        });
     }
 
     // === SELECT - captured via the table_sources of the query ===
@@ -105,12 +147,14 @@ class OpsVisitor extends TSqlParserVisitor {
 
     // === MERGE - conservative: MERGE is noted, without detailing the WHEN clauses ===
     visitMerge_statement(ctx) {
-        const target = ctx.ddl_object ? ctx.ddl_object() : null;
-        const table = this._extractFromDdlObject(target);
-        if (table) this._addOp(table, 'MERGE');
-        // USING table_sources: the source read by the MERGE
-        this._collectFromTableSources(ctx.table_sources ? ctx.table_sources() : null, 'SELECT');
-        this.visitChildren(ctx);
+        this._inStatement(ctx, () => {
+            const target = ctx.ddl_object ? ctx.ddl_object() : null;
+            const table = this._extractFromDdlObject(target);
+            if (table) this._addOp(table, 'MERGE');
+            // USING table_sources: the source read by the MERGE
+            this._collectFromTableSources(ctx.table_sources ? ctx.table_sources() : null, 'SELECT');
+            this.visitChildren(ctx);
+        });
     }
 }
 

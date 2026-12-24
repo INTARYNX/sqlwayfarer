@@ -188,6 +188,15 @@ function collectScope(node, scope, ctes, levels, level) {
                 }
             }
         }
+        else {
+            // ... PIVOT (...) AS p: a name for the result, not a table.
+            const own = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
+            const aliasNode = own && findFirstRule(own, TSqlParser.RULE_table_alias);
+            if (aliasNode) {
+                scope.aliases.set(cleanTableKey(aliasNode.getText()), DERIVED);
+                if (current) current.aliases.set(cleanTableKey(aliasNode.getText()), DERIVED);
+            }
+        }
     } else if (node.ruleIndex === TSqlParser.RULE_common_table_expression) {
         const idNode = findFirstRule(node, TSqlParser.RULE_id);
         if (idNode) ctes.add(cleanTableKey(idNode.getText()));
@@ -197,11 +206,51 @@ function collectScope(node, scope, ctes, levels, level) {
     for (let i = 0; i < count; i++) collectScope(node.getChild(i), scope, ctes, levels, current);
 }
 
-// The physical tables of a statement body (a derived table or a CTE body).
-function statementTables(node, ctes) {
+// The physical tables of a statement body (a derived table or a CTE body). A
+// CTE it selects from is replaced with the tables already known behind it.
+function statementTables(node, ctes, derived = new Map()) {
     const scope = { aliases: new Map(), tables: new Set(), derived: new Map() };
     collectStatementScope(node, scope, ctes);
-    return [...scope.tables].filter(t => t !== DERIVED && !ctes.has(t));
+    const tables = new Set();
+    for (const table of scope.tables) {
+        if (table === DERIVED) continue;
+        for (const real of (ctes.has(table) ? derived.get(table) || [] : [table])) tables.add(real);
+    }
+    return [...tables];
+}
+
+// What a write through this SELECT can reach: the tables of its FROM, not those of its
+// subqueries, and the one each column of its list comes from.
+function writableTables(select, scope, ctes) {
+    const query = findFirstRule(select, TSqlParser.RULE_query_specification);
+    const from = query && firstCtx(query.table_sources ? query.table_sources() : null);
+    const sources = new Map();
+    const collect = item => {
+        const nested = item.table_source_item ? item.table_source_item() : [];
+        if (nested && nested.length > 0) { nested.forEach(collect); return; }
+        const fon = firstCtx(item.full_object_name ? item.full_object_name() : null);
+        const aliasCtx = firstCtx(item.as_table_alias ? item.as_table_alias() : null);
+        const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
+        const alias = aliasNode ? cleanTableKey(aliasNode.getText()) : null;
+        const table = fon ? cleanTableKey(fon.getText()) : null;
+        // A CTE of the statement, or a derived table: what can be written behind it.
+        const inner = firstCtx(item.derived_table ? item.derived_table() : null) || firstCtx(item.subquery ? item.subquery() : null);
+        const innerSelect = inner ? findFirstRule(inner, TSqlParser.RULE_select_statement) : null;
+        const behind = table && ctes.has(table) ? scope.writable.get(table) : innerSelect ? writableTables(innerSelect, scope, ctes) : null;
+        if (behind) sources.set(alias || table, behind);
+        else if (table) sources.set(alias || table, { tables: [table], columns: null });
+    };
+    for (const item of (from && from.table_source_item ? from.table_source_item() : [])) collect(item);
+    const columns = new Map();
+    for (const element of query ? findAllRule(firstCtx(query.select_list()), TSqlParser.RULE_expression_elem) : []) {
+        const match = /^((?:[^.()+*/-]+\.)*)([^.()+*/-]+)$/.exec(cleanTableKey(firstCtx(element.expression()).getText()));
+        if (!match) continue;
+        const aliasNode = findFirstRule(element, TSqlParser.RULE_column_alias);
+        const source = match[1] ? sources.get(match[1].slice(0, -1)) : sources.size === 1 ? [...sources.values()][0] : null;
+        const table = source && (source.columns ? source.columns.get(match[2]) : source.tables[0]);
+        if (table) columns.set(aliasNode ? cleanTableKey(aliasNode.getText()) : match[2], table);
+    }
+    return { tables: [...new Set([...sources.values()].flatMap(source => source.tables))], columns };
 }
 
 // Collects the alias -> base tables mapping of the derived tables (subqueries)
@@ -218,10 +267,15 @@ function collectDerivedSources(node, scope, ctes) {
             const alias = aliasNode ? cleanTableKey(aliasNode.getText()) : null;
             const inner = firstCtx(node.derived_table ? node.derived_table() : null)
                 || firstCtx(node.subquery ? node.subquery() : null);
+            // UPDATE f ... FROM dbo.fn(1) f: a write through an inline function.
+            const call = firstCtx(node.function_call ? node.function_call() : null);
+            const called = call && firstCtx(call.func_proc_name_server_database_schema ? call.func_proc_name_server_database_schema() : null);
+            if (alias && called && scope.writable) scope.writable.set(alias, { tables: [cleanTableKey(called.getText())], columns: new Map() });
             if (alias && inner) {
                 const innerSelect = findFirstRule(inner, TSqlParser.RULE_select_statement);
                 if (innerSelect) {
-                    const tables = statementTables(innerSelect, ctes);
+                    if (scope.writable) scope.writable.set(alias, writableTables(innerSelect, scope, ctes));
+                    const tables = statementTables(innerSelect, ctes, scope.derived);
                     if (tables.length) scope.derived.set(alias, tables);
                 }
             }
@@ -231,7 +285,8 @@ function collectDerivedSources(node, scope, ctes) {
         const name = idNode ? cleanTableKey(idNode.getText()) : null;
         const innerSelect = findFirstRule(node, TSqlParser.RULE_select_statement);
         if (name && innerSelect) {
-            const tables = statementTables(innerSelect, ctes);
+            if (scope.writable) scope.writable.set(name, writableTables(innerSelect, scope, ctes));
+            const tables = statementTables(innerSelect, ctes, scope.derived);
             if (tables.length) scope.derived.set(name, tables);
         }
     }

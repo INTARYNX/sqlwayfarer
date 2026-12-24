@@ -444,9 +444,30 @@ suite('BabelfishSqlParser.analyzeDefinition: writes that happen on some executio
 		END`), ['dbo.auditdel', 'dbo.auditins']);
 	});
 
-	test('outside a trigger, an IF is not flagged', function () {
+	test('a branch of an IF and a loop are conditional, what both branches write is not', function () {
 		this.timeout(10000);
-		assert.deepStrictEqual(conditional('CREATE PROCEDURE dbo.p @x int AS IF @x > 0 DELETE FROM dbo.T'), []);
+		assert.deepStrictEqual(conditional('CREATE PROCEDURE dbo.p @x int AS IF @x > 0 DELETE FROM dbo.T'), ['dbo.t']);
+		assert.deepStrictEqual(conditional('CREATE PROCEDURE dbo.p @x int AS WHILE @x > 0 DELETE FROM dbo.T'), ['dbo.t']);
+		assert.deepStrictEqual(conditional('CREATE PROCEDURE dbo.p @x int AS IF @x > 0 BEGIN DELETE FROM dbo.T; DELETE FROM dbo.A; END ELSE INSERT dbo.T VALUES (1)'), ['dbo.a']);
+		assert.deepStrictEqual(conditional('CREATE PROCEDURE dbo.p @x int AS BEGIN IF @x > 0 DELETE FROM dbo.T; DELETE FROM dbo.T; END'), []);
+	});
+
+	test('a procedure called in a branch is a conditional call', function () {
+		this.timeout(10000);
+		const calls = sql => makeParser().analyzeDefinition(sql).conditionalCalls;
+		assert.deepStrictEqual(calls('CREATE PROCEDURE dbo.p @x int AS BEGIN EXEC dbo.a; IF @x > 0 BEGIN EXEC dbo.a; EXEC [dbo].[b] @x; END END'), ['dbo.b']);
+	});
+
+	test('a statement built from constants is read, one built from a parameter is said', function () {
+		this.timeout(10000);
+		const read = (body, params = '') => { const a = makeParser().analyzeDefinition(`CREATE PROCEDURE dbo.p ${params} AS BEGIN ${body} END`); return [a.writes, a.dynamicUnread]; };
+		assert.deepStrictEqual(read("DECLARE @t sysname = 'Hist', @s nvarchar(max); SET @s = N'DELETE FROM dbo.' + QUOTENAME(@t) + N' WHERE a = @c'; EXEC sp_executesql @s, N'@c int', @c = 1;"), [['dbo.hist'], false]);
+		assert.deepStrictEqual(read("DECLARE @t sysname = 'Hist'; EXEC ('DELETE FROM dbo.' + @t);"), [['dbo.hist'], false]);
+		assert.deepStrictEqual(read("DECLARE @s nvarchar(max) = CONCAT('DELETE FROM dbo.', 'Hist'); EXEC sp_executesql @stmt = @s;"), [['dbo.hist'], false]);
+		assert.deepStrictEqual(read("EXEC ('DELETE FROM dbo.' + @t);", '@t sysname'), [[], true]);
+		assert.deepStrictEqual(read("DECLARE @t sysname = 'Hist'; SELECT @t = name FROM dbo.Names; EXEC ('DELETE FROM dbo.' + @t);"), [[], true]);
+		assert.deepStrictEqual(read("DECLARE @t sysname = 'Hist'; EXEC dbo.GetName @t OUTPUT; EXEC ('DELETE FROM dbo.' + @t);"), [[], true]);
+		assert.deepStrictEqual(read("DECLARE @s nvarchar(max) = 'DELETE dbo.A'; SET @s = @s + ' WHERE 1 = 0'; EXEC (@s);"), [[], true]);
 	});
 
 	test('a literal in CATCH is conditional too', function () {
