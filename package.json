@@ -499,7 +499,9 @@
     "e2e:fixtures": "node test/tools/captureAdventureWorks.js",
     "e2e:audit": "node test/tools/auditLayout.js",
     "live:oracle": "node test/tools/oracleAdventureWorks.js",
-    "notices": "node scripts/generate-notices.js"
+    "notices": "node scripts/generate-notices.js",
+    "readme": "node scripts/readme/facts.js",
+    "readme:images": "node scripts/readme/capture.js"
   },
   "dependencies": {
     "antlr4": "^4.13.2",
