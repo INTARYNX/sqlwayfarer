@@ -181,6 +181,10 @@ class MessageHandler {
                 }
                 break;
 
+            case 'objectsVisibility':
+                this.objectsTabManager.onVisibility(message);
+                break;
+
             case 'tableStatsLoaded':
                 this.explorerManager.onTableStatsLoaded(message.database, message.stats);
                 break;

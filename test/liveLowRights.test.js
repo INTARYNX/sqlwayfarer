@@ -1,0 +1,71 @@
+'use strict';
+
+// === An account that may only read the rows (db_datareader) =================
+// Opt-in: reads the connection from SQLWAYFARER_TEST_SQL. Every report either answers or says
+// which permission is missing, and what the account does not see is never taken for "nothing".
+const assert = require('assert');
+const crypto = require('crypto');
+const sql = require('mssql');
+const ConnectionManager = require('../database/ConnectionManager');
+const DatabaseService = require('../database/DatabaseService');
+const ScriptGeneratorService = require('../database/ScriptGeneratorService');
+const ManagementHandlers = require('../panels/handlers/ManagementHandlers');
+const DatabaseHandlers = require('../panels/handlers/DatabaseHandlers');
+const { MANAGEMENT_GROUPS } = require('../webview/managementCatalog');
+const { liveStorage } = require('./support/liveTabs');
+
+const LIVE_CONFIG = process.env.SQLWAYFARER_TEST_SQL;
+const DB = 'WayfarerLowRights';
+const LOGIN = 'WayfarerLowRights';
+
+suite('live SQL Server: an account that is only db_datareader', function () {
+	this.timeout(120000);
+	let manager;
+	let admin;
+	let databaseService;
+	const query = async text => (await admin.request().batch(text)).recordset;
+	const drop = () => query(`USE master; IF DB_ID('${DB}') IS NOT NULL BEGIN ALTER DATABASE ${DB} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE ${DB}; END; IF SUSER_ID('${LOGIN}') IS NOT NULL DROP LOGIN ${LOGIN}`);
+
+	suiteSetup(async function () {
+		if (!LIVE_CONFIG) return this.skip();
+		const config = JSON.parse(LIVE_CONFIG);
+		admin = await new sql.ConnectionPool({ ...config, pool: { min: 1, max: 1 } }).connect();
+		await drop();
+		await query(`CREATE DATABASE ${DB}`);
+		await query(`USE ${DB}`);
+		const password = `Wf!${crypto.randomBytes(12).toString('hex')}A1`;
+		for (const text of ['CREATE TABLE dbo.Orders (Id int PRIMARY KEY, Status varchar(20))', 'CREATE VIEW dbo.vOrders AS SELECT Id FROM dbo.Orders', 'CREATE PROCEDURE dbo.Hidden AS UPDATE dbo.Orders SET Status = 1',
+			`CREATE LOGIN ${LOGIN} WITH PASSWORD = '${password}', CHECK_POLICY = OFF`, `CREATE USER ${LOGIN} FOR LOGIN ${LOGIN}; ALTER ROLE db_datareader ADD MEMBER ${LOGIN}`]) await query(text);
+		manager = new ConnectionManager(liveStorage({ ...config, user: LOGIN, password, database: DB }));
+		await manager.connectWithSaved('live');
+		databaseService = new DatabaseService(manager);
+	});
+	suiteTeardown(async () => {
+		if (manager) await manager.dispose();
+		if (admin) { try { await drop(); } finally { await admin.close(); } }
+	});
+
+	test('no report fails without naming what is missing', async () => {
+		const posts = [];
+		const handlers = new ManagementHandlers(message => posts.push(message), { connectionManager: manager, databaseService, scriptGeneratorService: new ScriptGeneratorService(manager, databaseService) });
+		const reports = MANAGEMENT_GROUPS.flatMap(group => group.actions).filter(action => action.kind === 'report' && !(action.params || []).some(param => param.required && !param.value));
+		assert.ok(reports.length > 40, String(reports.length));
+		for (const action of reports) await handlers.handleReport(action.id, DB, Object.fromEntries((action.params || []).map(param => [param.name, param.value == null ? '' : String(param.value)])), 1);
+		const errors = posts.filter(post => post.error).map(post => `${post.action}: ${post.error}`);
+		assert.deepStrictEqual(errors.filter(text => /^\w+: (The user does not have permission|Caller does not have permissions?).*(action|procedure)\.$/.test(text)), []);
+		assert.ok(errors.some(text => /^S14: .*VIEW SERVER (PERFORMANCE )?STATE permission on the server/.test(text)), errors.join('\n'));
+		assert.ok(posts.some(post => post.report && /does not have VIEW DEFINITION on WayfarerLowRights: what it is not allowed to see is missing here/.test(post.report.note)), 'a list that may be partial says so');
+		assert.match(posts.find(post => post.action === 'S0').report.note, /blocked sessions/);
+	});
+
+	test('the Explorer is told that the account does not see everything', async () => {
+		const posts = [];
+		const handlers = new DatabaseHandlers(message => posts.push(message), databaseService, null, null, () => DB);
+		await handlers.handleGetObjects(DB);
+		assert.deepStrictEqual(posts.find(post => post.command === 'objectsLoaded').objects.map(item => item.name).sort(), ['Orders', 'vOrders'], 'the server says nothing of the procedure');
+		assert.strictEqual(posts.find(post => post.command === 'objectsVisibility').complete, false);
+		await query(`GRANT VIEW DEFINITION TO ${LOGIN}`);
+		await handlers.handleGetObjects(DB);
+		assert.strictEqual(posts.filter(post => post.command === 'objectsVisibility').pop().complete, true);
+	});
+});

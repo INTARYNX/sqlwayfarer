@@ -8,6 +8,7 @@ const { ActivitySampler } = require('../../database/managementActivity');
 const { ENGINE_SQL, describeEngine, writesCompressedBackups } = require('../../database/serverVersion');
 const management = require('../../database/management');
 const { readers: CURRENT, readCurrent } = require('../../database/management/current');
+const { RIGHTS_SQL, leftOut } = require('../../database/permissionErrors');
 const { choiceParam } = ManagementReports;
 
 // === Management handler ====================================================
@@ -41,6 +42,8 @@ class ManagementHandlers {
     async handleReport(action, database, params, requestId) {
         try {
             const report = await this._report(action, database || null, params || {});
+            const missing = await this._leftOut(report, database || null);
+            if (missing) report.note = [report.note, missing].filter(Boolean).join(' ');
             this._post({
                 command: 'managementReportResult',
                 action,
@@ -56,6 +59,16 @@ class ManagementHandlers {
                 requestId,
                 error: error.message
             });
+        }
+    }
+
+    // What the server left out of the report without a word, for want of a permission.
+    async _leftOut(report, database) {
+        if (!report || !report.sql || report.layout === 'overview') return '';
+        try {
+            return leftOut(report.sql, (await this._rows(null, RIGHTS_SQL, { database: database || 'master' }))[0]);
+        } catch {
+            return '';
         }
     }
 

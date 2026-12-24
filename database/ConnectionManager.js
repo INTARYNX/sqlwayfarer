@@ -2,6 +2,7 @@
 
 const sql = require('mssql');
 const { bracketIdentifier } = require('./sqlIdentifier');
+const { explainPermission } = require('./permissionErrors');
 const { EntraTokenSource } = require('./entraToken');
 const { SspiPool } = require('./SspiPool');
 const { serverForDriver } = require('./serverAddress');
@@ -425,7 +426,11 @@ class ConnectionManager {
                 request.input(name, value);
             }
         }
-        return await request.query(query);
+        try {
+            return await request.query(query);
+        } catch (error) {
+            throw explainPermission(error);
+        }
     }
 
     // Centralises the `USE [database];` repeated identically in almost every

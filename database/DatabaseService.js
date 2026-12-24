@@ -74,6 +74,14 @@ class DatabaseService {
         return [...system.filter(Boolean), ...own.sort((a, b) => a.localeCompare(b))];
     }
 
+    // Whether this account sees every object of the database and its code. Without VIEW DEFINITION
+    // the server leaves out, without an error, the objects it has no right on.
+    async seesDefinitions(database) {
+        const result = await this._connectionManager.executeQueryInDatabase(database, "SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') AS definitions");
+        const row = (result.recordset || [])[0];
+        return !row || row.definitions !== 0;
+    }
+
     async getObjects(database) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 

@@ -2,6 +2,7 @@
 
 const { section } = require('./reportHelpers');
 const { readHealth } = require('./managementDiagnostics');
+const { RIGHTS_SQL } = require('./permissionErrors');
 
 // === S0 Overview ============================================================
 // What the Management tab opens on: the health findings, the volumes, the
@@ -57,7 +58,7 @@ ORDER BY s.synchronization_health, g.name, r.replica_server_name`;
 const PARTS = [
     { title: 'Volumes', columns: ['volume', 'label', 'size_gb', 'free_gb', 'volume_free_pct'], sql: VOLUMES_SQL },
     { title: 'Processor', columns: ['minutes_ago', 'cpu_pct'], sql: CPU_SQL },
-    { title: 'Blocked sessions', columns: ['session_id', 'blocking_session_id', 'database_name', 'login_name', 'wait_type', 'wait_s'], sql: BLOCKING_SQL },
+    { title: 'Blocked sessions', columns: ['session_id', 'blocking_session_id', 'database_name', 'login_name', 'wait_type', 'wait_s'], sql: BLOCKING_SQL, sessions: true },
     { title: 'Failed jobs', columns: ['job_name', 'failures', 'last_failure', 'last_outcome', 'step_name', 'message'], sql: JOBS_SQL },
     { title: 'Availability groups', columns: ['group_name', 'replica_server_name', 'role_desc', 'connected_state_desc', 'synchronization_health_desc'], sql: GROUPS_SQL, quiet: true }
 ];
@@ -72,9 +73,16 @@ async function run(reports) {
             return null;
         }
     };
+    // Without the permission, the server answers with this session alone, not with an error:
+    // "nothing is blocked" would be said of what was never seen.
+    const rights = reports.rows(null, RIGHTS_SQL, { database: 'master' }).then(rows => rows[0], () => null);
+    const readPart = async part => {
+        if (part.sessions && ((await rights) || {}).sessions === 0) throw new Error('This account does not have the VIEW SERVER STATE permission on the server. An administrator can grant it.');
+        return reports.rows(null, part.sql);
+    };
     const [health, ...parts] = await Promise.all([
         attempt('Findings', () => readHealth(reports, { logs: false })),
-        ...PARTS.map(part => attempt(part.title, () => reports.rows(null, part.sql)))
+        ...PARTS.map(part => attempt(part.title, () => readPart(part)))
     ]);
     const sections = [];
     if (health) {
@@ -86,11 +94,14 @@ async function run(reports) {
         if (parts[index] && !(part.quiet && parts[index].length === 0)) sections.push(section(part.title, part.columns, parts[index]));
     });
     const missing = refused.filter(item => !(PARTS.find(part => part.title === item.part) || {}).quiet);
+    // The same reason is said once.
+    const reasons = new Map();
+    for (const item of missing) reasons.set(item.reason, [...(reasons.get(item.reason) || []), item.part.toLowerCase()]);
     return {
         layout: 'overview',
         sections,
         sql: [...(health ? [health.sql] : []), ...PARTS.map(part => part.sql + ';')].join('\n\n'),
-        note: missing.length ? `Not available here: ${missing.map(item => `${item.part.toLowerCase()} (${item.reason})`).join('; ')}` : ''
+        note: missing.length ? `Not available here: ${[...reasons].map(([reason, names]) => `${names.join(', ')} (${reason})`).join('; ')}` : ''
     };
 }
 

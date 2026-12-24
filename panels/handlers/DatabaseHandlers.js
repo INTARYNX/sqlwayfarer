@@ -43,6 +43,12 @@ class DatabaseHandlers {
             this._post({ command: 'objectsLoaded', database, objects });
             debug(`Loaded ${objects.length} objects for database: ${database}`);
 
+            try {
+                this._post({ command: 'objectsVisibility', database, complete: await this._databaseService.seesDefinitions(database) });
+            } catch (error) {
+                console.warn('Could not read what this account sees:', error.message);
+            }
+
             // Best-effort follow-up: sys.dm_db_partition_stats needs VIEW
             // DATABASE STATE - without it the list simply shows no badges.
             try {

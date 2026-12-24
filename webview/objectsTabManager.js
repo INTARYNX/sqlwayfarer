@@ -118,6 +118,8 @@ class ObjectsTabManager {
         this.currentDatabase = null;
         this.status = 'none'; // none | indexing | ready | stale | error
         this.noticeEl = document.getElementById('indexNotice');
+        this.visibilityEl = document.getElementById('visibilityNotice');
+        this._partial = null; // the database this account only sees a part of
         this.state = 'unknown'; // what the host said: none | ready | stale | building | unknown
         this._dismissed = new Set(); // databases whose notice the user closed with "Not now"
         this._loadedForDatabase = null; // which database the displayed index belongs to
@@ -146,6 +148,7 @@ class ObjectsTabManager {
             if (!target) return;
             if (target.dataset.indexAction === 'build') this.buildIndex();
             else if (target.dataset.indexAction === 'dismiss') this.dismissNotice();
+            else if (target.dataset.indexAction === 'dismiss-visibility' && this.visibilityEl) this.visibilityEl.hidden = true;
         });
         // The Index / Stats tabs of the Index window, and the report button of the Stats view.
         this.modalOverlay.addEventListener('click', (e) => {
@@ -325,8 +328,9 @@ class ObjectsTabManager {
         if (this.indicatorDot) {
             this.indicatorDot.className = `indicator-dot dot-${status}`;
         }
+        if (title) this._title = title;
         if (this.indicatorBtn && title) {
-            this.indicatorBtn.title = title;
+            this.indicatorBtn.title = this._partial && this._partial === this.currentDatabase ? `${title} - only for what this account sees: VIEW DEFINITION is missing` : title;
         }
     }
 
@@ -337,6 +341,9 @@ class ObjectsTabManager {
         this.currentDatabase = database;
         this.state = 'unknown';
         this.hideNotice();
+        this._partial = null;
+        appState.partialView = false;
+        if (this.visibilityEl) this.visibilityEl.hidden = true;
         appState.indexState = 'unknown';
 
         if (!database) {
@@ -402,6 +409,27 @@ class ObjectsTabManager {
                 this.setStatus('none', 'Index status unavailable');
                 this.hideNotice();
         }
+    }
+
+    // Without VIEW DEFINITION the server leaves out the objects the account has no right on, and
+    // gives no code: an empty "Referenced by" would read as "nobody uses it".
+    onVisibility(message) {
+        if (message.database !== this.currentDatabase) return;
+        const known = this._partial === message.database;
+        this._partial = message.complete ? null : message.database;
+        appState.partialView = !message.complete;
+        if (this._title) this.setStatus(this.status, this._title);
+        if (!this.visibilityEl) return;
+        if (message.complete) { this.visibilityEl.hidden = true; return; }
+        if (known) return;
+        const db = this.escapeHtml(message.database);
+        this.visibilityEl.innerHTML = `
+            <i class="codicon codicon-eye-closed index-notice-icon"></i>
+            <div class="index-notice-body"><div><strong>This account does not see all of ${db}.</strong>
+                It does not have the VIEW DEFINITION permission on the database: the procedures, functions and triggers it has no right on are not listed, and the code it may not read is not analyzed. The dependencies and the footprints only tell what it sees.</div>
+                <p>An administrator can grant it: <code>GRANT VIEW DEFINITION TO [this user]</code>, in ${db}. The index has to be updated after that.</p></div>
+            <div class="index-notice-actions"><button data-index-action="dismiss-visibility">Close</button></div>`;
+        this.visibilityEl.hidden = false;
     }
 
     // The explanation and the choice, shown above the Explorer while there is

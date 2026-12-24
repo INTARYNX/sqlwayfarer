@@ -992,7 +992,7 @@ suite('Management scripts', () => {
 		assert.strictEqual(report.sections[0].rows[0].catalog_name, 'FT_Docs');
 		assert.strictEqual(report.sections[1].rows[0].columns, 'body');
 		assert.ok(report.note.includes('1 full-text catalog and 1 full-text index'));
-		assert.ok(connection.executed.every(query => query.database === 'Demo'));
+		assert.ok(connection.executed.filter(query => !query.sql.includes('HAS_PERMS_BY_NAME')).every(query => query.database === 'Demo'));
 	});
 
 	test('I12 scripts the full-text catalog and index from the key and text columns, or drops it', async () => {

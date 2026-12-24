@@ -55,11 +55,11 @@ class CodeViewManager {
     }
 
     // Called when an object is selected in the Explorer
-    loadCodeForObject(database, objectName, objectType, definition = null) {
+    loadCodeForObject(database, objectName, objectType, definition) {
         this.currentDatabase = database;
         this.currentObject = objectName;
         this.currentObjectType = objectType;
-        this.currentDefinition = definition;
+        this.currentDefinition = definition || null;
         // Whatever was pending belonged to the object left behind.
         this._pendingTableScriptFor = null;
         // A highlight pending for THIS object survives (loadCodeForObject can
@@ -82,6 +82,9 @@ class CodeViewManager {
         // If we already have the definition, display it
         if (definition) {
             this.displayCode(definition);
+        } else if (definition === null) {
+            // The server already answered, without a code.
+            this.displayNoCodeMessage();
         } else {
             // Request the definition from the backend
             this.showLoadingState();
@@ -173,7 +176,7 @@ class CodeViewManager {
             <div class="code-error">
                 <p><strong>No Code Available</strong></p>
                 <p>Unable to retrieve the code definition for this ${this.currentObjectType.toLowerCase()}.</p>
-                <p>The object may be encrypted or the definition may not be accessible.</p>
+                <p>It is encrypted, or this account is not allowed to read it (VIEW DEFINITION is missing).</p>
             </div>
         `;
     }
