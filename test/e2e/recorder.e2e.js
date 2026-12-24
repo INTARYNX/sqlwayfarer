@@ -115,6 +115,24 @@ suite('e2e: the Recorder tab', function () {
 		});
 	}
 
+	test('a new recording shows nothing of the one before', async () => {
+		const check = checker();
+		const p = await open('dark', { width: 1300, height: 780 });
+		await p.say(state());
+		await p.fill('#recLogin', 'me');
+		await p.click('#recStartBtn');
+		await p.say({ command: 'recorderStarted', minutes: 15 });
+		await p.say({ command: 'recorderEvents', groups: [GROUPS[0]], rows: [ROWS[1]], lost: 0 });
+		await p.click('#recTable .rec-space .rec-row >> nth=0');
+		check(await p.isVisible('#recDetail'), 'the detail of a call');
+		await p.say({ command: 'recorderStopped', reason: 'user', lost: 0 });
+		await p.say({ command: 'recorderStarted', minutes: 15 });
+		await p.say({ command: 'recorderEvents', groups: [GROUPS[0]], rows: [ROWS[1]], lost: 0 });
+		check(!(await p.isVisible('#recDetail')) && await p.locator('#recTable .rec-row.active').count() === 0, 'nothing is picked, even with the same numbers');
+		await p.close();
+		check.done();
+	});
+
 	test('the columns of every row stand under their header, whatever the text', async () => {
 		const check = checker();
 		const p = await open('dark', { width: 1000, height: 700 });

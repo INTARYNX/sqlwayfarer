@@ -108,7 +108,9 @@ class FootprintProof {
         const key = `${message.database}|${proofKey(message.objectName)}`;
         const state = this.runs.get(key) || { call: null, evidence: null };
         this.runs.set(key, state);
-        state.evidence = FootprintProof.merge(state.evidence, message.result);
+        // A call refused before its first statement (a parameter missing, no such object) proves nothing.
+        const { errors, evidence, kept } = message.result;
+        if (!(errors.length && !evidence.plans && kept === 'no')) state.evidence = FootprintProof.merge(state.evidence, message.result);
         if (this._isCurrent(message)) {
             const { text, kind } = FootprintProof.outcome(message.result);
             this.setNote(text, kind);

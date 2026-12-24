@@ -58,6 +58,8 @@ suite('e2e: the Proof tab of the footprint', function () {
 			check((await sent('runProof')).call === 'EXEC dbo.PlaceOrder 1, 2026' && await p.isVisible('#proofStopBtn') && !(await p.isVisible('#proofRunBtn')), 'the call that was typed is run');
 			await post({ command: 'proofProgress', database: 'Shop', objectName: 'dbo.PlaceOrder', plans: 100 });
 			check((await p.textContent('#proofNote')).includes('100 statements'), 'its progress');
+			await post({ command: 'proofResult', database: 'Shop', objectName: 'dbo.PlaceOrder', result: { ...PLACED, errors: ["Procedure expects parameter '@year'."], evidence: { ...PLACED.evidence, plans: 0 } } });
+			check((await p.textContent('#proofNote')).includes('expects parameter') && !(await p.textContent('#proofList')).includes('After 1 run'), 'a call that never started is not a run');
 			await post({ command: 'proofResult', database: 'Shop', objectName: 'dbo.PlaceOrder', result: PLACED });
 			check(await group('Not predicted') === 'dbo.Archive_2026', `the dynamic SQL is a surprise (${await group('Not predicted')})`);
 			check(await group('Confirmed') === 'dbo.Audit,dbo.Customers,dbo.Orders,dbo.Staging', `confirmed (${await group('Confirmed')})`);

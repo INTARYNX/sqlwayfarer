@@ -129,6 +129,9 @@ class RecorderManager {
         this.waiting = false;
         this.recording = true;
         this._clear();
+        // The same keys come back in a new recording: nothing of the one before stays picked.
+        this.table.selected = null;
+        this.renderDetail(null);
         this.withStatements = this.el.statements.checked;
         this.el.search.value = '';
         this.setNote('Recording. Use the application now, then stop.', 'recording');
