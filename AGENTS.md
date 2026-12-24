@@ -240,6 +240,21 @@ the Explorer, the autocompletion and the update of the index after one
 procedure changed. Both read the connection from `SQLWAYFARER_TEST_SQL`. They
 are tools, not tests: `npm test` does not run them.
 
+### The README and its pictures
+
+Nothing in `README.md` between `<!-- auto:name -->` and `<!-- /auto -->` is written by
+hand: `npm run readme` (`scripts/readme/facts.js`) fills it in from the catalogues,
+`package.json`, the shortcuts and the CI matrix, and `test/readme.test.js` fails when it
+is out of date. A report or a shortcut added means running it again.
+
+`npm run readme:images` takes the pictures again (about a minute; add names to take only
+those: `npm run readme:images -- plan query`). It needs `npm run build` before, a local
+SQL Server, `sqlcmd` and `ffmpeg`. It opens a real VS Code with a profile of its own, on
+two scratch databases (`WayfarerShop*`, `scripts/readme/demo.sql`) and a login that sees
+no other database; all of it is dropped at the end. The name of the machine and of the
+account are replaced on the screen, and a picture that would still show one is refused.
+A new picture is an entry of `scripts/readme/scenes.js` and its mark in the README.
+
 ### Reference data for cross-database work
 
 `AdventureWorks` is a good cross-database target: a view created in another
