@@ -246,6 +246,23 @@ and the icons of `html-query-plan`, whose script needed XSLT (gone from Chromium
 `test/e2e/planDiagram.e2e.js` compares every box and tooltip of real plans with
 `test/fixtures/planDiagrams.json`; `UPDATE_PLAN_DIAGRAMS=1` writes it again.
 
+### The Proof tab of the footprint
+
+`database/ExecutionProof.js` really runs a call, in a transaction that is rolled back, with
+`SET STATISTICS XML ON` on its own connection: the server sends the plan of every nested
+statement (procedures, triggers, dynamic SQL, cascades), which `database/planEvidence.js`
+reads. No Extended Events: the event of the actual plans slowed the whole server eight times
+(measured), even filtered on one session, and needs a permission. What has no plan:
+
+- `TRUNCATE`: seen through its `Sch-M` lock, read before the rollback;
+- the inside of a scalar function that is not inlined: said (`opaque`), never guessed.
+
+Code can end our transaction and keep changes: a marker row in a temporary table tells
+(`kept`), and the connection is thrown away after each run. What a rollback does not undo is
+searched in the code before the run (`cautions`) and shown in the confirmation, which is
+asked every time. `webview/footprintProof.js` adds up the runs of an object and compares them
+with the footprint. `test/e2e/fixtures/proof.json` holds two real answers.
+
 ### Business domains (experimental)
 
 Off unless `sqlwayfarer.experimental.domains` is on. A domain is a JSON file

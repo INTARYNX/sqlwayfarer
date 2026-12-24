@@ -146,6 +146,7 @@ One exception, off by default: an experimental feature lets you connect Claude C
 
 - **Dynamic SQL** is followed only when the statement is a literal, or a variable given a single literal. A statement built at run time is only searched for names, and those tables are marked *possible*.
 - **The footprint lists every path of the code**, so it can show more than one run does. A table that is not written on every run has a dotted border.
+- **The Proof tab of the footprint really runs the call you give it**, in a transaction that is rolled back, after asking you each time. It then marks what the run confirmed, what it did not see and what the code did not announce, such as a table named by dynamic SQL. A rollback does not undo everything: another server, a program, a job or an identity value. You are told before the run when the code can do one of these.
 - **It is young.** It is tested on AdventureWorks, on a generated database of 700 tables, on live servers and on one real work database. If it is wrong on yours, that is the most useful [bug report](https://github.com/intarynx/sqlwayfarer/issues).
 
 ## About
