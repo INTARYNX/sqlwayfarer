@@ -1813,9 +1813,11 @@ class ManagementManager {
     onError(message) {
         const action = this.actions.get(message.action);
         const label = action ? `${action.id} — ${action.label}` : message.action;
-        this.setNote(`${label}: ${message.message}`, 'error');
-        if (action) this.showActionError(message.action, message.message);
-        if (this.activeAction === message.action && !this.report && !this.reportInFlight) {
+        // Said once: in place of the report when there is none, else above it and in the form.
+        const inPlace = this.activeAction === message.action && !this.report && !this.reportInFlight;
+        this.setNote(inPlace ? '' : `${label}: ${message.message}`, inPlace ? '' : 'error');
+        if (action && !inPlace) this.showActionError(message.action, message.message);
+        if (inPlace) {
             this.el.title.textContent = label;
             this.el.body.innerHTML = `<p class="management-error">${escapeHtml(message.message)}</p>`;
             this.resetReportActions();
