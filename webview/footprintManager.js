@@ -533,6 +533,7 @@ class FootprintManager {
         }
         this._fp = message.footprint;
         this._showTabs();
+        if (window.footprintProof && this._fp.target) window.footprintProof.show(appState.currentDatabase, this._fp);
         this.renderGraph(this._fp);
         // If the user is already on Schema/Tables, populate it now that data exists.
         if (this._activeTab === 'schema') this._showSchema();
@@ -637,8 +638,37 @@ class FootprintManager {
         // as the Schema tab's own nodes.
         this._cy.on('cxttap', 'node', (evt) => this._openGraphContextMenu(this._cy, evt));
 
+        this._applyProof();
         this._applyReadsVisibility();
         this._renderMeta(fp, counts);
+    }
+
+    // A run of the object is over: the graph is drawn again with what it proved.
+    onProof() {
+        if (this._open && this._mode === 'footprint' && this._fp) this.renderGraph(this._fp);
+    }
+
+    // What the runs of the Proof tab say, on the graph: a mark on what was confirmed, the rest
+    // faded, and the tables the code did not announce.
+    _applyProof() {
+        const rows = window.footprintProof ? window.footprintProof.rows() : null;
+        const legend = document.getElementById('fpLegendProof');
+        if (legend) legend.hidden = !rows;
+        if (!rows) return;
+        const target = `obj::${this._fp.target.qualifiedName}`;
+        for (const row of rows) {
+            const id = `tbl::${row.name}`;
+            const node = this._cy.getElementById(id);
+            if (node.length) {
+                node.data('proof', row.status);
+                if (row.status === 'confirmed' || row.status === 'surprise') node.data('label', `${row.status === 'confirmed' ? '✓' : '⚠'} ${node.data('label')}`);
+            } else if (row.status === 'surprise') {
+                this._cy.add([
+                    { data: { id, label: `⚠ ${row.name}`, qname: row.name, kind: row.seen.writes || row.seen.truncated ? 'write' : 'read', objKind: 'table', proof: 'surprise' } },
+                    { data: { id: `acc::${row.name}`, source: target, target: id, edge: row.seen.writes || row.seen.truncated ? 'access-write' : 'access-read' } }
+                ]);
+            }
+        }
     }
 
     _applyReadsVisibility() {
@@ -1979,6 +2009,10 @@ class FootprintManager {
             // table of the database being analyzed.
             { selector: 'node[isExternal = 1]', style: { ...node('#2d3340', '#8892a0'), 'border-style': 'dashed' } },
             { selector: 'node[?conditional]', style: { 'border-width': 2, 'border-style': 'dotted', 'border-color': '#fff' } },
+            // What the runs of the Proof tab say (see _applyProof).
+            { selector: 'node[proof = "confirmed"]', style: { 'border-width': 3, 'border-style': 'solid', 'border-color': '#3fb950' } },
+            { selector: 'node[proof = "surprise"]', style: { 'border-width': 3, 'border-style': 'solid', 'border-color': '#ffd33d' } },
+            { selector: 'node[proof = "unseen"]', style: { 'opacity': 0.45 } },
             // Box-select feedback (the zoom toolbar's Fit button zooms to this).
             { selector: 'node:selected', style: { 'overlay-color': '#ffffff', 'overlay-opacity': 0.18, 'overlay-padding': 6 } },
             { selector: 'edge', style: { 'curve-style': 'bezier', 'width': 1.5, 'target-arrow-shape': 'triangle', 'arrow-scale': 0.9 } },

@@ -61,6 +61,8 @@ const DataBrowserHandlers = require('./handlers/DataBrowserHandlers');
 const { createDataBrowserImportFileUi } = require('./handlers/dataBrowserImportUi');
 const createDomainUi = require('./handlers/domainUi');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
+const ProofHandlers = require('./handlers/ProofHandlers');
+const ExecutionProof = require('../database/ExecutionProof');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
 
@@ -263,6 +265,17 @@ class SqlWayfarerPanel {
         this._footprint = new FootprintHandlers(post, this._writeFootprintService, this._dataDictionaryService, getDb, this._relatedTablesService, this._databaseService);
         this._queryGraph = new QueryGraphHandlers(post, this._queryGraphService, getDb);
         this._snippets = new SnippetHandlers(post, context.globalState, broadcast);
+        // The footprint, checked by a run: on the connection the object is read from.
+        this._proof = new ProofHandlers(post, {
+            proof: new ExecutionProof(this._schemaRouter, riskParser),
+            scriptGenerator: new ScriptGeneratorService(this._schemaRouter, this._databaseService),
+            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+            getServerName: () => this._schemaRouter.getServerName(),
+            isProduction: () => {
+                const source = this._schemaSource.activeName && this._connectionStorage.getConnection(this._schemaSource.activeName);
+                return source ? !!source.production : this._isProduction();
+            }
+        });
         this._schemaSource = new SchemaSourceHandlers(post, {
             router: this._schemaRouter,
             createManager: () => new ConnectionManager(
@@ -602,6 +615,7 @@ class SqlWayfarerPanel {
             await this._compare.reset();
             this._dataCompare.reset();
             this._dacpac.handleCancel();
+            this._proof.handleCancel();
             this._dataBrowser.reset();
             await this._connectNow();
         } finally {
@@ -857,6 +871,9 @@ class SqlWayfarerPanel {
 
             // Write footprint (tables read/written by an object, trigger cascades included)
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;
+            case 'getProofCall':                await this._proof.handleGetCall(message.database, message.objectName, message.type); break;
+            case 'runProof':                    await this._proof.handleRun(message.database, message.objectName, message.call); break;
+            case 'cancelProof':                 this._proof.handleCancel(); break;
             case 'getFootprintDoc':             await this._footprint.handleGetFootprintDoc(message.database, message.tableNames); break;
             case 'getRelatedTables':             await this._footprint.handleGetRelatedTables(message.database, message.tableNames, message.depth); break;
             case 'getRelationshipsAmong':        await this._footprint.handleGetRelationshipsAmong(message.database, message.tableNames, message.requestId); break;
@@ -968,6 +985,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{TABLE_DESIGNER_URI}}',         u('webview', 'tableDesigner.js'));
         html = html.replace('{{DATA_BROWSER_MANAGER_URI}}',   u('webview', 'dataBrowserManager.js'));
         html = html.replace('{{GRAPH_EXPORT_URI}}',       u('webview', 'graphExport.js'));
+        html = html.replace('{{FOOTPRINT_PROOF_URI}}',      u('webview', 'footprintProof.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
         html = html.replace('{{INDEX_STATS_VIEW_URI}}',     u('webview', 'indexStatsView.js'));
@@ -1028,6 +1046,7 @@ class SqlWayfarerPanel {
         this._compare.dispose().catch(() => {});
         this._dataCompare.dispose().catch(() => {});
         this._dacpac.dispose();
+        this._proof.dispose();
         // NB: do NOT clear the index here. It is a persistent, checksum-validated
         // on-disk cache keyed by server+database — deleting it when the panel
         // closes forces a full rebuild on every reopen (crippling on large

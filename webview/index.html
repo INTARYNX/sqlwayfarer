@@ -949,6 +949,7 @@
                 <button class="fp-tab active" data-fptab="graph">Graph</button>
                 <button class="fp-tab" data-fptab="schema">Schema</button>
                 <button class="fp-tab" data-fptab="tables">Tables</button>
+                <button class="fp-tab fp-tab-proof" data-fptab="proof" title="Run it in a transaction that is rolled back, and see what it really touches">Proof</button>
             </div>
 
             <!-- Graph tab: proc-centric footprint (reads/writes/trigger cascade) -->
@@ -966,6 +967,7 @@
                     <span class="fp-legend-edge"><i class="fp-line fp-line-fk"></i> FK relationship</span>
                     <span class="fp-legend-edge"><i class="fp-line fp-line-trigger"></i> via trigger</span>
                     <span class="fp-legend-edge"><i class="fp-line fp-line-possible"></i> possible</span>
+                    <span id="fpLegendProof" class="fp-legend-edge" hidden title="What the runs of the Proof tab say">✓ confirmed by a run · ⚠ not predicted · faded: not seen</span>
                     <label class="fp-toggle" title="Show or hide the tables the object only reads, to focus on writes and trigger cascades">
                         <input type="checkbox" id="footprintShowReads" checked> Show reads
                     </label>
@@ -1065,6 +1067,27 @@
                     <span id="footprintTablesDocCount" class="fp-doc-count"></span>
                 </div>
                 <div id="footprintTablesDoc" class="footprint-doc"></div>
+            </div>
+
+            <!-- Proof tab: a real run, rolled back, against what the code says -->
+            <div class="fp-panel" data-fppanel="proof">
+                <div class="proof-body">
+                    <div class="proof-side">
+                        <textarea id="proofCall" class="proof-call" spellcheck="false" aria-label="The call to run" placeholder="The call to run"></textarea>
+                        <div class="proof-actions">
+                            <button id="proofRunBtn" class="primary" title="Run this call in a transaction, roll it back, and see what it touched. You are asked first."><i class="codicon codicon-beaker"></i> Run and roll back…</button>
+                            <button id="proofStopBtn" hidden><i class="codicon codicon-debug-stop"></i> Stop</button>
+                            <button id="proofClearBtn" hidden title="Forget the runs of this object"><i class="codicon codicon-clear-all"></i> Forget the runs</button>
+                        </div>
+                        <div id="proofNote" class="proof-note" role="status" aria-live="polite"></div>
+                        <div id="proofList" class="proof-list"></div>
+                    </div>
+                    <div class="proof-main">
+                        <div id="proofViews" class="footprint-tabs proof-views"></div>
+                        <div id="proofLegend" class="proof-legend" hidden><span class="proof-line ran">run</span> <span class="proof-line not-run">not run</span> <span class="proof-line ran heat-3">the slowest</span></div>
+                        <div id="proofDetail" class="proof-detail" tabindex="0" aria-label="The code that ran"></div>
+                    </div>
+                </div>
             </div>
 
             <!-- Shown instead of the tabs when the analysis has nothing to
@@ -1237,6 +1260,7 @@
     <script src="{{DOMAIN_CANVAS_URI}}"></script>
     <script src="{{DOMAIN_MANAGER_URI}}"></script>
     <script src="{{GRAPH_EXPORT_URI}}"></script>
+    <script src="{{FOOTPRINT_PROOF_URI}}"></script>
     <script src="{{FOOTPRINT_MANAGER_URI}}"></script>
     <script src="{{SCHEMA_LAYOUT_URI}}"></script>
     <script src="{{INDEX_STATS_VIEW_URI}}"></script>

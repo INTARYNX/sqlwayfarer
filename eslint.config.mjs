@@ -119,6 +119,7 @@ export default [{
             RecentChanges: "readonly",
             DataCompareManager: "readonly",
             DacpacManager: "readonly",
+            FootprintProof: "readonly",
             LineDiff: "readonly",
             FootprintManager: "readonly",
             SchemaLayout: "readonly",

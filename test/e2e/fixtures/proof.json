@@ -1,0 +1,528 @@
+[
+	{
+		"errors": [],
+		"messages": [],
+		"results": {
+			"sets": 1,
+			"rows": 1
+		},
+		"stopped": null,
+		"kept": "no",
+		"durationMs": 47,
+		"evidence": {
+			"plans": 5,
+			"unreadable": 0,
+			"opaque": [
+				"dbo.Opaque"
+			],
+			"tables": [
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Orders",
+					"reads": 2,
+					"writes": 2,
+					"rowsRead": 2,
+					"rowsWritten": 2,
+					"modules": [
+						1109578991,
+						0,
+						1093578934
+					],
+					"unnamed": false
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Customers",
+					"reads": 2,
+					"writes": 1,
+					"rowsRead": 2,
+					"rowsWritten": 1,
+					"modules": [
+						1109578991,
+						1077578877,
+						1093578934
+					],
+					"unnamed": false
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Audit",
+					"reads": 0,
+					"writes": 1,
+					"rowsRead": 0,
+					"rowsWritten": 1,
+					"modules": [
+						1077578877
+					],
+					"unnamed": false
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Archive_2026",
+					"reads": 0,
+					"writes": 1,
+					"rowsRead": 0,
+					"rowsWritten": 1,
+					"modules": [
+						0
+					],
+					"unnamed": false
+				}
+			],
+			"statements": [
+				{
+					"moduleId": 1109578991,
+					"order": 9,
+					"type": "INSERT",
+					"text": "INSERT dbo.Orders(CustomerId, Total) VALUES (@customer, 100)",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				},
+				{
+					"moduleId": 1077578877,
+					"order": 20,
+					"type": "INSERT",
+					"text": "INSERT dbo.Audit(What, Amount) SELECT N'order of ' + c.Name, i.Total * 1.2 FROM inserted i JOIN dbo.Customers c ON c.Id = i.CustomerId",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				},
+				{
+					"moduleId": 0,
+					"order": 21,
+					"type": "INSERT",
+					"text": "INSERT dbo.Archive_2026 SELECT Id, Total FROM dbo.Orders WHERE CustomerId = @c",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				},
+				{
+					"moduleId": 1109578991,
+					"order": 17,
+					"type": "SELECT",
+					"text": "SELECT dbo.Opaque(1) AS n",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				},
+				{
+					"moduleId": 1093578934,
+					"order": 30,
+					"type": "DELETE",
+					"text": "DELETE dbo.Customers WHERE Id = @id",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				}
+			],
+			"columns": [
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Orders",
+					"column": "CustomerId",
+					"sources": [],
+					"expressions": [
+						"@customer"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Orders",
+					"column": "Total",
+					"sources": [],
+					"expressions": [
+						"($100.0000)"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Orders",
+					"column": "Id",
+					"sources": [],
+					"expressions": [
+						"identity"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Audit",
+					"column": "What",
+					"sources": [
+						"dbo.Customers.Name"
+					],
+					"expressions": [
+						"CONVERT_IMPLICIT(nvarchar(100),N'order of '+dbo.Customers.Name as c.Name,0)"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Audit",
+					"column": "Amount",
+					"sources": [
+						"dbo.Orders.Total"
+					],
+					"expressions": [
+						"CONVERT_IMPLICIT(money,CONVERT_IMPLICIT(numeric(19,4),dbo.Orders.Total as i.Total,0)*(1.2),0)"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Audit",
+					"column": "Id",
+					"sources": [],
+					"expressions": [
+						"identity"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Archive_2026",
+					"column": "Id",
+					"sources": [
+						"dbo.Orders.Id"
+					],
+					"expressions": []
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Archive_2026",
+					"column": "Total",
+					"sources": [
+						"dbo.Orders.Total"
+					],
+					"expressions": []
+				}
+			]
+		},
+		"truncated": [
+			{
+				"database": "Shop",
+				"schema": "dbo",
+				"name": "Staging"
+			}
+		],
+		"modules": [
+			{
+				"id": 1109578991,
+				"name": "dbo.PlaceOrder",
+				"type": "P",
+				"definition": "CREATE PROC dbo.PlaceOrder @customer int, @year int AS\nBEGIN\n    SET NOCOUNT ON;\n    TRUNCATE TABLE dbo.Staging;\n    IF @customer = 99\n        UPDATE dbo.Customers SET Name = N'never' WHERE Id = 99;\n    BEGIN TRY\n        INSERT dbo.Orders(CustomerId, Total) VALUES (@customer, 100);\n        DECLARE @sql nvarchar(max) = N'INSERT dbo.Archive_' + CAST(@year AS nvarchar(4)) + N' SELECT Id, Total FROM dbo.Orders WHERE CustomerId = @c';\n        EXEC sp_executesql @sql, N'@c int', @c = @customer;\n    END TRY\n    BEGIN CATCH\n        INSERT dbo.ErrorLog VALUES (ERROR_MESSAGE());\n    END CATCH;\n    SELECT dbo.Opaque(1) AS n;\n    EXEC dbo.Purge @customer;\nEND",
+				"statements": [
+					{
+						"moduleId": 1109578991,
+						"order": 9,
+						"type": "INSERT",
+						"text": "INSERT dbo.Orders(CustomerId, Total) VALUES (@customer, 100)",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": 221,
+						"line": 8,
+						"unsure": false
+					},
+					{
+						"moduleId": 1109578991,
+						"order": 17,
+						"type": "SELECT",
+						"text": "SELECT dbo.Opaque(1) AS n",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": 595,
+						"line": 15,
+						"unsure": false
+					}
+				],
+				"notRun": [
+					{
+						"start": 143,
+						"end": 198,
+						"line": 6
+					},
+					{
+						"start": 530,
+						"end": 575,
+						"line": 13
+					}
+				]
+			},
+			{
+				"id": 1077578877,
+				"name": "dbo.trOrders",
+				"type": "TR",
+				"definition": "CREATE TRIGGER dbo.trOrders ON dbo.Orders AFTER INSERT AS\r\nINSERT dbo.Audit(What, Amount) SELECT N'order of ' + c.Name, i.Total * 1.2 FROM inserted i JOIN dbo.Customers c ON c.Id = i.CustomerId",
+				"statements": [
+					{
+						"moduleId": 1077578877,
+						"order": 20,
+						"type": "INSERT",
+						"text": "INSERT dbo.Audit(What, Amount) SELECT N'order of ' + c.Name, i.Total * 1.2 FROM inserted i JOIN dbo.Customers c ON c.Id = i.CustomerId",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": 59,
+						"line": 2,
+						"unsure": false
+					}
+				],
+				"notRun": []
+			},
+			{
+				"id": 0,
+				"name": "Dynamic SQL and the call itself",
+				"type": null,
+				"definition": null,
+				"statements": [
+					{
+						"moduleId": 0,
+						"order": 21,
+						"type": "INSERT",
+						"text": "INSERT dbo.Archive_2026 SELECT Id, Total FROM dbo.Orders WHERE CustomerId = @c",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": -1,
+						"line": 0,
+						"unsure": false
+					}
+				],
+				"notRun": []
+			},
+			{
+				"id": 1093578934,
+				"name": "dbo.Purge",
+				"type": "P",
+				"definition": "CREATE PROC dbo.Purge @id int AS DELETE dbo.Customers WHERE Id = @id",
+				"statements": [
+					{
+						"moduleId": 1093578934,
+						"order": 30,
+						"type": "DELETE",
+						"text": "DELETE dbo.Customers WHERE Id = @id",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": 33,
+						"line": 1,
+						"unsure": false
+					}
+				],
+				"notRun": []
+			}
+		]
+	},
+	{
+		"errors": [],
+		"messages": [],
+		"results": {
+			"sets": 1,
+			"rows": 1
+		},
+		"stopped": null,
+		"kept": "no",
+		"durationMs": 16,
+		"evidence": {
+			"plans": 4,
+			"unreadable": 0,
+			"opaque": [
+				"dbo.Opaque"
+			],
+			"tables": [
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Customers",
+					"reads": 0,
+					"writes": 2,
+					"rowsRead": 0,
+					"rowsWritten": 0,
+					"modules": [
+						1109578991,
+						1093578934
+					],
+					"unnamed": false
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "ErrorLog",
+					"reads": 0,
+					"writes": 1,
+					"rowsRead": 0,
+					"rowsWritten": 1,
+					"modules": [
+						1109578991
+					],
+					"unnamed": false
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Orders",
+					"reads": 0,
+					"writes": 1,
+					"rowsRead": 0,
+					"rowsWritten": 0,
+					"modules": [
+						1093578934
+					],
+					"unnamed": true
+				}
+			],
+			"statements": [
+				{
+					"moduleId": 1109578991,
+					"order": 6,
+					"type": "UPDATE",
+					"text": "UPDATE dbo.Customers SET Name = N'never' WHERE Id = 99",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 0
+				},
+				{
+					"moduleId": 1109578991,
+					"order": 14,
+					"type": "INSERT",
+					"text": "INSERT dbo.ErrorLog VALUES (ERROR_MESSAGE())",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				},
+				{
+					"moduleId": 1109578991,
+					"order": 17,
+					"type": "SELECT",
+					"text": "SELECT dbo.Opaque(1) AS n",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 1
+				},
+				{
+					"moduleId": 1093578934,
+					"order": 30,
+					"type": "DELETE",
+					"text": "DELETE dbo.Customers WHERE Id = @id",
+					"count": 1,
+					"elapsedMs": 0,
+					"rows": 0
+				}
+			],
+			"columns": [
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "Customers",
+					"column": "Name",
+					"sources": [],
+					"expressions": [
+						"N'never'"
+					]
+				},
+				{
+					"database": "Shop",
+					"schema": "dbo",
+					"name": "ErrorLog",
+					"column": "Message",
+					"sources": [],
+					"expressions": [
+						"error_message()"
+					]
+				}
+			]
+		},
+		"truncated": [
+			{
+				"database": "Shop",
+				"schema": "dbo",
+				"name": "Staging"
+			}
+		],
+		"modules": [
+			{
+				"id": 1109578991,
+				"name": "dbo.PlaceOrder",
+				"type": "P",
+				"definition": "CREATE PROC dbo.PlaceOrder @customer int, @year int AS\nBEGIN\n    SET NOCOUNT ON;\n    TRUNCATE TABLE dbo.Staging;\n    IF @customer = 99\n        UPDATE dbo.Customers SET Name = N'never' WHERE Id = 99;\n    BEGIN TRY\n        INSERT dbo.Orders(CustomerId, Total) VALUES (@customer, 100);\n        DECLARE @sql nvarchar(max) = N'INSERT dbo.Archive_' + CAST(@year AS nvarchar(4)) + N' SELECT Id, Total FROM dbo.Orders WHERE CustomerId = @c';\n        EXEC sp_executesql @sql, N'@c int', @c = @customer;\n    END TRY\n    BEGIN CATCH\n        INSERT dbo.ErrorLog VALUES (ERROR_MESSAGE());\n    END CATCH;\n    SELECT dbo.Opaque(1) AS n;\n    EXEC dbo.Purge @customer;\nEND",
+				"statements": [
+					{
+						"moduleId": 1109578991,
+						"order": 6,
+						"type": "UPDATE",
+						"text": "UPDATE dbo.Customers SET Name = N'never' WHERE Id = 99",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 0,
+						"start": 143,
+						"line": 6,
+						"unsure": false
+					},
+					{
+						"moduleId": 1109578991,
+						"order": 14,
+						"type": "INSERT",
+						"text": "INSERT dbo.ErrorLog VALUES (ERROR_MESSAGE())",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": 530,
+						"line": 13,
+						"unsure": false
+					},
+					{
+						"moduleId": 1109578991,
+						"order": 17,
+						"type": "SELECT",
+						"text": "SELECT dbo.Opaque(1) AS n",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 1,
+						"start": 595,
+						"line": 15,
+						"unsure": false
+					}
+				],
+				"notRun": [
+					{
+						"start": 221,
+						"end": 282,
+						"line": 8
+					}
+				]
+			},
+			{
+				"id": 1093578934,
+				"name": "dbo.Purge",
+				"type": "P",
+				"definition": "CREATE PROC dbo.Purge @id int AS DELETE dbo.Customers WHERE Id = @id",
+				"statements": [
+					{
+						"moduleId": 1093578934,
+						"order": 30,
+						"type": "DELETE",
+						"text": "DELETE dbo.Customers WHERE Id = @id",
+						"count": 1,
+						"elapsedMs": 0,
+						"rows": 0,
+						"start": 33,
+						"line": 1,
+						"unsure": false
+					}
+				],
+				"notRun": []
+			}
+		]
+	}
+]

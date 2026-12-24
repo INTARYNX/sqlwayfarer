@@ -35,6 +35,7 @@ class MessageHandler {
                 if (message.success && window.recentChanges) window.recentChanges.reset();
                 if (message.success && window.dataCompareManager) window.dataCompareManager.reset();
                 if (message.success && window.dacpacManager) window.dacpacManager.reset();
+                if (message.success && window.footprintProof) window.footprintProof.reset();
                 if (message.success && window.managementManager) window.managementManager.reset();
                 if (message.success && window.agentManager) window.agentManager.reset();
                 if (message.success && window.dataBrowserManager) window.dataBrowserManager.reset();
@@ -222,6 +223,22 @@ class MessageHandler {
 
             case 'queryGraphResult':
                 if (window.footprintManager) window.footprintManager.onQueryGraphResult(message);
+                break;
+
+            case 'proofCall':
+                if (window.footprintProof) window.footprintProof.onCall(message);
+                break;
+
+            case 'proofProgress':
+                if (window.footprintProof) window.footprintProof.onProgress(message);
+                break;
+
+            case 'proofResult':
+                if (window.footprintProof) window.footprintProof.onResult(message);
+                break;
+
+            case 'proofFailed':
+                if (window.footprintProof) window.footprintProof.onFailed(message);
                 break;
 
             case 'footprintDocResult':
@@ -793,6 +810,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const queryFileManager = new QueryFileManager(queryManager);
     queryManager.openScriptInNewTab = text => queryFileManager.addDraftTabWithContent(text);
     const footprintManager = new FootprintManager();
+    const footprintProof = new FootprintProof();
     const schemaSourceManager = new SchemaSourceManager();
     const instanceTree = new InstanceTree();
     const compareManager = new CompareManager();
@@ -842,6 +860,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.tabManager = tabManager;
     window.connectionStatus = connectionStatus;
     window.footprintManager = footprintManager;
+    window.footprintProof = footprintProof;
     window.keyboardShortcuts = new KeyboardShortcuts();
     queryFileManager.restorePanel();
 

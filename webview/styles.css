@@ -3637,6 +3637,51 @@ table.fp-cols .fp-center { text-align: center; }
     padding: 8px 12px 4px;
     font-size: 12px;
 }
+/* === The Proof tab: the call and the tables on the left, the code that ran on the right === */
+.fp-query-mode .fp-tab-proof { display: none; }
+.proof-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 380px) 1fr; gap: 10px; padding: 10px 12px; }
+.proof-side, .proof-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.proof-call {
+    flex: none; height: 130px; resize: vertical; padding: 6px 8px; white-space: pre; overflow: auto;
+    font-family: var(--vscode-editor-font-family, monospace); font-size: 12px;
+    color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent);
+}
+.proof-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.proof-actions button { width: auto; margin: 0; }
+.proof-actions button[hidden] { display: none; }
+.proof-note { font-size: 12px; overflow-wrap: anywhere; color: var(--vscode-descriptionForeground); }
+.proof-note:empty { display: none; }
+.proof-note.error { color: var(--vscode-errorForeground); }
+.proof-note.success { color: var(--vscode-testing-iconPassed, #2e9e44); }
+.proof-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; padding-bottom: 6px; }
+.proof-list .placeholder-text { padding: 4px 10px; }
+.proof-runs { padding: 6px 10px 0; font-size: 12px; font-weight: 600; }
+.proof-row { display: flex; gap: 8px; padding: 3px 10px; font-size: 12px; }
+.proof-text { min-width: 0; }
+.proof-name { overflow-wrap: anywhere; }
+.proof-facts { font-size: 11px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+.proof-confirmed .codicon { color: var(--vscode-testing-iconPassed, #2e9e44); }
+.proof-surprise .codicon { color: var(--vscode-editorWarning-foreground, #cca700); }
+.proof-views { flex-wrap: wrap; padding: 0; }
+.proof-views:empty, .fp-legend-edge[hidden] { display: none; }
+.proof-legend { display: flex; gap: 12px; font-size: 11px; }
+.proof-legend[hidden] { display: none; }
+.proof-legend .proof-line { display: inline-block; padding: 0 6px; min-width: 0; }
+.proof-detail { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; background: var(--vscode-editor-background); font-size: 12px; }
+.proof-line { display: flex; width: max-content; min-width: 100%; line-height: 1.5; border-left: 3px solid transparent; }
+.proof-line.ran { border-left-color: var(--vscode-testing-iconPassed, #2e9e44); }
+.proof-line.not-run { opacity: 0.5; border-left-color: var(--vscode-descriptionForeground); }
+.proof-line.heat-1 { background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 7%, transparent); }
+.proof-line.heat-2 { background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 15%, transparent); }
+.proof-line.heat-3 { background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #cca700) 26%, transparent); }
+.proof-gutter { flex: none; width: 170px; padding-right: 10px; text-align: right; white-space: pre; color: var(--vscode-descriptionForeground); }
+.proof-number { flex: none; width: 36px; padding-right: 10px; text-align: right; color: var(--vscode-editorLineNumber-foreground, var(--vscode-descriptionForeground)); }
+.proof-code { white-space: pre; font-family: var(--vscode-editor-font-family, monospace); }
+.proof-columns { border-collapse: collapse; width: 100%; }
+.proof-columns td:not(.proof-expression) { white-space: pre; overflow-wrap: normal; }
+.proof-columns th, .proof-columns td { padding: 4px 10px; text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; border-bottom: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
+.proof-expression { font-family: var(--vscode-editor-font-family, monospace); }
+
 .footprint-summary { font-weight: 600; }
 .footprint-caveat {
     opacity: 0.7;
