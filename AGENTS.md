@@ -165,6 +165,11 @@ server-level feature gets a door there, not a second screen. What is listed in t
 it is opened. A new query on a given database always goes through
 `QueryFileManager.newQueryOn`.
 
+Under a table, the menus of Columns, Keys, Constraints, Triggers, Indexes, Statistics and of
+what they hold are `PART_LINKS` in `webview/managementLinks.js`; what they depend on (disabled,
+columnstore...) comes with the items of `database/instanceParts.js`.
+`test/liveInstanceParts.test.js` runs every entry on a real server: a new one is driven at once.
+
 The filter box never replaces the tree: `InstanceTree.rows` gets a `search` and keeps
 the rows that match and what holds them. What is open meanwhile is kept apart
 (`search.closed`), so that emptying the box gives the tree back. The filter of a folder
