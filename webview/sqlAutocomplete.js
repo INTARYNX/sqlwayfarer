@@ -117,6 +117,13 @@ class SqlAutocomplete {
                     this.hide(); // that key is not an accept key: the editor gets it
                     return;
                 }
+                // The word is already whole (GO, BEGIN, a full name): Enter is the end of the line,
+                // like in VS Code. Only the case of the word is put right.
+                if (e.key === 'Enter' && this._isWhole()) {
+                    if (this._typed() === this.items[this.selectedIndex].insert) this.hide();
+                    else this.accept();
+                    return;
+                }
                 e.preventDefault();
                 e.stopPropagation();
                 this.accept();
@@ -332,6 +339,20 @@ class SqlAutocomplete {
         rows.forEach((li, i) => li.classList.toggle('selected', i === this.selectedIndex));
         rows[this.selectedIndex].scrollIntoView({ block: 'nearest' });
         this.showInfo();
+    }
+
+    // The selected suggestion is what is typed already.
+    _isWhole() {
+        const item = this.items[this.selectedIndex];
+        if (!item || !this.ctx || item.snippet || item.caretBack || item.retrigger) return false;
+        return this._typed().toLowerCase() === item.insert.toLowerCase();
+    }
+
+    // What the selected suggestion would replace.
+    _typed() {
+        const item = this.items[this.selectedIndex];
+        const start = item.replaceStart === undefined ? this.ctx.partialStart : item.replaceStart;
+        return this.textarea.value.slice(start, this.textarea.selectionStart);
     }
 
     accept() {

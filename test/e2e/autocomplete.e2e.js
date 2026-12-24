@@ -103,6 +103,14 @@ suite('e2e: SQL autocompletion in the real query editor', function () {
 			check(at >= 0 && await open() && (await items()).some(t => t.startsWith('Orders')), theme + ': accepting a schema re-opens the list on its objects (' + (await items()).slice(0, 3) + ')');
 			await p.keyboard.press('Escape');
 
+			// A word typed whole: Enter ends the line (it only puts the case of the keyword right).
+			for (const [text, expected] of [['SELECT 1\nGO', 'SELECT 1\nGO\nSELECT 2'], ['begin', 'BEGIN\nSELECT 2'], ['SELECT * FROM dbo.Employees', 'SELECT * FROM dbo.Employees\nSELECT 2']]) {
+				await fresh(); await type(text); await p.keyboard.press('Enter'); await p.waitForTimeout(60);
+				await p.keyboard.press('Escape'); await type('SELECT 2'); await p.keyboard.press('Escape');
+				const value = await p.evaluate(() => window.queryManager.input.value);
+				check(value.replace(/\n[ \t]+/g, '\n') === expected, `${theme}: "${text}" then Enter: ${JSON.stringify(value)}`);
+			}
+
 			await post({ command: 'autocompleteSettings', settings: { acceptKeys: 'tab' } });
 			await fresh(); await type('SELECT * FROM Emp');
 			await p.keyboard.press('Enter');
