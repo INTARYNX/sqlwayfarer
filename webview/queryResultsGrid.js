@@ -21,6 +21,7 @@ const PLAN_OPS_COLUMNS = [
     { key: 'estimatedRows', label: 'Est. Rows', numeric: true },
     { key: 'actualRows', label: 'Act. Rows', numeric: true, when: a => a.hasActual },
     { key: 'actualExecutions', label: 'Act. Executions', numeric: true, when: a => a.hasActual },
+    { key: 'runPercent', label: 'Cost % (all)', numeric: true, when: a => a.multiStatement },
     { key: 'costPercent', label: 'Cost %', numeric: true },
     { key: 'subtreeCost', label: 'Subtree Cost', numeric: true },
     { key: 'avgRowSize', label: 'Avg Row Size', numeric: true }
@@ -37,7 +38,8 @@ function planCellText(row, key) {
         case 'statement': return QueryManager.truncate(row.statementText, 60) || `Statement ${row.statementId}`;
         case 'operation': return row.physicalOp + (row.logicalOp ? ` (${row.logicalOp})` : '');
         case 'object': return row.object || '';
-        case 'costPercent': return `${row.costPercent.toFixed(1)}%`;
+        case 'runPercent':
+        case 'costPercent': return `${row[key].toFixed(1)}%`;
         case 'subtreeCost': return Number(row.subtreeCost.toFixed(6)).toString();
         default: return row[key] === null ? '–' : Math.round(row[key]).toLocaleString();
     }
@@ -347,7 +349,7 @@ class QueryResultsMethods {
         this._planAnalysis = hasPlan ? QueryPlanAnalyzer.analyze(planXmls) : null;
         this._planXmls = hasPlan ? planXmls : null;
         this._planCompare = null;
-        this._planOpsState = { sortCol: 'costPercent', sortDir: -1, filterText: '' };
+        this._planOpsState = { sortCol: this._planAnalysis && this._planAnalysis.multiStatement ? 'runPercent' : 'costPercent', sortDir: -1, filterText: '' };
         this._planSubtab = 'topops';
 
         // Tabs appear whenever there's more than one grid, or when prints/plan

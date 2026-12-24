@@ -161,6 +161,7 @@ function buildRow(relOp, depth, planIndex, stmt, totalCost) {
         actualRows: hasActual ? sumThreadAttr('ActualRows') : null,
         actualExecutions: hasActual ? sumThreadAttr('ActualExecutions') : null,
         subtreeCost,
+        selfCost,
         costPercent,
         avgRowSize: numberAttr(attrs, 'AvgRowSize'),
         parallel: attrs.Parallel === 'true' || attrs.Parallel === '1',
@@ -207,6 +208,11 @@ class QueryPlanAnalyzer {
                 })(rootRelOp, 0);
             });
         });
+
+        // The percentages of two statements do not compare: 100 % of a statement that costs nothing is
+        // nothing. This one is the share of the whole run.
+        const total = rows.reduce((sum, row) => sum + row.selfCost, 0);
+        rows.forEach(row => { row.runPercent = total > 0 ? (row.selfCost / total) * 100 : 0; });
 
         return { rows, hasActual, multiStatement: statementCount > 1 };
     }

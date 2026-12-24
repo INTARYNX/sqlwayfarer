@@ -87,6 +87,7 @@ suite('QueryPlanAnalyzer', () => {
 		assert.strictEqual(rows[0].costPercent, 100);
 		assert.strictEqual(rows[1].statementId, '2');
 		assert.strictEqual(rows[1].costPercent, 100);
+		assert.deepStrictEqual(rows.map(row => Math.round(row.runPercent)), [33, 67], 'the share of the run compares them');
 	});
 
 	test('a batch that fails to parse contributes no rows, without breaking the others', () => {
