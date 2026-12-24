@@ -70,17 +70,21 @@ class CompareManager {
         this.modeToolbars = {
             ref: document.getElementById('compareRefToolbar'),
             recent: document.getElementById('compareRecentToolbar'),
-            data: document.getElementById('compareDataToolbar')
+            data: document.getElementById('compareDataToolbar'),
+            dacpac: document.getElementById('compareDacpacToolbar')
         };
         this.modeRef = document.getElementById('compareModeRef');
         this.modeRecent = document.getElementById('compareModeRecent');
         this.modeData = document.getElementById('compareModeData');
+        this.modeDacpac = document.getElementById('compareModeDacpac');
         this.refView = document.getElementById('compareRefView');
         this.recentView = document.getElementById('compareRecentView');
         this.dataView = document.getElementById('compareDataView');
+        this.dacpacView = document.getElementById('compareDacpacView');
         this.modeRef.addEventListener('click', () => this.setMode('ref'));
         this.modeRecent.addEventListener('click', () => this.setMode('recent'));
         this.modeData.addEventListener('click', () => this.setMode('data'));
+        this.modeDacpac.addEventListener('click', () => this.setMode('dacpac'));
         this.database = null;     // the database the sources were listed for
         this.sourceFixed = false; // the Compare tab has a database of its own
         this.loaded = null;       // the database the sources were last asked for
@@ -176,12 +180,16 @@ class CompareManager {
         this.modeRecent.setAttribute('aria-selected', String(mode === 'recent'));
         this.modeData.classList.toggle('active', mode === 'data');
         this.modeData.setAttribute('aria-selected', String(mode === 'data'));
+        this.modeDacpac.classList.toggle('active', mode === 'dacpac');
+        this.modeDacpac.setAttribute('aria-selected', String(mode === 'dacpac'));
         this.refView.hidden = mode !== 'ref';
         this.recentView.hidden = mode !== 'recent';
         this.dataView.hidden = mode !== 'data';
+        this.dacpacView.hidden = mode !== 'dacpac';
         this.moveSourceField(mode);
         if (mode === 'recent' && window.recentChanges) window.recentChanges.onActivated(this.database);
         if (mode === 'data' && window.dataCompareManager) window.dataCompareManager.onActivated(this.database);
+        if (mode === 'dacpac' && window.dacpacManager) window.dacpacManager.onActivated(this.database);
     }
 
     // The database selector belongs to the mode that is showing: it is moved
@@ -351,6 +359,7 @@ class CompareManager {
         vscode.postMessage({ command: 'getCompareSources', database: this.database || null });
         if (this.mode === 'recent' && window.recentChanges) window.recentChanges.onActivated(this.database);
         if (this.mode === 'data' && window.dataCompareManager) window.dataCompareManager.onActivated(this.database);
+        if (this.mode === 'dacpac' && window.dacpacManager) window.dacpacManager.onActivated(this.database);
     }
 
     // The database of the Compare tab was changed in its own selector: the
@@ -371,6 +380,15 @@ class CompareManager {
         vscode.postMessage({ command: 'getCompareSources', database });
         if (this.mode === 'recent' && window.recentChanges) window.recentChanges.onActivated(database);
         if (this.mode === 'data' && window.dataCompareManager) window.dataCompareManager.onActivated(database);
+        if (this.mode === 'dacpac' && window.dacpacManager) window.dacpacManager.onActivated(database);
+    }
+
+    // From the menu of the instance tree: a database, in one of the views.
+    openOn(database, mode) {
+        window.tabManager.switchTab('compare');
+        this.el.source.value = database;
+        this.onSourceChanged();
+        this.setMode(mode);
     }
 
     // The databases of the connection: the one to compare is picked here.

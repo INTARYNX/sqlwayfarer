@@ -355,6 +355,7 @@
                         <button id="compareModeRef" class="panel-tab active" role="tab" aria-selected="true" aria-controls="compareRefView" title="What changed since a snapshot, or another database, and the script that repeats it"><i class="codicon codicon-git-compare"></i> Compared with a reference</button>
                         <button id="compareModeRecent" class="panel-tab" role="tab" aria-selected="false" aria-controls="compareRecentView" title="What was created or altered lately, from the dates of the server: no snapshot needed"><i class="codicon codicon-history"></i> Modified since…</button>
                         <button id="compareModeData" class="panel-tab" role="tab" aria-selected="false" aria-controls="compareDataView" title="Compare the rows of chosen tables with a reference, and the script that repeats the difference"><i class="codicon codicon-table"></i> Data</button>
+                        <button id="compareModeDacpac" class="panel-tab" role="tab" aria-selected="false" aria-controls="compareDacpacView" title="Compare with a DACPAC file, and extract, export or import DACPAC and BACPAC files"><i class="codicon codicon-package"></i> DACPAC</button>
                     </div>
                     <div id="compareRefView" class="compare-view" role="tabpanel">
                         <div class="compare-toolbar" id="compareRefToolbar">
@@ -473,6 +474,44 @@
                             <button id="dataApplyBtn" disabled title="Apply the script to another database, after a confirmation"><i class="codicon codicon-play"></i> Apply…</button>
                             <button id="dataExportBtn" disabled title="Save the picked tables in a zip: the counts and the script"><i class="codicon codicon-file-zip"></i> Export zip…</button>
                             <button id="dataScriptBtn" class="primary" disabled title="Write the script in a new query, to read before it is run"><i class="codicon codicon-file-code"></i> Script to editor</button>
+                        </div>
+                    </div>
+                    <!-- A database against a DACPAC file, through the SqlPackage of the computer. -->
+                    <div id="compareDacpacView" class="compare-view" role="tabpanel" hidden>
+                        <div class="compare-toolbar" id="compareDacpacToolbar">
+                            <button id="dacpacPickBtn" title="Choose the DACPAC file the database has to be like"><i class="codicon codicon-folder-opened"></i> DACPAC file…</button>
+                            <span id="dacpacFile" class="dacpac-file">No file</span>
+                            <button id="dacpacRunBtn" class="primary" disabled title="What has to change in the database to be like the file. Nothing is changed."><i class="codicon codicon-git-compare"></i> Compare</button>
+                            <button id="dacpacCancelBtn" hidden title="Stop the comparison"><i class="codicon codicon-debug-stop"></i> Stop</button>
+                            <label class="compare-option" title="Off: what is in the database and not in the file is left alone. The users, the roles and the permissions are never dropped."><input type="checkbox" id="dacpacDropExtra"> Drop what is not in the file</label>
+                            <label class="compare-option" title="Off: the script stops before a change that would lose rows, when the table has some."><input type="checkbox" id="dacpacDataLoss"> Allow data loss</label>
+                            <span class="dacpac-files">
+                                <button id="dacpacExtractBtn" disabled title="Write the schema of the database in a DACPAC file"><i class="codicon codicon-package"></i> Extract DACPAC…</button>
+                                <button id="dacpacExportBtn" disabled title="Write the schema and the data of the database in a BACPAC file"><i class="codicon codicon-export"></i> Export BACPAC…</button>
+                                <button id="dacpacImportBtn" disabled title="Create a database from a BACPAC file"><i class="codicon codicon-desktop-download"></i> Import BACPAC…</button>
+                            </span>
+                        </div>
+                        <div id="dacpacNote" class="compare-note" role="status" aria-live="polite"></div>
+                        <div id="dacpacMissing" class="compare-empty" hidden>
+                            <p>DACPAC and BACPAC files are read and written by <strong>SqlPackage</strong>, a free tool of Microsoft that was not found on this computer. It is not part of SQL Wayfarer and has its own license.</p>
+                            <p>SqlPackage sends usage data to Microsoft by default: SQL Wayfarer always turns that off when it runs it.</p>
+                            <p><button id="dacpacInstallBtn" class="primary"><i class="codicon codicon-cloud-download"></i> Get SqlPackage…</button> <button id="dacpacCheckBtn"><i class="codicon codicon-refresh"></i> Look again</button></p>
+                        </div>
+                        <div id="dacpacEmpty" class="compare-empty">
+                            <p>Choose a <strong>DACPAC</strong> file, the schema of a database as SSDT, SQL projects and SqlPackage build it. You get what would change in the database to be like the file, and the script.</p>
+                            <p>Nothing is run: the script goes to the editor, for you to read first.</p>
+                        </div>
+                        <div id="dacpacResult" class="compare-result" hidden>
+                            <div class="compare-list-pane">
+                                <div id="dacpacSummary" class="compare-summary"></div>
+                                <input type="text" id="dacpacFilter" class="sql-files-filter" placeholder="Filter objects…" spellcheck="false" aria-label="Filter objects">
+                                <div id="dacpacList" class="compare-list" role="listbox" aria-label="What changes in the database"></div>
+                            </div>
+                            <div id="dacpacScript" class="compare-detail-pane dacpac-script" tabindex="0" aria-label="The script"></div>
+                        </div>
+                        <div id="dacpacFooter" class="compare-footer" hidden>
+                            <span id="dacpacCounts" class="compare-selected"></span>
+                            <button id="dacpacScriptBtn" class="primary" title="Write the script in a new query, in SQLCMD mode, to read before it is run"><i class="codicon codicon-file-code"></i> Script to editor</button>
                         </div>
                     </div>
                 </div>
@@ -1179,6 +1218,7 @@
     <script src="{{COMPARE_MANAGER_URI}}"></script>
     <script src="{{RECENT_CHANGES_URI}}"></script>
     <script src="{{DATA_COMPARE_MANAGER_URI}}"></script>
+    <script src="{{DACPAC_MANAGER_URI}}"></script>
     <script src="{{MANAGEMENT_ACTIONS_URI}}"></script>
     <script src="{{MANAGEMENT_LINKS_URI}}"></script>
     <script src="{{MANAGEMENT_OVERVIEW_URI}}"></script>

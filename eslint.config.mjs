@@ -118,6 +118,7 @@ export default [{
             AGENT_CATEGORIES: "readonly",
             RecentChanges: "readonly",
             DataCompareManager: "readonly",
+            DacpacManager: "readonly",
             LineDiff: "readonly",
             FootprintManager: "readonly",
             SchemaLayout: "readonly",

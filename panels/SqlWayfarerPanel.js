@@ -44,6 +44,9 @@ const QueryHandlers = require('./handlers/QueryHandlers');
 const InstanceHandlers = require('./handlers/InstanceHandlers');
 const CompareHandlers = require('./handlers/CompareHandlers');
 const DataCompareHandlers = require('./handlers/DataCompareHandlers');
+const DacpacHandlers = require('./handlers/DacpacHandlers');
+const { createDacpacUi } = require('./handlers/dacpacUi');
+const { findSqlPackage } = require('../database/sqlPackage');
 const RecentHandlers = require('./handlers/RecentHandlers');
 const QueryFileHandlers = require('./handlers/QueryFileHandlers');
 const ExportHandlers = require('./handlers/ExportHandlers');
@@ -238,6 +241,16 @@ class SqlWayfarerPanel {
                     filters: { Zip: ['zip'] }
                 });
                 return uri ? uri.fsPath : null;
+            }
+        });
+        // DACPAC and BACPAC files, through the SqlPackage of the computer.
+        this._dacpac = new DacpacHandlers(post, {
+            connectionManager: this._connectionManager,
+            ui: createDacpacUi(vscode),
+            findTool: () => findSqlPackage({ configured: vscode.workspace.getConfiguration('sqlwayfarer').get('sqlPackage.path', '').trim() }),
+            onDatabaseCreated: () => {
+                this._db.handleGetDatabases().catch(() => {});
+                this._instance.handleGetInstanceDatabases().catch(() => {});
             }
         });
         this._instance = new InstanceHandlers(post, {
@@ -588,6 +601,7 @@ class SqlWayfarerPanel {
             await this._query.resetSession();
             await this._compare.reset();
             this._dataCompare.reset();
+            this._dacpac.handleCancel();
             this._dataBrowser.reset();
             await this._connectNow();
         } finally {
@@ -738,6 +752,14 @@ class SqlWayfarerPanel {
             case 'exportDataZip':                await this._dataCompare.handleExportZip(message.ids, message.includeDeletes); break;
             case 'applyDataCompare':             await this._dataCompare.handleApply(message.ids, message.includeDeletes, message.connection, message.database); break;
             case 'cancelApplyDataCompare':        this._dataCompare.handleCancelApply(); break;
+            case 'getSqlPackage':                this._dacpac.handleGetTool(); break;
+            case 'installSqlPackage':            await this._dacpac.handleInstall(); break;
+            case 'pickDacpac':                   await this._dacpac.handlePickDacpac(); break;
+            case 'compareDacpac':                await this._dacpac.handleCompare(message.database, message.path, message.dropExtra, message.allowDataLoss); break;
+            case 'cancelDacpac':                 this._dacpac.handleCancel(); break;
+            case 'extractDacpac':                await this._dacpac.handleExtract(message.database); break;
+            case 'exportBacpac':                 await this._dacpac.handleExport(message.database); break;
+            case 'importBacpac':                 await this._dacpac.handleImport(); break;
             case 'getInstanceDatabases':         await this._instance.handleGetInstanceDatabases(); break;
             case 'getInstanceObjects':           await this._instance.handleGetInstanceObjects(message.database); break;
             case 'getInstanceParts':             await this._instance.handleGetInstanceParts(message.database, message.schema, message.name, message.objectType); break;
@@ -930,6 +952,7 @@ class SqlWayfarerPanel {
         html = html.replace('{{COMPARE_MANAGER_URI}}',      u('webview', 'compareManager.js'));
         html = html.replace('{{RECENT_CHANGES_URI}}',       u('webview', 'recentChanges.js'));
         html = html.replace('{{DATA_COMPARE_MANAGER_URI}}',  u('webview', 'dataCompareManager.js'));
+        html = html.replace('{{DACPAC_MANAGER_URI}}',        u('webview', 'dacpacManager.js'));
         html = html.replace('{{MANAGEMENT_ACTIONS_URI}}',     u('webview', 'managementActions.js'));
         html = html.replace('{{MANAGEMENT_LINKS_URI}}',       u('webview', 'managementLinks.js'));
         html = html.replace('{{MANAGEMENT_OVERVIEW_URI}}',    u('webview', 'managementOverview.js'));
@@ -1004,6 +1027,7 @@ class SqlWayfarerPanel {
         this._syntax.reset().catch(() => {});
         this._compare.dispose().catch(() => {});
         this._dataCompare.dispose().catch(() => {});
+        this._dacpac.dispose();
         // NB: do NOT clear the index here. It is a persistent, checksum-validated
         // on-disk cache keyed by server+database — deleting it when the panel
         // closes forces a full rebuild on every reopen (crippling on large

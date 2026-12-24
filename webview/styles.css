@@ -5191,6 +5191,16 @@ table.fp-cols .fp-center { text-align: center; }
 .compare-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .compare-view[hidden] { display: none; }
 
+/* The DACPAC view: the script on the right, and the lines of the object that was picked. */
+.dacpac-file { min-width: 0; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.compare-toolbar button[hidden] { display: none; }
+.dacpac-files { display: inline-flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.dacpac-type { flex: none; font-size: 11px; color: var(--vscode-descriptionForeground); }
+.compare-row.active .dacpac-type { color: inherit; }
+.dacpac-script { display: block; font-family: var(--vscode-editor-font-family, monospace); font-size: 12px; line-height: 1.45; }
+.dacpac-line { white-space: pre; width: max-content; min-width: 100%; }
+.dacpac-line.current { background: var(--vscode-list-inactiveSelectionBackground, var(--vscode-list-hoverBackground)); }
+
 .recent-row { display: flex; align-items: center; gap: 8px; padding: 3px 10px; font-size: 12px; cursor: pointer; min-width: 0; }
 .recent-row:hover { background: var(--vscode-list-hoverBackground); }
 .recent-row.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }

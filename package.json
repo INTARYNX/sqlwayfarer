@@ -455,6 +455,12 @@
           "default": true,
           "description": "Keep the dependency index on disk between sessions, in the extension's own storage folder (removed when the extension is uninstalled). When off, the index lives in memory for the current session only and is rebuilt at the next launch."
         },
+        "sqlwayfarer.sqlPackage.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Full path of SqlPackage, the tool of Microsoft used for DACPAC and BACPAC files (it is not part of the extension). When empty, it is looked for in the PATH, among the .NET tools and in the folders of SQL Server."
+        },
         "sqlwayfarer.queryHistory.enabled": {
           "type": "boolean",
           "default": true,

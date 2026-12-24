@@ -652,8 +652,10 @@ class QueryManager {
         this._parsedMarks = count > 0 && !this.syntaxEnabled;
     }
 
-    toggleSqlcmdMode() {
-        this.sqlcmdMode = !this.sqlcmdMode;
+    toggleSqlcmdMode() { this.setSqlcmdMode(!this.sqlcmdMode); }
+
+    setSqlcmdMode(on) {
+        this.sqlcmdMode = on;
         this.sqlcmdModeToggle.classList.toggle('active', this.sqlcmdMode);
         this.sqlcmdModeToggle.title = this.sqlcmdMode
             ? 'SQLCMD mode: ON - :setvar and $(var), :r includes and :on error are processed before the script runs'

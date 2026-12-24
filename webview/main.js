@@ -34,6 +34,7 @@ class MessageHandler {
                 if (message.success && window.compareManager) window.compareManager.reset();
                 if (message.success && window.recentChanges) window.recentChanges.reset();
                 if (message.success && window.dataCompareManager) window.dataCompareManager.reset();
+                if (message.success && window.dacpacManager) window.dacpacManager.reset();
                 if (message.success && window.managementManager) window.managementManager.reset();
                 if (message.success && window.agentManager) window.agentManager.reset();
                 if (message.success && window.dataBrowserManager) window.dataBrowserManager.reset();
@@ -558,6 +559,26 @@ class MessageHandler {
                 if (window.dataCompareManager) window.dataCompareManager.onApplyDeclined();
                 break;
 
+            case 'dacpacTool':
+                if (window.dacpacManager) window.dacpacManager.onTool(message);
+                break;
+
+            case 'dacpacPicked':
+                if (window.dacpacManager) window.dacpacManager.onPicked(message);
+                break;
+
+            case 'dacpacProgress':
+                if (window.dacpacManager) window.dacpacManager.onProgress(message);
+                break;
+
+            case 'dacpacResult':
+                if (window.dacpacManager) window.dacpacManager.onResult(message);
+                break;
+
+            case 'dacpacFailed':
+                if (window.dacpacManager) window.dacpacManager.onFailed(message);
+                break;
+
             case 'instanceDatabases':
                 if (window.instanceTree) window.instanceTree.onDatabases(message);
                 break;
@@ -777,6 +798,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const compareManager = new CompareManager();
     const recentChanges = new RecentChanges();
     const dataCompareManager = new DataCompareManager();
+    const dacpacManager = new DacpacManager();
     const managementManager = new ManagementManager();
     const agentManager = new AgentManager();
     const exportQueue = new ExportQueue();
@@ -810,6 +832,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.compareManager = compareManager;
     window.recentChanges = recentChanges;
     window.dataCompareManager = dataCompareManager;
+    window.dacpacManager = dacpacManager;
     window.managementManager = managementManager;
     window.agentManager = agentManager;
     window.exportQueue = exportQueue;
