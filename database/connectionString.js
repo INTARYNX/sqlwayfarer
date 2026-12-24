@@ -15,13 +15,35 @@
 
 const { parseServerAddress } = require('./serverAddress');
 
+const isOdbc = text => /(?:^|;)\s*driver\s*=/i.test(text);
+
+// The "}" that closes the value opened at `open`, when it ends the value; -1 otherwise.
+function closingBrace(text, open) {
+    for (let i = open + 1; i < text.length; i++) {
+        if (text[i] !== '}') continue;
+        if (text[i + 1] === '}') { i++; continue; }
+        return /^\s*(?:;|$)/.test(text.slice(i + 1)) ? i : -1;
+    }
+    return -1;
+}
+
 function splitSegments(text) {
     const source = String(text || '');
     const segments = [];
     let current = '';
     let quote = null;
+    const odbc = isOdbc(source);
     for (let i = 0; i < source.length; i++) {
         const ch = source[i];
+        // ODBC quotes a value with braces: Pwd={a;b}. Only a "}" that is doubled is in the value.
+        if (!quote && ch === '{' && /=\s*$/.test(current)) {
+            const end = closingBrace(source, i);
+            if (end > 0 && (odbc || source.slice(i, end).includes(';'))) {
+                current += source.slice(i, end + 1);
+                i = end;
+                continue;
+            }
+        }
         if (quote) {
             current += ch;
             if (ch === quote) {
@@ -43,8 +65,9 @@ function splitSegments(text) {
     return segments;
 }
 
-function unquote(value) {
+function unquote(value, odbc = false) {
     const text = String(value || '').trim();
+    if (text.startsWith('{') && text.endsWith('}') && (odbc || text.includes(';'))) return text.slice(1, -1).replace(/}}/g, '}');
     if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
         const q = text[0];
         return text.slice(1, -1).replace(new RegExp(q + q, 'g'), q);
@@ -58,7 +81,7 @@ function normalizeKey(key) {
 
 function parseBool(value) {
     const text = String(value || '').trim().toLowerCase();
-    if (['true', 'yes', '1', 'on', 'mandatory'].includes(text)) return true;
+    if (['true', 'yes', '1', 'on', 'mandatory', 'sspi'].includes(text)) return true;
     if (['false', 'no', '0', 'off'].includes(text)) return false;
     return undefined;
 }
@@ -68,7 +91,7 @@ function parseConnectionString(text) {
     for (const segment of splitSegments(text)) {
         const eq = segment.indexOf('=');
         if (eq <= 0) continue;
-        raw[normalizeKey(segment.slice(0, eq))] = unquote(segment.slice(eq + 1));
+        raw[normalizeKey(segment.slice(0, eq))] = unquote(segment.slice(eq + 1), isOdbc(String(text || '')));
     }
     const result = {};
     const server = raw['server'] !== undefined ? raw['server']

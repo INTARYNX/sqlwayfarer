@@ -23,6 +23,19 @@ suite('parseConnectionString', () => {
 		assert.strictEqual(parseConnectionString('Server=h;Password="a;b""c"').password, 'a;b"c');
 	});
 
+	test('the braces of ODBC quote a value, and nothing of a password stays in the saved string', () => {
+		const odbc = 'Driver={ODBC Driver 18 for SQL Server};Server=h;Uid=u;Pwd={a;b}}c};Database=D';
+		assert.deepStrictEqual([parseConnectionString(odbc).password, parseConnectionString(odbc).database], ['a;b}c', 'D']);
+		assert.strictEqual(removePassword(odbc), 'Driver={ODBC Driver 18 for SQL Server};Server=h;Uid=u;Database=D');
+		assert.strictEqual(parseConnectionString('Driver={x};Server=h;Uid=u;Pwd={abc}').password, 'abc');
+		assert.strictEqual(removePassword('Server=h;Uid=u;Pwd={abc;rest}'), 'Server=h;Uid=u');
+		assert.strictEqual(parseConnectionString('Server=h;User Id=u;Password={abc}').password, '{abc}', 'ADO.NET keeps them');
+	});
+
+	test('Integrated Security=SSPI is Windows, even with a user in the string', () => {
+		assert.strictEqual(parseConnectionString('Server=h;Integrated Security=SSPI;User ID=u').authType, 'windows');
+	});
+
 	test('removePassword drops the secret and keeps the other options', () => {
 		const clean = removePassword('Server=localhost;User ID=sa;Password="a;b";Database=Demo;Trust Server Certificate=True');
 		assert.strictEqual(clean, 'Server=localhost;User ID=sa;Database=Demo;Trust Server Certificate=True');
