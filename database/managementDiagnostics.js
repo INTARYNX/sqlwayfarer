@@ -510,33 +510,45 @@ async function duplicateIndexes(reports, db) {
            STUFF((SELECT ',' + CAST(ic.column_id AS varchar(10)) + CASE WHEN ic.is_descending_key = 1 THEN 'D' ELSE 'A' END
                   FROM sys.index_columns ic WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
                   ORDER BY ic.key_ordinal FOR XML PATH('')), 1, 1, '') AS keys,
-           ISNULL(STUFF((SELECT ',' + CAST(ic.column_id AS varchar(10))
-                  FROM sys.index_columns ic WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 1
-                  ORDER BY ic.column_id FOR XML PATH('')), 1, 1, ''), '') AS includes,
            STUFF((SELECT ', ' + c.name FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
                   WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
                   ORDER BY ic.key_ordinal FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') AS key_columns
     FROM sys.indexes i
     JOIN sys.tables t ON t.object_id = i.object_id
     WHERE t.is_ms_shipped = 0 AND i.type IN (1, 2) AND i.name IS NOT NULL AND i.is_disabled = 0
+), pairs AS (
+    -- a: the index that may go; b: the one that would do its work. What b does not have of a is lost.
+    SELECT a.object_id, a.name AS index_name, b.name AS made_redundant_by, a.key_columns, b.key_columns AS other_key_columns,
+           a.index_id, b.index_id AS other_id, CASE WHEN a.keys = b.keys THEN 1 ELSE 0 END AS same_keys,
+           CASE WHEN b.type = 1 THEN NULL ELSE STUFF((SELECT ', ' + c.name FROM sys.index_columns ic JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+                  WHERE ic.object_id = a.object_id AND ic.index_id = a.index_id AND ic.is_included_column = 1
+                    AND NOT EXISTS (SELECT 1 FROM sys.index_columns o WHERE o.object_id = b.object_id AND o.index_id = b.index_id AND o.column_id = ic.column_id)
+                  ORDER BY ic.index_column_id FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') END AS lost_includes,
+           CASE WHEN EXISTS (SELECT column_id FROM sys.index_columns o WHERE o.object_id = b.object_id AND o.index_id = b.index_id AND o.is_included_column = 1
+                             EXCEPT SELECT column_id FROM sys.index_columns ic WHERE ic.object_id = a.object_id AND ic.index_id = a.index_id) THEN 1 ELSE 0 END AS other_has_more,
+           CASE WHEN b.type = 1 OR b.is_unique = 1 OR b.is_primary_key = 1 OR b.is_unique_constraint = 1 THEN 1 ELSE 0 END AS other_stays
+    FROM k a
+    JOIN k b ON b.object_id = a.object_id AND b.index_id <> a.index_id AND b.filter_definition = a.filter_definition
+            AND (b.keys = a.keys OR b.keys LIKE a.keys + ',%')
+    WHERE a.type = 2 AND a.is_unique = 0 AND a.is_primary_key = 0 AND a.is_unique_constraint = 0
 )
-SELECT OBJECT_SCHEMA_NAME(a.object_id) AS schema_name, OBJECT_NAME(a.object_id) AS table_name,
-       a.name AS index_name, b.name AS made_redundant_by,
-       CASE WHEN a.keys = b.keys AND a.includes = b.includes THEN 'Same keys and includes'
-            WHEN a.keys = b.keys THEN 'Same keys, other includes'
-            ELSE 'Its keys start the keys of the other' END AS relation,
-       a.key_columns, b.key_columns AS other_key_columns
-FROM k a
-JOIN k b ON b.object_id = a.object_id AND b.index_id <> a.index_id AND b.filter_definition = a.filter_definition
-        AND (b.keys = a.keys OR b.keys LIKE a.keys + ',%')
-        AND (a.keys <> b.keys OR a.index_id > b.index_id)
-WHERE a.type = 2 AND a.is_unique = 0 AND a.is_primary_key = 0 AND a.is_unique_constraint = 0
-ORDER BY schema_name, table_name, a.name`;
+SELECT OBJECT_SCHEMA_NAME(object_id) AS schema_name, OBJECT_NAME(object_id) AS table_name, index_name, made_redundant_by,
+       CASE WHEN same_keys = 1 AND lost_includes IS NULL AND other_has_more = 0 THEN 'Same keys and includes'
+            WHEN same_keys = 1 AND lost_includes IS NULL THEN 'Same keys, the other one includes more'
+            WHEN same_keys = 1 THEN 'Same keys, other includes: one index with the includes of both would do'
+            WHEN lost_includes IS NULL THEN 'Its keys start the keys of the other'
+            ELSE 'Its keys start the keys of the other, which lacks some of its includes' END AS relation,
+       key_columns, other_key_columns, ISNULL(lost_includes, '') AS lost_includes
+FROM pairs
+-- With the same keys, one of the two is listed: the one the other covers, and the last created when both would do.
+WHERE same_keys = 0 OR other_stays = 1 OR (lost_includes IS NULL AND other_has_more = 1)
+   OR (index_id > other_id AND (lost_includes IS NULL OR other_has_more = 1))
+ORDER BY schema_name, table_name, index_name`;
     const rows = await reports.rows(db, sql);
     return {
-        sections: [section('Redundant indexes', ['schema_name', 'table_name', 'index_name', 'made_redundant_by', 'relation', 'key_columns', 'other_key_columns'], rows)],
+        sections: [section('Redundant indexes', ['schema_name', 'table_name', 'index_name', 'made_redundant_by', 'relation', 'key_columns', 'other_key_columns', 'lost_includes'], rows)],
         sql,
-        note: 'A nonclustered index whose keys are the same as, or the start of, the keys of another index on the same table: the other one can serve the same seeks. Look at the included columns before dropping one.'
+        note: 'A nonclustered index whose keys are the same as, or the start of, the keys of another index on the same table: the other one can serve the same seeks. "lost_includes" are the columns the other one does not have: the queries that read them would go to the table, so add them to the other index before dropping this one.'
     };
 }
 
@@ -559,12 +571,15 @@ FROM sys.foreign_keys fk
 WHERE NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     WHERE i.object_id = fk.parent_object_id AND i.index_id > 0 AND i.is_disabled = 0 AND i.type IN (1, 2)
-      AND NOT EXISTS (
-          SELECT 1 FROM sys.foreign_key_columns fkc
-          WHERE fkc.constraint_object_id = fk.object_id
-            AND NOT EXISTS (SELECT 1 FROM sys.index_columns ic
-                            WHERE ic.object_id = i.object_id AND ic.index_id = i.index_id
-                              AND ic.column_id = fkc.parent_column_id AND ic.key_ordinal = fkc.constraint_column_id))
+      -- A filtered index does not have every row, unless it only leaves out the NULLs of the column.
+      AND (i.has_filter = 0 OR i.filter_definition = (SELECT '(' + QUOTENAME(MAX(c.name)) + ' IS NOT NULL)' FROM sys.foreign_key_columns fkc
+              JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
+              WHERE fkc.constraint_object_id = fk.object_id HAVING COUNT(*) = 1))
+      -- The first columns of the index are those of the key, in whatever order.
+      AND (SELECT COUNT(*) FROM sys.foreign_key_columns fkc WHERE fkc.constraint_object_id = fk.object_id)
+        = (SELECT COUNT(*) FROM sys.foreign_key_columns fkc JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.column_id = fkc.parent_column_id
+           WHERE fkc.constraint_object_id = fk.object_id
+             AND ic.key_ordinal BETWEEN 1 AND (SELECT COUNT(*) FROM sys.foreign_key_columns n WHERE n.constraint_object_id = fk.object_id))
 )
 ORDER BY schema_name, table_name, fk.name`;
     const found = await reports.rows(db, sql);
