@@ -43,7 +43,8 @@ class CommentsService {
             LEFT JOIN sys.extended_properties ep
                 ON ep.major_id = ${objectIdExpr}
                 AND ep.class = 1
-                AND ep.minor_id = c.ORDINAL_POSITION
+                -- Not ORDINAL_POSITION: once a column was dropped, the two are no longer the same.
+                AND ep.minor_id = COLUMNPROPERTY(${objectIdExpr}, c.COLUMN_NAME, 'ColumnId')
                 AND ep.name = 'MS_Description'
             WHERE c.TABLE_SCHEMA = @schema AND c.TABLE_NAME = @objectName
             ORDER BY c.ORDINAL_POSITION
@@ -132,9 +133,7 @@ class CommentsService {
                 SELECT 1 FROM sys.extended_properties ep
                 INNER JOIN sys.objects o ON ep.major_id = o.object_id
                 INNER JOIN sys.schemas s ON o.schema_id = s.schema_id
-                INNER JOIN INFORMATION_SCHEMA.COLUMNS c ON c.TABLE_SCHEMA = s.name
-                    AND c.TABLE_NAME = o.name AND c.COLUMN_NAME = @columnName
-                    AND ep.minor_id = c.ORDINAL_POSITION
+                INNER JOIN sys.columns c ON c.object_id = o.object_id AND c.name = @columnName AND ep.minor_id = c.column_id
                 WHERE ep.class = 1 AND ep.name = 'MS_Description' AND s.name = @schema AND o.name = @objectName
             )`
             : `EXISTS (
