@@ -1042,6 +1042,9 @@
                     <label class="fp-toggle" title="List every column of each table instead of only its keys">
                         <input type="checkbox" id="footprintSchemaAllColumns"> All columns
                     </label>
+                    <label class="fp-toggle" id="footprintSchemaFunctionsLabel" hidden title="Draw the table-valued functions too, with the columns they give back. They have no key, so no line joins them.">
+                        <input type="checkbox" id="footprintSchemaFunctions"> Functions <span id="footprintSchemaFunctionsCount"></span>
+                    </label>
                     <!-- Expand is a schema-wide action, not a tool of the tables
                          list: it lives in the bar of the tab, with the other
                          controls that apply to the whole schema. -->

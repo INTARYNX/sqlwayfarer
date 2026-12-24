@@ -3659,6 +3659,7 @@ table.fp-cols .fp-center { text-align: center; }
 .fp-line-join           { border-top: 2px solid #4a9eda; }
 .fp-line-join-unconfident { border-top: 2px dashed #8892a0; }
 
+.fp-toggle[hidden] { display: none; }
 .fp-toggle {
     display: inline-flex;
     align-items: center;

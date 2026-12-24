@@ -149,6 +149,14 @@ class FootprintManager {
             this._applyReadsVisibility();
         });
 
+        // The functions a module reads are often as many as its tables, bigger, and joined to nothing:
+        // the schema starts with the tables.
+        this.schemaFunctionsChk = document.getElementById('footprintSchemaFunctions');
+        if (this.schemaFunctionsChk) this.schemaFunctionsChk.addEventListener('change', () => {
+            this._schemaFocus = null;
+            for (const entry of this._schemaHistory) entry.positions = null;
+            this._renderSchema();
+        });
         this.schemaAllColumnsChk = document.getElementById('footprintSchemaAllColumns');
         if (this.schemaAllColumnsChk) this.schemaAllColumnsChk.addEventListener('change', () => {
             this._schemaAllColumns = this.schemaAllColumnsChk.checked;
@@ -234,6 +242,7 @@ class FootprintManager {
         if (this.showReadsChk) this.showReadsChk.checked = true;
         this._schemaAllColumns = false;
         if (this.schemaAllColumnsChk) this.schemaAllColumnsChk.checked = false;
+        if (this.schemaFunctionsChk) this.schemaFunctionsChk.checked = false;
         this._fp = null;
         this._doc = null;
         this._docByName = {};
@@ -271,6 +280,7 @@ class FootprintManager {
         this._ownerQueryTabId = window.queryFileManager ? window.queryFileManager.activeTabId : null;
         this._schemaAllColumns = false;
         if (this.schemaAllColumnsChk) this.schemaAllColumnsChk.checked = false;
+        if (this.schemaFunctionsChk) this.schemaFunctionsChk.checked = false;
         this._fp = null;
         this._doc = null;
         this._docByName = {};
@@ -1185,7 +1195,8 @@ class FootprintManager {
     // smaller set but unable to show an FK between two non-seed tables.
     _schemaElements(related, manual, relationships) {
         const elements = [];
-        const seedNames = new Set(this._fp.tables.map(t => t.qualifiedName.toLowerCase()));
+        const seeds = this._schemaSeeds();
+        const seedNames = new Set(seeds.map(t => t.qualifiedName.toLowerCase()));
         const nodeId = (name) => `s::${name}`;
         const addTableNode = (name, kind, objKind, database) => {
             const d = this._docByName[name.toLowerCase()];
@@ -1193,7 +1204,7 @@ class FootprintManager {
             elements.push({ data: { id: nodeId(name), qname: name, kind, objKind: objKind || 'table', isExternal: !!database, database: database || null, label: FootprintManager._schemaLabel(name, d, this._schemaAllColumns, isFunction) } });
         };
 
-        for (const t of this._fp.tables) addTableNode(t.qualifiedName, 'seed', t.kind, t.database);
+        for (const t of seeds) addTableNode(t.qualifiedName, 'seed', t.kind, t.database);
         const drawnNames = new Set(seedNames);
         for (const r of related || []) {
             if (drawnNames.has(r.qualifiedName.toLowerCase())) continue; // already drawn as a seed table
@@ -1230,6 +1241,13 @@ class FootprintManager {
         return elements;
     }
 
+    // What the footprint names and the schema draws: the functions only when asked, or when there is nothing else.
+    _schemaSeeds() {
+        const tables = this._fp.tables.filter(t => t.kind !== 'function');
+        const drawAll = tables.length === 0 || !this.schemaFunctionsChk || this.schemaFunctionsChk.checked;
+        return drawAll ? this._fp.tables : tables;
+    }
+
     _renderSchema() {
         if (!this._ensureRegistered() || !this._fp) return;
         // The very first render of a freshly opened footprint/query: the
@@ -1237,6 +1255,12 @@ class FootprintManager {
         // first Expand/Add returns to it.
         if (this._schemaHistory.length === 0) this._pushSchemaHistory();
         this._renderTablesPanel();
+        const functions = this._fp.tables.filter(t => t.kind === 'function').length;
+        const label = document.getElementById('footprintSchemaFunctionsLabel');
+        if (label) {
+            label.hidden = functions === 0 || functions === this._fp.tables.length;
+            document.getElementById('footprintSchemaFunctionsCount').textContent = `(${functions})`;
+        }
         // The graph of the previous render is destroyed before its container is
         // emptied, not after: the canvas of a live instance has to be removed
         // by the instance itself.

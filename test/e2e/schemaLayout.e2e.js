@@ -81,4 +81,34 @@ suite('e2e: the Schema tab lays its tables out with ELK', function () {
 		check.done();
 		await p.close();
 	});
+
+	test('the functions wait to be asked for: the schema starts with the tables', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		await post(p, { command: 'connectionStatus', success: true, message: 'ok' });
+		await post(p, { command: 'databasesLoaded', databases: ['master'], currentDatabase: 'master' });
+		const placed = () => p.waitForFunction(() => window.footprintManager._schemaCy && !document.getElementById('footprintSchemaGraph').classList.contains('fp-layout-pending'), null, { timeout: 60000 });
+		const drawn = () => p.evaluate(() => window.footprintManager._schemaCy.nodes().map(n => n.data('qname')).sort().join());
+		await p.evaluate(() => window.footprintManager.openQueryGraph('select 1'));
+		await post(p, { ...QUERY_GRAPH, graph: { ...QUERY_GRAPH.graph, tables: [...QUERY_GRAPH.graph.tables, { qualifiedName: 'dbo.fw_Orders', access: 'direct', kind: 'function' }] } });
+		await p.click('.fp-tab[data-fptab="schema"]');
+		await post(p, DOC);
+		await placed();
+		check((await drawn()) === 'dbo.OrderLines,dbo.Orders', 'the tables: ' + await drawn());
+		check(await p.isVisible('#footprintSchemaFunctionsLabel') && /Functions \(1\)/.test((await p.textContent('#footprintSchemaFunctionsLabel')).replace(/\s+/g, ' ')), 'the functions are counted');
+		await p.check('#footprintSchemaFunctions');
+		await placed();
+		check((await drawn()) === 'dbo.OrderLines,dbo.Orders,dbo.fw_Orders', 'and drawn when asked: ' + await drawn());
+
+		// Nothing else to draw: they are there at once.
+		await p.evaluate(() => window.footprintManager.openQueryGraph('select 2'));
+		await post(p, { ...QUERY_GRAPH, graph: { tables: [{ qualifiedName: 'dbo.fw_Orders', access: 'direct', kind: 'function' }], joins: [], relationships: [], unresolved: [], truncated: false } });
+		await p.click('.fp-tab[data-fptab="schema"]');
+		await post(p, { ...DOC, doc: { tables: [{ qualifiedName: 'dbo.fw_Orders', description: '', columns: [{ name: 'OrderID' }], primaryKey: [], foreignKeys: [] }] } });
+		await placed();
+		check((await drawn()) === 'dbo.fw_Orders' && !(await p.isVisible('#footprintSchemaFunctionsLabel')), 'a footprint of functions alone: ' + await drawn());
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
 });
