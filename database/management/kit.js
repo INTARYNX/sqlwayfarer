@@ -11,9 +11,9 @@ function yes(value, label = 'Value') {
     return scripts.choice(value, label, YES_NO, 'NO') === 'YES';
 }
 
-// A list typed one per line, or separated by commas.
+// A list of names typed one per line, or separated by commas.
 function names(value) {
-    return String(value == null ? '' : value).split(/[\r\n,]+/).map(item => item.trim()).filter(Boolean);
+    return scripts.splitList(value).map(scripts.bareName);
 }
 
 function requiredNames(value, label) {
@@ -39,9 +39,10 @@ function options(rows, label) {
 
 // Columns typed in a field, each with its direction: "Date DESC, Id".
 function keyColumns(raw, label = 'Columns') {
-    return requiredNames(raw, label).map(item => {
+    scripts.required(raw, label);
+    return scripts.splitList(raw).map(item => {
         const [, name, direction] = /^(.*?)(?:\s+(ASC|DESC))?$/i.exec(item);
-        return scripts.indexColumn({ name: name.replace(/^\[(.*)\]$/, '$1'), descending: /desc/i.test(direction || '') });
+        return scripts.indexColumn({ name: scripts.bareName(name), descending: /desc/i.test(direction || '') });
     }).join(', ');
 }
 

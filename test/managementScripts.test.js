@@ -326,6 +326,11 @@ suite('Management scripts: security', () => {
 });
 
 suite('Management scripts: maintenance', () => {
+	test('a list of columns keeps a name in brackets whole, its comma included', () => {
+		const script = buildManagementScript('SEC10', 'Db', { level: 'COLUMN', permission: 'SELECT', target: 'dbo.T', columns: '[Full name, odd], Id, [a]]b]', principal: 'p' });
+		assert.ok(script.includes('SELECT ([Full name, odd], [Id], [a]]b]) ON'), script);
+	});
+
 	test('a columnstore index is rebuilt without SORT_IN_TEMPDB, the others with it', () => {
 		const context = { columnstores: [{ schema_name: 'dbo', table_name: 'Facts', index_name: 'CCI' }], tables: [{ schema: 'dbo', name: 'Facts' }, { schema: 'dbo', name: 'T' }] };
 		const all = buildManagementScript('M1', 'Db', {}, context).split('GO');

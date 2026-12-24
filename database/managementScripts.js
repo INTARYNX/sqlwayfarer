@@ -16,6 +16,17 @@ function text(value) {
     return String(value == null ? '' : value).trim();
 }
 
+// What is typed one per line, or separated by commas. A name with a comma is in brackets.
+function splitList(value) {
+    return (String(value == null ? '' : value).match(/(?:\[(?:[^\]]|\]\])*\]|[^\r\n,])+/g) || []).map(item => item.trim()).filter(Boolean);
+}
+
+// "[Full name]" -> "Full name".
+function bareName(name) {
+    const inside = /^\[((?:[^\]]|\]\])*)\]$/.exec(name);
+    return inside ? inside[1].replace(/\]\]/g, ']') : name;
+}
+
 function required(value, label) {
     const result = text(value);
     if (!result) throw new Error(`${label} is required.`);
@@ -760,7 +771,7 @@ ${option === 'AUTOMATIC_TUNING' ? '-- The Query Store must be on ("Query Store: 
             if (!/^[A-Z_][A-Z0-9_ ]*$/.test(permission)) throw new Error('The permission must be a permission name (for example SELECT, INSERT or EXECUTE).');
             const level = choice(p.level, 'On', ['OBJECT', 'COLUMN', 'SCHEMA', 'DATABASE', 'SERVER'], 'OBJECT');
             const target = { OBJECT: () => ` ON ${qualifiedObject(p.target, 'Target object')}`, COLUMN: () => ` ON ${qualifiedObject(p.target, 'Target object')}`, SCHEMA: () => ` ON SCHEMA::${bracketIdentifier(required(p.target, 'Schema'))}`, DATABASE: () => '', SERVER: () => '' }[level]();
-            const columns = level === 'COLUMN' ? ` (${required(p.columns, 'Columns').split(',').map(name => name.trim()).filter(Boolean).map(bracketIdentifier).join(', ')})` : '';
+            const columns = level === 'COLUMN' ? ` (${splitList(required(p.columns, 'Columns')).map(name => bracketIdentifier(bareName(name))).join(', ')})` : '';
             const principal = bracketIdentifier(required(p.principal, 'Principal'));
             const option = choice(p.grantOption, 'May give it to others', ['NO', 'YES'], 'NO') === 'YES' && state !== 'DENY';
             const sql = `${state} ${option && state === 'REVOKE' ? 'GRANT OPTION FOR ' : ''}${permission}${columns}${target} ${state === 'REVOKE' ? 'FROM' : 'TO'} ${principal}${option ? (state === 'GRANT' ? ' WITH GRANT OPTION' : ' CASCADE') : ''};`;
@@ -926,6 +937,8 @@ ${option === 'AUTOMATIC_TUNING' ? '-- The Query Store must be on ("Query Store: 
 }
 
 module.exports = {
+    splitList,
+    bareName,
     text,
     required,
     integer,
