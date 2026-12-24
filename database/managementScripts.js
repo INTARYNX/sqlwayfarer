@@ -167,12 +167,15 @@ function buildCreateIndex(context) {
     if (meta.ignore_dup_key) options.push('IGNORE_DUP_KEY = ON');
     if (meta.allow_row_locks === false) options.push('ALLOW_ROW_LOCKS = OFF');
     if (meta.allow_page_locks === false) options.push('ALLOW_PAGE_LOCKS = OFF');
+    if (meta.no_recompute) options.push('STATISTICS_NORECOMPUTE = ON');
     if (meta.compression && String(meta.compression).toUpperCase() !== 'NONE') {
         options.push(`DATA_COMPRESSION = ${String(meta.compression).toUpperCase()}`);
     }
     if (options.length) script += `\nWITH (${options.join(', ')})`;
     if (meta.fileGroup) script += `\nON ${bracketIdentifier(meta.fileGroup)}`;
     script += ';';
+    // A new index is enabled: one that was disabled is disabled again.
+    if (meta.is_disabled) script += `\nALTER INDEX ${bracketIdentifier(meta.name)} ON ${table} DISABLE;`;
     const notes = [];
     if (meta.is_primary_key || meta.is_unique_constraint) {
         notes.push('-- Note: this index backs a PRIMARY KEY or UNIQUE constraint; recreate the constraint to keep its definition.');

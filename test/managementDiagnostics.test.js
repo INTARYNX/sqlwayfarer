@@ -203,6 +203,14 @@ suite('Diagnostic reports', () => {
 	});
 });
 
+suite('Management scripts: an index as it is', () => {
+	test('I5 keeps an index disabled, and the statistics that are not recomputed', () => {
+		const indexMeta = { schema: 'dbo', table: 'T', name: 'IX', type_desc: 'NONCLUSTERED', keyColumns: [{ name: 'a' }], is_disabled: true, no_recompute: true };
+		const script = buildManagementScript('I5', 'Sales', {}, { indexMeta });
+		assert.ok(script.includes('WITH (STATISTICS_NORECOMPUTE = ON);\nALTER INDEX [IX] ON [dbo].[T] DISABLE;'), script);
+	});
+});
+
 suite('Management scripts: Query Store', () => {
 	test('B23 enables Query Store with its limits, disables it, or clears it with a warning', () => {
 		const on = buildManagementScript('B23', 'Sales', { mode: 'ENABLE', captureMode: 'ALL', maxStorageMb: '2048', staleDays: '14' });

@@ -587,7 +587,8 @@ class ManagementHandlers {
                 const metaRows = await this._rows(db, `
                     SELECT i.name AS index_name, i.type_desc, i.is_unique, i.is_primary_key, i.is_unique_constraint,
                            i.has_filter, i.filter_definition, i.fill_factor, i.is_padded, i.ignore_dup_key,
-                           i.allow_row_locks, i.allow_page_locks,
+                           i.allow_row_locks, i.allow_page_locks, i.is_disabled,
+                           (SELECT st.no_recompute FROM sys.stats st WHERE st.object_id = i.object_id AND st.stats_id = i.index_id) AS no_recompute,
                            ds.name AS data_space, ds.type AS data_space_type, ds.is_default AS data_space_is_default,
                            (SELECT MIN(p.data_compression_desc) FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id) AS compression_min,
                            (SELECT MAX(p.data_compression_desc) FROM sys.partitions p WHERE p.object_id = i.object_id AND p.index_id = i.index_id) AS compression_max,
@@ -624,6 +625,8 @@ class ManagementHandlers {
                     filter_definition: meta.filter_definition,
                     fill_factor: meta.fill_factor,
                     is_padded: Number(meta.is_padded) === 1,
+                    is_disabled: Number(meta.is_disabled) === 1,
+                    no_recompute: Number(meta.no_recompute) === 1,
                     ignore_dup_key: Number(meta.ignore_dup_key) === 1,
                     allow_row_locks: meta.allow_row_locks === undefined ? true : Number(meta.allow_row_locks) === 1,
                     allow_page_locks: meta.allow_page_locks === undefined ? true : Number(meta.allow_page_locks) === 1,
