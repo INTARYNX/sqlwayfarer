@@ -1,7 +1,7 @@
 'use strict';
 
 const { readSchemaModel } = require('../../database/schemaCatalog');
-const { planDataTables, supportsDataCompare, compareTableData, rowCountEstimates } = require('../../database/dataDiff');
+const { planDataTables, supportsDataCompare, compareTableData, rowCountEstimates, hiddenMaskedColumns } = require('../../database/dataDiff');
 const { buildDataScript } = require('../../database/dataScript');
 const { buildDataExportFiles } = require('../../database/dataExport');
 const { zipFiles, fileName } = require('../../database/compareExport');
@@ -62,6 +62,8 @@ class DataCompareHandlers {
         try {
             const before = await readSchemaModel(this._connectionManager, reference);
             const after = await readSchemaModel(this._connectionManager, database);
+            before.maskedColumns = await hiddenMaskedColumns(this._connectionManager, reference);
+            after.maskedColumns = await hiddenMaskedColumns(this._connectionManager, database);
             const plan = planDataTables(before, after);
             const [refCounts, curCounts] = await Promise.all([
                 rowCountEstimates(this._connectionManager, reference),

@@ -65,11 +65,40 @@ suite('dataDiff: planDataTables', () => {
 		assert.strictEqual(t2.identityColumn, 'id');
 	});
 
-	test('nothing but the key survives: not comparable', () => {
+	test('a table that is nothing but its key is compared by its key, the other columns said', () => {
 		const t = table('T', { primaryKey: pk(), columns: [column('id'), column('doc', { type: 'xml' })] });
 		const plan = planOf([t], [t]);
-		assert.strictEqual(plan.comparable.length, 0);
-		assert.strictEqual(plan.notComparable[0].reason, 'No column besides the key can be compared.');
+		assert.deepStrictEqual(only(plan, 'dbo.T').columns, ['id']);
+		assert.deepStrictEqual(only(plan, 'dbo.T').excludedColumns.map(c => c.name), ['doc']);
+	});
+
+	test('a masked column this account cannot read is left out; a masked key cannot be compared', () => {
+		const t = table('T', { primaryKey: pk(), columns: [column('id'), column('mail', { type: 'varchar(50)' })] });
+		const hidden = names => Object.assign(model([t]), { maskedColumns: new Set(names) });
+		const plan = planDataTables(hidden(['dbo.t.mail']), hidden([]));
+		assert.match(only(plan, 'dbo.T').excludedColumns[0].reason, /UNMASK/);
+		assert.match(planDataTables(hidden([]), hidden(['dbo.t.id'])).notComparable[0].reason, /key column id .*UNMASK/);
+	});
+
+	test('the alias of a type is read as the type it stands for', () => {
+		const t = table('T', { primaryKey: pk(), columns: [column('id'), column('price', { type: '[dbo].[Price]' })] });
+		const withType = Object.assign(model([t]), { userTypes: { 'dbo.Price': { kind: 'alias', type: 'money' } } });
+		assert.strictEqual(only(planDataTables(withType, withType), 'dbo.T').columnTypes.price, 'money');
+	});
+
+	test('the identity that counts is the one of the reference, where the script writes', () => {
+		const make = identity => table('T', { primaryKey: pk(), columns: [column('id', { identity }), column('n')] });
+		const seed = { seed: 1, increment: 1 };
+		assert.strictEqual(only(planOf([make(seed)], [make(null)]), 'dbo.T').identityColumn, 'id');
+		assert.strictEqual(only(planOf([make(null)], [make(seed)]), 'dbo.T').identityColumn, null);
+	});
+
+	test('the foreign keys no order can satisfy are named', () => {
+		const make = (name, refTable) => table(name, { primaryKey: pk(), columns: [column('id'), column('n')], foreignKeys: [Object.assign(fk(refTable), { name: `FK_${name}` })] });
+		const tables = [make('A', 'B'), make('B', 'A'), make('Tree', 'Tree')];
+		const late = planOf(tables, tables).comparable.flatMap(t => t.lateForeignKeys.map(k => k.name));
+		assert.strictEqual(late.length, 2);
+		assert.ok(late.includes('FK_Tree'));
 	});
 
 	test('a table on one side only is neither comparable nor not-comparable: it is said apart', () => {

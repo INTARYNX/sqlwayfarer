@@ -76,45 +76,30 @@ suite('The exported script: the database it applies to', () => {
 });
 
 suite('dataDiff: the hash and the collation of a column', () => {
-	test('a case-insensitive column is hashed without its case', () => {
-		const table = (collation) => ({
-			schema: 'dbo', name: 'T', key: ['id'], columns: ['id', 'name'],
-			columnTypes: { id: 'int', name: 'nvarchar(50)' },
-			columnCollations: { name: collation }
-		});
-		const insensitive = hashExpression(table('SQL_Latin1_General_CP1_CI_AS'));
-		assert.ok(insensitive.includes('LOWER(CONVERT(nvarchar(max), t.[name]))'), 'the case-insensitive column is folded: ' + insensitive);
-		const sensitive = hashExpression(table('SQL_Latin1_General_CP1_CS_AS'));
-		assert.ok(!sensitive.includes('LOWER('), 'the case-sensitive column keeps its case: ' + sensitive);
+	test('two values that differ by their case only are different, whatever the collation', () => {
+		const expression = hashExpression({ schema: 'dbo', name: 'T', key: ['id'], columns: ['id', 'name'], columnTypes: { id: 'int', name: 'nvarchar(50)' } });
+		assert.strictEqual(expression, 'CONVERT(nvarchar(max), t.[name]) AS [name]');
 	});
 
-	test('the plan carries the collation of every column', () => {
+	test('the plan carries the collation of every column on the side the script writes to', () => {
 		const t = table('T', [column('id'), column('name', { collation: 'SQL_Latin1_General_CP1_CS_AS' })], { primaryKey: pk() });
-		const plan = planDataTables(model([t], 'SQL_Latin1_General_CP1_CI_AS'), model([t], 'SQL_Latin1_General_CP1_CI_AS'));
+		const plan = planDataTables(model([t], 'SQL_Latin1_General_CP1_CI_AS'), model([t], 'French_CI_AS'));
 		const comparable = plan.comparable.find(x => x.name === 'T');
-		assert.strictEqual(comparable.columnCollations.id, 'SQL_Latin1_General_CP1_CI_AS', 'a column that does not name its collation takes the one of the database');
-		assert.strictEqual(comparable.columnCollations.name, 'SQL_Latin1_General_CP1_CS_AS', 'a column that names its collation keeps it');
+		assert.strictEqual(comparable.referenceCollations.id, 'SQL_Latin1_General_CP1_CI_AS', 'a column that does not name its collation takes the one of the database');
+		assert.strictEqual(comparable.referenceCollations.name, 'SQL_Latin1_General_CP1_CS_AS', 'a column that names its collation keeps it');
 	});
 });
 
 suite('dataDiff: the columns that changed', () => {
-	test('a difference that does not survive the trip is still a difference', () => {
+	test('a difference in the last digits is a difference', () => {
 		const table = { columns: ['id', 'amount', 'when'] };
-		const before = {
-			row: { id: 1, amount: 1.5, when: new Date('2024-01-01T10:00:00.000Z') },
-			exact: { amount: '1.5000000000', when: '2024-01-01 10:00:00.1234567' }
-		};
-		const after = {
-			row: { id: 1, amount: 1.5, when: new Date('2024-01-01T10:00:00.000Z') },
-			exact: { amount: '1.5000000001', when: '2024-01-01 10:00:00.1234568' }
-		};
-		assert.deepStrictEqual(changedColumnsOf(table, before, after), ['amount', 'when'], 'the columns that differ only in the precision are named');
+		const before = { id: 1, amount: '1.5000000000', when: '2024-01-01 10:00:00.1234567' };
+		const after = { id: 1, amount: '1.5000000001', when: '2024-01-01 10:00:00.1234568' };
+		assert.deepStrictEqual(changedColumnsOf(table, before, after), ['amount', 'when']);
 	});
 
 	test('a column whose value is the same is not named', () => {
-		const table = { columns: ['id', 'amount'] };
-		const before = { row: { id: 1, amount: 1.5 }, exact: { amount: '1.5000000000' } };
-		const after = { row: { id: 1, amount: 1.5 }, exact: { amount: '1.5000000000' } };
-		assert.deepStrictEqual(changedColumnsOf(table, before, after), []);
+		const row = () => ({ id: 1, amount: '1.5000000000', bytes: Buffer.from([1, 2]) });
+		assert.deepStrictEqual(changedColumnsOf({ columns: ['id', 'amount', 'bytes'] }, row(), row()), []);
 	});
 });

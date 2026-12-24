@@ -53,4 +53,21 @@ suite('sqlLiteral', () => {
 		const d = new Date('2024-01-01T00:00:00.000Z');
 		assert.strictEqual(sqlLiteral(d, 'sql_variant'), "CONVERT(datetime2, N'2024-01-01T00:00:00.000', 127)");
 	});
+
+	test('the exact text of the server stays what it is', () => {
+		assert.strictEqual(sqlLiteral('12345678901234567890.1234567891', 'decimal(38,10)'), '12345678901234567890.1234567891');
+		assert.strictEqual(sqlLiteral('922337203685477.5807', 'money'), '922337203685477.5807');
+		assert.strictEqual(sqlLiteral('2024-01-01 13:30:05.1234567', 'datetime2(7)'), "CONVERT(datetime2, N'2024-01-01 13:30:05.1234567', 121)");
+	});
+
+	test('a float is a float literal, not a decimal', () => {
+		assert.strictEqual(sqlLiteral(0.1, 'float'), '0.1e0');
+		assert.strictEqual(sqlLiteral(1e-7, 'real'), '1e-7');
+	});
+
+	test('a line of text that is GO never stands alone on its line', () => {
+		const literal = sqlLiteral("a\nGO\nit's", 'nvarchar(max)');
+		assert.strictEqual(literal, "(CAST(N'' AS nvarchar(max)) + N'a' + NCHAR(10) + N'GO' + NCHAR(10) + N'it''s')");
+		assert.strictEqual(sqlLiteral('a\nGOAL', 'nvarchar(max)'), "N'a\nGOAL'");
+	});
 });

@@ -498,7 +498,7 @@ function buildModel(database, info, schemas, columns, indexes, foreignKeys, chec
         for (const row of special) counts[row.kind] = (counts[row.kind] || 0) + 1;
         notCompared = notCompared.concat(Object.entries(counts).map(([kind, n]) => ({ kind, n })));
     }
-    return {
+    const model = {
         formatVersion: FORMAT_VERSION,
         database,
         serverVersion: info.version,
@@ -511,6 +511,9 @@ function buildModel(database, info, schemas, columns, indexes, foreignKeys, chec
         userTypes: buildUserTypes(userTypes, tableTypeColumns, tableTypeParts),
         notCompared: buildNotCompared(notCompared)
     };
+    // For the comparison of the rows, which names them; a snapshot keeps the counts only.
+    Object.defineProperty(model, 'specialTables', { value: special.map(r => ({ kind: r.kind, schema: r.schema_name, name: r.table_name })) });
+    return model;
 }
 
 function majorVersion(version) {

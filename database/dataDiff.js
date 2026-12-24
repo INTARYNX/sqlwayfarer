@@ -9,6 +9,8 @@
 // in schemaDiff.js. compareTableData() (next commit) does the actual
 // reading, row by row, for one table that came out of this plan.
 
+const { underlyingType } = require('./schemaDiff');
+
 const lower = text => String(text).toLowerCase();
 const fullName = t => `${t.schema}.${t.name}`;
 
@@ -69,51 +71,82 @@ function orderByForeignKey(tables) {
 }
 
 // Why a column of a table that is otherwise comparable is left out of the
-// comparison - said, never silently dropped.
-function excludeReason(column, { onOtherSide, isKey }) {
-    if (!onOtherSide) return 'Not on both sides of the comparison.';
-    if (column.computed) return 'Computed column: a view of other columns, not data of its own.';
-    if (column.identity && !isKey) return 'Identity column outside the key: a new value is assigned by the server.';
-    const type = baseTypeName(column.type);
-    if (EXCLUDED_TYPES.has(type)) return `Type ${type} is not compared.`;
-    return null;
+// comparison - said, never silently dropped. Both sides count: the rows are read
+// from the two of them, and written to the reference.
+function excludeReason(sides, { isKey, types, masked }) {
+    if (sides.some(column => !column)) return 'Not on both sides of the comparison.';
+    if (sides.some(column => column.computed)) return 'Computed column: a view of other columns, not data of its own.';
+    if (sides.some(column => column.identity) && !isKey) return 'Identity column outside the key: a new value is assigned by the server.';
+    if (masked) return 'Masked: this account only sees the mask (it needs UNMASK), not what the column holds.';
+    const excluded = types.map(baseTypeName).find(type => EXCLUDED_TYPES.has(type) || type.startsWith('['));
+    return excluded ? `Type ${excluded} is not compared.` : null;
 }
 
-function planTable(refTable, curTable, { curCollation = '' } = {}) {
+// The keys that stand in the way of any order: a table that points to itself, or to one that comes
+// after it because they point to each other. They are left out while the rows are written.
+function lateForeignKeys(table, position) {
+    const own = position.get(lower(fullName(table)));
+    return (table.foreignKeys || []).filter(fk => {
+        const target = position.get(lower(`${fk.refSchema}.${fk.refTable}`));
+        return target !== undefined && target >= own && !fk.disabled;
+    }).map(fk => ({ name: fk.name, untrusted: !!fk.untrusted }));
+}
+
+function planTable(refTable, curTable, { reference, current, position, triggers }) {
+    const notComparable = reason => ({ notComparable: { schema: curTable.schema, name: curTable.name, reason } });
     const tableKey = keyOf(curTable);
-    if (!tableKey) return { notComparable: { schema: curTable.schema, name: curTable.name, reason: 'No primary key, and no unique key whose columns are all NOT NULL.' } };
+    if (!tableKey) return notComparable('No primary key, and no unique key whose columns are all NOT NULL.');
 
     const refColumns = new Map(refTable.columns.map(c => [lower(c.name), c]));
     const keyNames = new Set(tableKey.columns.map(c => lower(c.name)));
-    const columns = [];
+    const isMasked = (model, table, column) => !!(model.maskedColumns && model.maskedColumns.has(lower(`${fullName(table)}.${column.name}`)));
+    const compared = [];
     const excludedColumns = [];
     for (const column of curTable.columns) {
-        const isKey = keyNames.has(lower(column.name));
-        const reason = excludeReason(column, { onOtherSide: refColumns.has(lower(column.name)), isKey });
+        const other = refColumns.get(lower(column.name));
+        const reason = excludeReason([column, other], {
+            isKey: keyNames.has(lower(column.name)),
+            types: other ? [underlyingType(column.type, current), underlyingType(other.type, reference)] : [],
+            masked: isMasked(current, curTable, column) || isMasked(reference, refTable, column)
+        });
         if (reason) excludedColumns.push({ name: column.name, reason });
-        else columns.push(column.name);
+        else compared.push({ name: column.name, column, other });
     }
     for (const column of refTable.columns) {
         if (!curTable.columns.some(c => lower(c.name) === lower(column.name))) excludedColumns.push({ name: column.name, reason: 'Not on both sides of the comparison.' });
     }
-    if (columns.length <= keyNames.size) return { notComparable: { schema: curTable.schema, name: curTable.name, reason: 'No column besides the key can be compared.' } };
+    const lostKey = excludedColumns.find(c => keyNames.has(lower(c.name)));
+    if (lostKey) return notComparable(`Its key column ${lostKey.name} cannot be read on both sides. ${lostKey.reason}`);
+    const byName = value => Object.fromEntries(compared.map(c => [c.name, value(c)]));
 
     return {
         comparable: {
             schema: curTable.schema, name: curTable.name,
-            key: tableKey.columns.map(c => c.name),
-            columns, excludedColumns,
-            columnTypes: Object.fromEntries(columns.map(name => [name, curTable.columns.find(c => c.name === name).type])),
-            // The collation of each column - the one of the database when the
-            // column does not name its own: it decides whether two values
-            // that differ only by their case are the same value.
-            columnCollations: Object.fromEntries(columns.map(name => {
-                const column = curTable.columns.find(c => c.name === name);
-                return [name, (column && column.collation) || curCollation || ''];
-            })),
-            identityColumn: (curTable.columns.find(c => c.identity && columns.includes(c.name)) || {}).name || null
+            // The names as the columns spell them: a key may be written in another case.
+            key: tableKey.columns.map(k => compared.find(c => lower(c.name) === lower(k.name)).name),
+            columns: compared.map(c => c.name), excludedColumns,
+            columnTypes: byName(c => underlyingType(c.column.type, current)),
+            // The script writes to the reference: its types and its collations are the ones that decide
+            // there which row a key names, and which columns are given by the server.
+            referenceTypes: byName(c => underlyingType(c.other.type, reference)),
+            referenceCollations: byName(c => c.other.collation || reference.collation || ''),
+            identityColumn: (compared.find(c => c.other.identity) || {}).name || null,
+            lateForeignKeys: lateForeignKeys(refTable, position),
+            triggers: triggers.get(lower(fullName(refTable))) || []
         }
     };
+}
+
+// The triggers of the reference that fire when the script writes: name by table.
+function enabledTriggers(model) {
+    const byTable = new Map();
+    for (const module of Object.values(model.modules || {})) {
+        if (module.type !== 'trigger' || module.disabled || !module.parent) continue;
+        const key = lower(module.parent);
+        if (!byTable.has(key)) byTable.set(key, []);
+        byTable.get(key).push(module.name);
+    }
+    return byTable;
 }
 
 function planDataTables(reference, current) {
@@ -123,17 +156,24 @@ function planDataTables(reference, current) {
     const onlyInReference = [...refByKey.keys()].filter(key => !curByKey.has(key)).map(key => fullName(refByKey.get(key))).sort();
     const onlyInCurrent = [...curByKey.keys()].filter(key => !refByKey.has(key)).map(key => fullName(curByKey.get(key))).sort();
 
-    const common = orderByForeignKey([...curByKey.values()].filter(t => refByKey.has(lower(fullName(t)))));
+    // The order is the one of the reference, where the rows are written.
+    const inOrder = orderByForeignKey([...refByKey.values()].filter(t => curByKey.has(lower(fullName(t)))));
+    const common = inOrder.map(t => curByKey.get(lower(fullName(t))));
+    const context = { reference, current, position: new Map(inOrder.map((t, i) => [lower(fullName(t)), i])), triggers: enabledTriggers(reference) };
     const comparable = [];
     const notComparable = [];
     for (const curTable of common) {
-        // The collation of the current side decides how two values are
-        // compared: it is the one the values are read with.
-        const { comparable: ok, notComparable: bad } = planTable(refByKey.get(lower(fullName(curTable))), curTable, {
-            curCollation: current.collation || ''
-        });
+        const { comparable: ok, notComparable: bad } = planTable(refByKey.get(lower(fullName(curTable))), curTable, context);
         if (ok) comparable.push(ok);
         else notComparable.push(bad);
+    }
+    // The tables the schema model leaves out are named too: they are not a table without a difference.
+    const named = new Set();
+    for (const special of [...(reference.specialTables || []), ...(current.specialTables || [])]) {
+        if (named.has(lower(fullName(special)))) continue;
+        named.add(lower(fullName(special)));
+        const kind = String(special.kind).replace(/([A-Z])/g, ' $1').toLowerCase().replace(/s$/, '');
+        notComparable.push({ schema: special.schema, name: special.name, reason: `Its rows are not compared: ${kind}.` });
     }
     notComparable.sort((a, b) => fullName(a).localeCompare(fullName(b)));
 
@@ -146,15 +186,30 @@ function supportsDataCompare(version) {
     return major > 13 || (major === 13 && (build || 0) >= 1601);
 }
 
-// The columns of a row that changed: the values differ, or they only
-// differ in the precision that did not survive the trip to JavaScript.
+// The columns of a row that changed. What JavaScript would round is the exact text of the
+// server on both sides (exactText()), so two values that look the same are the same.
 function changedColumnsOf(table, before, after) {
-    return table.columns.filter(c => {
-        if (!isEqualValue(before.row[c], after.row[c])) return true;
-        const b = before.exact[c];
-        const a = after.exact[c];
-        return b !== undefined && a !== undefined && String(b) !== String(a);
-    });
+    return table.columns.filter(c => !isEqualValue(before[c], after[c]));
+}
+
+// The masked columns this account does not see the content of, as "schema.table.column": comparing
+// them would only compare the masks. Before SQL Server 2016 there is none; before 2022 the
+// permission is the one of the database, since then a table can have its own.
+async function hiddenMaskedColumns(connectionManager, database) {
+    try {
+        const { recordset } = await connectionManager.executeQueryInDatabase(database, `
+            SELECT s.name AS schema_name, o.name AS object_name, m.name AS column_name
+            FROM sys.masked_columns m
+            JOIN sys.objects o ON o.object_id = m.object_id
+            JOIN sys.schemas s ON s.schema_id = o.schema_id
+            WHERE m.is_masked = 1
+              AND ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'UNMASK'), 0) = 0
+              AND ISNULL(HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UNMASK'), 0) = 0
+        `);
+        return new Set((recordset || []).map(r => lower(`${r.schema_name}.${r.object_name}.${r.column_name}`)));
+    } catch {
+        return new Set();
+    }
 }
 
 // === Reading the rows of one table, on both sides ===
@@ -184,27 +239,45 @@ function isEqualValue(a, b) {
     return a === b;
 }
 
-// A collation name says whether it is case-insensitive:
-// SQL_Latin1_General_CP1_CI_AS is, SQL_Latin1_General_CP1_CS_AS is not.
-const isCaseInsensitive = collation => /_ci[_\s]/i.test(String(collation || ''));
+// The text of a value, exact: a CONVERT without a style drops the seconds of a datetime, the digits
+// of a float after the sixth and the last two of a money, and reads a binary as letters.
+// Returns null for a type whose plain CONVERT is already exact.
+function styledText(column, sqlType) {
+    const text = (size, style) => `CONVERT(nvarchar(${size}), ${column}, ${style})`;
+    switch (baseTypeName(sqlType)) {
+        case 'date': case 'time': case 'datetime': case 'datetime2': case 'smalldatetime': case 'datetimeoffset': return text(60, 121);
+        case 'money': case 'smallmoney': return text(60, 2);
+        case 'float': case 'real': return text(60, 3);
+        case 'binary': case 'varbinary': return text('max', 1);
+        case 'image': return `CONVERT(nvarchar(max), CONVERT(varbinary(max), ${column}), 1)`;
+        case 'decimal': case 'numeric': return `CONVERT(nvarchar(60), ${column})`;
+        default: return null;
+    }
+}
 
-// The values of a row the hash is made of: every column but the key. A
-// case-insensitive collation says two values that differ only by their case
-// are the same value: the hash must say so too, or the row is reported as
-// changed for nothing.
+// The values of a row the hash is made of: every column but the key. Two values that are not the same
+// to the letter are a difference, whatever the collation says of their case: the data differs.
 function hashExpression(table) {
     const nonKey = table.columns.filter(c => !table.key.includes(c));
-    return nonKey.map(c => {
-        const text = `CONVERT(nvarchar(max), t.${q(c)})`;
-        const value = isCaseInsensitive((table.columnCollations || {})[c]) ? `LOWER(${text})` : text;
-        return `${value} AS ${q(c)}`;
-    }).join(', ');
+    return nonKey.map(c => `${styledText(`t.${q(c)}`, (table.columnTypes || {})[c] || '') || `CONVERT(nvarchar(max), t.${q(c)})`} AS ${q(c)}`).join(', ');
+}
+
+// What is read of a column: the value itself, or its exact text when JavaScript would
+// round it (a decimal of more than 15 digits, a datetime2(7), the offset of a datetimeoffset).
+// A float and a binary come exact from the driver.
+const ROUNDED_TYPES = new Set(['decimal', 'numeric', 'money', 'smallmoney', 'date', 'time', 'datetime', 'datetime2', 'smalldatetime', 'datetimeoffset']);
+function readExpression(table, name) {
+    const type = (table.columnTypes || {})[name] || '';
+    return ROUNDED_TYPES.has(baseTypeName(type)) ? `${styledText(`t.${q(name)}`, type)} AS ${q(name)}` : `t.${q(name)}`;
 }
 
 async function hashRows(conn, database, table) {
+    // A table that is nothing but its key (a link between two others) has no more to compare.
+    const values = hashExpression(table);
+    const hash = values ? `HASHBYTES('SHA2_256', CAST((SELECT ${values} FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) AS NVARCHAR(MAX)))` : 'CAST(NULL AS varbinary(32))';
     const sql = `USE ${q(database)};\n`
-        + `SELECT TOP (${MAX_HASH_ROWS_PER_TABLE + 1}) ${table.key.map(c => q(c)).join(', ')}, `
-        + `HASHBYTES('SHA2_256', CAST((SELECT ${hashExpression(table)} FOR JSON PATH, WITHOUT_ARRAY_WRAPPER, INCLUDE_NULL_VALUES) AS NVARCHAR(MAX))) AS [__hash]\n`
+        + `SELECT TOP (${MAX_HASH_ROWS_PER_TABLE + 1}) ${table.key.map(c => readExpression(table, c)).join(', ')}, `
+        + `${hash} AS [__hash]\n`
         + `FROM ${q(table.schema)}.${q(table.name)} AS t;`;
     const { recordsets } = await conn.createRequest().batch(sql);
     const rows = recordsets[0] || [];
@@ -218,50 +291,70 @@ async function hashRows(conn, database, table) {
     return { hashes, tooBig: false };
 }
 
-// The predicate that finds exactly the given keys - IN(...) for a single
-// column, OR'd tuples for a composite one. keys: an array of key-value
-// arrays, in table.key order.
-function keyPredicate(table, keys) {
-    if (table.key.length === 1) {
-        const [col] = table.key;
-        return `${q(col)} IN (${keys.map(k => sqlLiteral(k[0], table.columnTypes[col])).join(', ')})`;
-    }
-    return keys.map(k => `(${table.key.map((col, i) => `${q(col)} = ${sqlLiteral(k[i], table.columnTypes[col])}`).join(' AND ')})`).join(' OR ');
+// A value of a key, as the server compares it in its own column: an nvarchar literal against a varchar
+// column would be compared as nvarchar, for which "ss" and "ß" can be the same when they are two keys.
+// It is also what lets the server seek in the index.
+function keyLiteral(value, sqlType, collation) {
+    const literal = sqlLiteral(value, sqlType);
+    if (!/^(?:var)?char\b/i.test(String(sqlType || '')) || literal === 'NULL') return literal;
+    return `CAST(${literal}${/^\w+$/.test(collation || '') ? ` COLLATE ${collation}` : ''} AS ${sqlType})`;
 }
 
-// The types whose value does not survive the trip to JavaScript: a decimal
-// of more than 15 digits comes back as a number and a datetime2(7) as a Date
-// of milliseconds - two rows that differ only there would look the same.
-// Those columns are read a second time, as their exact text.
-const EXACT_TYPES = /^(?:decimal|numeric|datetime2?|datetimeoffset|time)\b/i;
-// The prefix of the extra column that carries the exact text of a value.
-const EXACT_PREFIX = '__exact_';
+// The predicate that finds exactly the given keys - IN(...) for a single
+// column, OR'd tuples for a composite one. keys: an array of key-value
+// arrays, in table.key order. types and collations: those of the side it is for.
+function keyPredicate(table, keys, { types = table.columnTypes, collations = {}, alias = '' } = {}) {
+    const literal = (col, value) => keyLiteral(value, (types || {})[col], (collations || {})[col]);
+    if (table.key.length === 1) {
+        const [col] = table.key;
+        return `${alias}${q(col)} IN (${keys.map(k => literal(col, k[0])).join(', ')})`;
+    }
+    return keys.map(k => `(${table.key.map((col, i) => `${alias}${q(col)} = ${literal(col, k[i])}`).join(' AND ')})`).join(' OR ');
+}
 
-async function fetchRows(conn, database, table, keys) {
+async function fetchRows(conn, database, table, keys, side) {
     const rows = new Map();
-    const exactColumns = table.columns.filter(c => EXACT_TYPES.test(String((table.columnTypes || {})[c] || '')));
-    const selectList = [
-        ...table.columns.map(q),
-        ...exactColumns.map(c => `CONVERT(nvarchar(60), ${q(c)}) AS ${q(EXACT_PREFIX + c)}`)
-    ].join(', ');
+    const selectList = table.columns.map(c => readExpression(table, c)).join(', ');
     for (let i = 0; i < keys.length; i += FETCH_CHUNK) {
         const chunk = keys.slice(i, i + FETCH_CHUNK);
-        const sql = `USE ${q(database)};\nSELECT ${selectList} FROM ${q(table.schema)}.${q(table.name)} WHERE ${keyPredicate(table, chunk)};`;
+        const sql = `USE ${q(database)};\nSELECT ${selectList} FROM ${q(table.schema)}.${q(table.name)} AS t WHERE ${keyPredicate(table, chunk, { ...side, alias: 't.' })};`;
         const { recordsets } = await conn.createRequest().batch(sql);
-        for (const row of recordsets[0]) {
-            const key = keyString(table.key.map(c => row[c]));
-            // The exact values are kept apart: the row itself is what the
-            // interface and the script show, and it must not carry them.
-            const exact = {};
-            const clean = { ...row };
-            for (const c of exactColumns) {
-                exact[c] = row[EXACT_PREFIX + c];
-                delete clean[EXACT_PREFIX + c];
-            }
-            rows.set(key, { row: clean, exact });
-        }
+        for (const row of recordsets[0]) rows.set(keyString(table.key.map(c => row[c])), row);
     }
     return rows;
+}
+
+// Two text keys can be written differently and be one key for the server: another case, spaces at the
+// end, "ß" and "ss". Taken for one row added and another removed, the script would update the row then
+// delete it. The server says which are the same, in the collation of the reference, where the
+// script runs. Returns [{ key, was }].
+const isTextType = type => /^n?(?:var)?char\b/i.test(String(type || ''));
+async function sameKeys(conn, table, added, removed) {
+    const types = table.referenceTypes || table.columnTypes || {};
+    if (added.length === 0 || removed.length === 0 || !table.key.some(c => isTextType(types[c]))) return [];
+    const json = keys => JSON.stringify(keys.map(key => key.map(v => (Buffer.isBuffer(v) ? v.toString('hex') : String(v)))));
+    const literal = text => `N'${text.replace(/'/g, "''")}'`;
+    const side = name => `(SELECT CONVERT(int, k.[key]) AS i, ${table.key.map((c, i) => {
+        const value = `JSON_VALUE(k.value, '$[${i}]')`;
+        const collation = (table.referenceCollations || {})[c];
+        return `${isTextType(types[c])
+            ? `CAST(${value}${/^\w+$/.test(collation || '') ? ` COLLATE ${collation}` : ''} AS ${types[c]})`
+            : `${value} COLLATE Latin1_General_BIN2`} AS c${i}`;
+    }).join(', ')} FROM OPENJSON(${name}) k)`;
+    // tempdb has the compatibility level of the server: OPENJSON is not known under 130.
+    const { recordsets } = await conn.createRequest().batch('USE [tempdb];\n'
+        + `DECLARE @added nvarchar(max) = ${literal(json(added))}, @removed nvarchar(max) = ${literal(json(removed))};\n`
+        + `SELECT a.i AS added, r.i AS removed FROM ${side('@added')} a JOIN ${side('@removed')} r ON ${table.key.map((c, i) => `a.c${i} = r.c${i}`).join(' AND ')} ORDER BY a.i, r.i;`);
+    const taken = { added: new Set(), removed: new Set() };
+    const pairs = [];
+    for (const row of recordsets[0] || []) {
+        // One row of a side goes with one of the other: a second one is a row of its own.
+        if (taken.added.has(row.added) || taken.removed.has(row.removed)) continue;
+        taken.added.add(row.added);
+        taken.removed.add(row.removed);
+        pairs.push({ key: added[row.added], was: removed[row.removed] });
+    }
+    return pairs;
 }
 
 // Keeps only the first `max` keys overall, counting added before modified
@@ -293,31 +386,40 @@ async function compareTableData(connectionManager, { reference, database, table 
         const refHashes = ref.hashes;
         const curHashes = cur.hashes;
 
-        const added = [];
-        const modified = [];
+        let added = [];
+        const modified = []; // { key, was }: the key on each side
         for (const [key, cur] of curHashes) {
             const ref = refHashes.get(key);
             if (!ref) added.push(cur.key);
-            else if (ref.hash !== cur.hash) modified.push(cur.key);
+            else if (ref.hash !== cur.hash) modified.push({ key: cur.key, was: ref.key });
         }
-        const removed = [...refHashes.keys()].filter(key => !curHashes.has(key)).map(key => refHashes.get(key).key);
+        let removed = [...refHashes.keys()].filter(key => !curHashes.has(key)).map(key => refHashes.get(key).key);
+
+        const renamed = await sameKeys(conn, table, added, removed);
+        if (renamed.length > 0) {
+            const now = new Set(renamed.map(pair => pair.key));
+            const was = new Set(renamed.map(pair => pair.was));
+            added = added.filter(key => !now.has(key));
+            removed = removed.filter(key => !was.has(key));
+            modified.push(...renamed);
+        }
 
         const counts = { added: added.length, modified: modified.length, removed: removed.length, same: curHashes.size - added.length - modified.length };
         const truncated = (added.length + modified.length + removed.length) > MAX_DIFF_ROWS_PER_TABLE;
         const capped = capAt({ added, modified, removed }, MAX_DIFF_ROWS_PER_TABLE);
 
-        const afterRows = await fetchRows(conn, database, table, [...capped.added, ...capped.modified]);
-        const beforeRows = await fetchRows(conn, reference, table, [...capped.removed, ...capped.modified]);
+        const afterRows = await fetchRows(conn, database, table, [...capped.added, ...capped.modified.map(m => m.key)]);
+        const beforeRows = await fetchRows(conn, reference, table, [...capped.removed, ...capped.modified.map(m => m.was)],
+            { types: table.referenceTypes, collations: table.referenceCollations });
 
         return {
             schema: table.schema, name: table.name, counts, truncated,
-            added: capped.added.map(key => { const found = afterRows.get(keyString(key)); return found ? found.row : null; }).filter(Boolean),
-            removed: capped.removed.map(key => { const found = beforeRows.get(keyString(key)); return found ? found.row : null; }).filter(Boolean),
-            modified: capped.modified.map(key => {
-                const before = beforeRows.get(keyString(key));
+            added: capped.added.map(key => afterRows.get(keyString(key))).filter(Boolean),
+            removed: capped.removed.map(key => beforeRows.get(keyString(key))).filter(Boolean),
+            modified: capped.modified.map(({ key, was }) => {
+                const before = beforeRows.get(keyString(was));
                 const after = afterRows.get(keyString(key));
-                if (!before || !after) return null;
-                return { key, before: before.row, after: after.row, changedColumns: changedColumnsOf(table, before, after) };
+                return before && after ? { key, before, after, changedColumns: changedColumnsOf(table, before, after) } : null;
             }).filter(Boolean)
         };
     } finally {
@@ -347,4 +449,4 @@ async function rowCountEstimates(connectionManager, database) {
     }
 }
 
-module.exports = { planDataTables, supportsDataCompare, compareTableData, rowCountEstimates, keyOf, baseTypeName, keyPredicate, hashExpression, changedColumnsOf, MAX_HASH_ROWS_PER_TABLE };
+module.exports = { planDataTables, isTextType, supportsDataCompare, compareTableData, rowCountEstimates, hiddenMaskedColumns, keyOf, baseTypeName, keyPredicate, keyLiteral, hashExpression, changedColumnsOf, MAX_HASH_ROWS_PER_TABLE };

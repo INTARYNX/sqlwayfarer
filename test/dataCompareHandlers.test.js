@@ -58,7 +58,7 @@ function fakeManager({ rows = {}, version = '16.0.1000.6', rowCounts = {}, table
 						if (/HASHBYTES/.test(text)) {
 							return { recordsets: [rows.map(r => ({ id: r.id, __hash: Buffer.from(JSON.stringify([r.name, r.amount])) }))] };
 						}
-						if (/WHERE \[id\]/.test(text)) return { recordsets: [rows] };
+						if (/WHERE t\.\[id\]/.test(text)) return { recordsets: [rows] };
 						if (!use || !/SELECT/.test(text)) return { recordsets: [[]] };
 						return { recordsets: [[{ version, collation: 'C' }], [], tables.flatMap(columnsFor), tables.map(indexFor), [], [], [], []] };
 					}

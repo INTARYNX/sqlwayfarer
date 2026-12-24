@@ -518,4 +518,4 @@ function compareModels(reference, current) {
     return diff;
 }
 
-module.exports = { diffModels, ownDefinition, normalizeExpression, typeChangeRisk, parseType, RISK };
+module.exports = { diffModels, ownDefinition, normalizeExpression, typeChangeRisk, parseType, underlyingType, RISK };
