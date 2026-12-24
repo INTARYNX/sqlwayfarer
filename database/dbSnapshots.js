@@ -68,15 +68,16 @@ async function getSnapshotSupport(connectionManager, database) {
     return evaluateSupport(row ? row : { engine: 0 });
 }
 
-// The snapshots, newest first - of one database, or of all.
+// The snapshots, newest first - of one database, or of all. The date is a text, in the time of the
+// server: a Date would be read as UTC, and shown hours off.
 async function listSnapshots(connectionManager, sourceDatabase = null) {
     const result = await connectionManager.executeQueryInDatabase('master', `
-        SELECT d.name, src.name AS source, d.create_date, d.state_desc
+        SELECT d.name, src.name AS source, CONVERT(varchar(19), d.create_date, 120) AS created, d.state_desc
         FROM sys.databases d
         JOIN sys.databases src ON src.database_id = d.source_database_id
         WHERE d.source_database_id IS NOT NULL AND (@source IS NULL OR src.name = @source)
         ORDER BY d.create_date DESC, d.name`, { source: sourceDatabase });
-    return result.recordset.map(r => ({ name: r.name, source: r.source, createDate: r.create_date, state: r.state_desc }));
+    return result.recordset.map(r => ({ name: r.name, source: r.source, createDate: r.created, state: r.state_desc }));
 }
 
 // The databases a comparison can take as its reference: the user databases that are not snapshots.

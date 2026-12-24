@@ -105,8 +105,8 @@ suite('dbSnapshots: plan, create, list, drop', () => {
 
 	test('the list, newest first, for one database or all', async () => {
 		const log = [];
-		const date = new Date();
-		const list = await listSnapshots(fakeManager({ 'source_database_id IS NOT NULL': [{ name: 'S_ref', source: 'S', create_date: date, state_desc: 'ONLINE' }] }, log), 'S');
+		const date = '2026-12-24 18:55:00';
+		const list = await listSnapshots(fakeManager({ 'source_database_id IS NOT NULL': [{ name: 'S_ref', source: 'S', created: date, state_desc: 'ONLINE' }] }, log), 'S');
 		assert.deepStrictEqual(list, [{ name: 'S_ref', source: 'S', createDate: date, state: 'ONLINE' }]);
 		assert.deepStrictEqual(log[0].params, { source: 'S' });
 		await listSnapshots(fakeManager({}, log));

@@ -452,7 +452,7 @@ class CompareManager {
             if (sources.snapshots.length > 0) {
                 const group = document.createElement('optgroup');
                 group.label = `Snapshots of ${sources.database}`;
-                sources.snapshots.forEach(s => add(group, s.name, `${s.name}  (${new Date(s.createDate).toLocaleString()})`));
+                sources.snapshots.forEach(s => add(group, s.name, `${s.name}  (${s.createDate})`));
                 select.appendChild(group);
             }
             if (sources.databases.length > 0) {

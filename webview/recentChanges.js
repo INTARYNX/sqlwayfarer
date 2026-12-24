@@ -83,7 +83,7 @@ class RecentChanges {
         for (const s of snapshots || []) {
             const option = document.createElement('option');
             option.value = `snapshot:${s.name}`;
-            option.textContent = `${s.name}  (${new Date(s.createDate).toLocaleString()})`;
+            option.textContent = `${s.name}  (${s.createDate})`;
             this.snapshotGroup.appendChild(option);
         }
         if (this.snapshotGroup.firstChild) this.el.period.appendChild(this.snapshotGroup);
