@@ -4,6 +4,39 @@ All notable changes to the SQL Wayfarer extension are documented in this file.
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [0.99.44] - 2026-12-25
+
+Tried in depth on an old application: 383 tables, 1,000 modules, compatibility level 100.
+
+### Added
+
+- **A setting for the time a query may take** (`sqlwayfarer.query.timeout`). A query is no longer stopped after 300 seconds.
+- **The index can be built in the background.** Only the Explorer waits for it.
+- **The SQL Wayfarer tab comes back after VS Code reloads its window**, and connects again.
+- **A database created, restored or dropped meanwhile** is seen in the selector.
+
+### Changed
+
+- **A production connection always has its own tab**, and a change made at once says PRODUCTION in its confirmation.
+- **The schema of a footprint starts with its tables.** Tick Functions to draw the functions too.
+- **An account that does not see the whole database has an index of its own.** It no longer replaces the one of the others.
+- **Passwords are left out of the query history and of what Claude reads**, whatever their column is called.
+
+### Fixed
+
+- **Compare, schema:** a type change that cuts or rounds values is marked destructive, a sequence keeps its counter, a renamed object keeps its name, and the script runs in one transaction and gives back what stood in the way of a change.
+- **Compare, data:** every difference is seen, and the script writes the exact values.
+- **The editor and the files:** Ctrl+Z and Ctrl+Y undo what the editor did. Drafts of two windows no longer erase each other. A Windows-1252 file keeps its accents, and a file changed by another program is not replaced without asking.
+- **The Data tab** keeps the line breaks and the decimals of a cell, and only writes over what was read. A CSV with decimal commas and dates such as 31.12.2026 can be imported.
+- **Results** are shown, copied and exported with the values the server has.
+- **Connections** keep the language of their login, never wait for a lock without end, and say why they failed. A transaction lost with its connection is said.
+- **The Explorer works at the compatibility level 100**, and the index follows the code of an old application: hints without `WITH`, updates through a function, `EXEC` without a schema.
+- **Generated scripts run:** INSERT, EXECUTE, ALTER with the SET options of the module, and a CREATE TABLE that loses nothing.
+- **The table designer** says what a change loses, and renames computed, ROWGUIDCOL and XML-indexed key columns.
+- **Restore plans** use every file of a backup, and never mix two branches of a database.
+- **Recorder:** the statements no longer push out the errors of the calls.
+- **Every theme can be read**, High Contrast included, and a small window keeps its tabs and its results.
+
 ## [0.99.43] - 2026-12-24
 
 ### Added
