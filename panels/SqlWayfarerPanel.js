@@ -748,6 +748,7 @@ class SqlWayfarerPanel {
                 this._pageRequests.splice(0).forEach(request => this.post(request));
                 break;
             case 'getDatabases':                await d.handleGetDatabases(); break;
+            case 'refreshDatabases':            await d.handleRefreshDatabases(); break;
             // The dependency index is never built on its own: only on the
             // user's request ('getIndex' below, from the Explorer notice).
             case 'getObjects':                  await d.handleGetObjects(message.database); break;

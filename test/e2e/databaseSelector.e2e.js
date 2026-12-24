@@ -51,4 +51,25 @@ suite('e2e: the database selector', function () {
 		check.done();
 		await p.close();
 	});
+
+	test('a database created or dropped since is seen when the selector is opened, and the selection stays', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height: 760 });
+		await post(p, { command: 'connectionStatus', success: true, message: 'ok' });
+		await post(p, { ...DATABASES, currentDatabase: 'Sales' });
+		await p.evaluate(() => { window.__sent.length = 0; });
+		const asked = () => p.evaluate(() => window.__sent.filter(m => m.command === 'refreshDatabases').length);
+		await p.focus('#databaseSelect');
+		check((await asked()) === 1, 'opening the selector asks for the list');
+		await post(p, { command: 'instanceChanged', database: 'Sales', elsewhere: true });
+		check((await asked()) === 2, 'a CREATE DATABASE too');
+		await p.evaluate(() => { window.__sent.length = 0; });
+		await post(p, { command: 'databasesRefreshed', databases: ['master', 'AdventureWorks', 'Brand New'], systemDatabases: ['master'] });
+		const names = await p.$$eval('#databaseSelect option', els => els.map(e => e.value).filter(Boolean));
+		check(names.join() === 'master,AdventureWorks,Brand New,Sales', 'the list follows: ' + names);
+		check((await p.inputValue('#databaseSelect')) === 'Sales' && !(await p.evaluate(() => window.__sent.some(m => m.command === 'setCurrentDatabase'))), 'the selection does not move');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		check.done();
+		await p.close();
+	});
 });

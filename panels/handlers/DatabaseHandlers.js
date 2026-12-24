@@ -36,6 +36,16 @@ class DatabaseHandlers {
         }
     }
 
+    // The names alone, for the selector of a page that has its databases already.
+    async handleRefreshDatabases() {
+        try {
+            const databases = await this._databaseService.getDatabases();
+            this._post({ command: 'databasesRefreshed', databases, systemDatabases: databases.filter(db => DatabaseService.isSystemDatabase(db)) });
+        } catch (error) {
+            console.warn('Could not refresh the list of the databases:', error.message);
+        }
+    }
+
     async handleGetObjects(database) {
         try {
             debug(`Getting objects for database: ${database}`);

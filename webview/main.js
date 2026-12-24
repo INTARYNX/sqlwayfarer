@@ -85,6 +85,11 @@ class MessageHandler {
                 });
                 break;
 
+            case 'databasesRefreshed':
+                this.explorerManager.onDatabasesRefreshed(message.databases, message.systemDatabases);
+                if (window.compareManager) window.compareManager.onDatabasesLoaded();
+                break;
+
             case 'databasesLoaded':
                 this.explorerManager.onDatabasesLoaded(message.databases, message.currentDatabase, message.systemDatabases);
                 // The Compare tab picks its own database: its selector follows the list.
@@ -649,6 +654,7 @@ class MessageHandler {
                 break;
 
             case 'instanceChanged':
+                if (message.elsewhere) this.explorerManager.askDatabases();
                 if (window.instanceTree) window.instanceTree.onChanged(message);
                 if (window.dataBrowserManager) window.dataBrowserManager.onSchemaChanged(message);
                 if (this.queryManager) this.queryManager.autocomplete.onSchemaChanged(message);

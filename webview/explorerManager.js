@@ -47,6 +47,8 @@ class ExplorerManager {
 
     initEventListeners() {
         this.elements.databaseSelect.addEventListener('change', () => this.handleDatabaseChange());
+        // A database may have been created, restored or dropped since, from here or from elsewhere.
+        this.elements.databaseSelect.addEventListener('focus', () => this.askDatabases());
         this.elements.exportDictionaryBtn.addEventListener('click', () => this.handleExportDictionary());
         this.initObjectListKeyboard();
 
@@ -542,6 +544,22 @@ class ExplorerManager {
         }
     }
 
+    askDatabases() {
+        if (appState.databases && appState.databases.length) vscode.postMessage({ command: 'refreshDatabases' });
+    }
+
+    // The list alone: what is selected stays, even when its database is not there any more.
+    onDatabasesRefreshed(databases, systemDatabases) {
+        const names = databases || [];
+        const before = appState.databases || [];
+        if (!names.length || (names.length === before.length && names.every(name => before.includes(name)))) return;
+        const select = this.elements.databaseSelect;
+        const selected = select.value;
+        appState.databases = names;
+        this._listDatabases(selected && !names.includes(selected) ? [...names, selected] : names, systemDatabases);
+        select.value = selected;
+    }
+
     // optional: the database is only the one we would like, master will do.
     _fillDatabases(databases, currentDatabase, systemDatabases, optional = false) {
         appState.databases = databases || [];
@@ -549,19 +567,7 @@ class ExplorerManager {
         // tab is showing, and keeps the state of the selector right.
         if (window.tabManager) window.tabManager.updateDatabaseSelector();
         else this.elements.databaseSelect.disabled = false;
-        this.elements.databaseSelect.innerHTML = '<option value="">Select a database...</option>';
-
-        // The system databases of the instance are listed apart from the
-        // databases of the user, so one of them is never mistaken for the
-        // other.
-        const system = new Set((systemDatabases || []).map(db => db.toLowerCase()));
-        const systemNames = [];
-        const ownNames = [];
-        for (const db of databases || []) {
-            (system.has(db.toLowerCase()) ? systemNames : ownNames).push(db);
-        }
-        if (systemNames.length) this._addDatabaseGroup('System databases', systemNames);
-        if (ownNames.length) this._addDatabaseGroup('Databases', ownNames);
+        this._listDatabases(databases, systemDatabases);
 
         // The list above replaced the whole selector, so the selection went
         // with it: put it back when the panel tells us which database this
@@ -593,6 +599,21 @@ class ExplorerManager {
                 this.elements.databaseSelect.dispatchEvent(new Event('change'));
             }
         }
+    }
+
+    // The system databases of the instance are listed apart from the
+    // databases of the user, so one of them is never mistaken for the
+    // other.
+    _listDatabases(databases, systemDatabases) {
+        this.elements.databaseSelect.innerHTML = '<option value="">Select a database...</option>';
+        const system = new Set((systemDatabases || []).map(db => db.toLowerCase()));
+        const systemNames = [];
+        const ownNames = [];
+        for (const db of databases || []) {
+            (system.has(db.toLowerCase()) ? systemNames : ownNames).push(db);
+        }
+        if (systemNames.length) this._addDatabaseGroup('System databases', systemNames);
+        if (ownNames.length) this._addDatabaseGroup('Databases', ownNames);
     }
 
     // A group of databases in the selector: the system ones apart from the
