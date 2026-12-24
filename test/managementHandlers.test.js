@@ -108,10 +108,10 @@ function paramsFor(action) {
 }
 
 // Nothing the Management tab reads may modify the server. RESTORE is allowed
-// only in its three metadata forms; EXEC only for xp_dirtree (the listing of a folder) and sp_readerrorlog (reading the log), and the
+// only in its four metadata forms; EXEC only for xp_dirtree (the listing of a folder) and sp_readerrorlog (reading the log), and the
 // estimate of a compression (a sample in tempdb); DECLARE and IF are the header of the
 // "Modified since" query.
-const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+(?:master\.(?:sys\.xp_dirtree|dbo\.sp_readerrorlog)|sys\.sp_estimate_data_compression_savings)\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|FILELISTONLY|VERIFYONLY))/i;
+const FORBIDDEN = /\bEXEC(?:UTE)?\b(?!\s+(?:master\.(?:sys\.xp_dirtree|dbo\.sp_readerrorlog)|sys\.sp_estimate_data_compression_savings)\b)|\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|KILL|BACKUP|RECONFIGURE|GRANT|REVOKE|DENY)\b|\bRESTORE\b(?!\s+(HEADERONLY|LABELONLY|FILELISTONLY|VERIFYONLY))/i;
 
 function assertReadOnly(text, label) {
 	const withoutStrings = String(text).replace(/'(?:[^']|'')*'/g, "''");

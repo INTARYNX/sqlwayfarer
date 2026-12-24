@@ -112,6 +112,30 @@ suite('Restore planner: the chains of a folder', () => {
 		assert.deepStrictEqual(full.copies, ['D:/copy/full1.bak']);
 	});
 
+	test('a backup written on several files is restored from all of them, and not offered without', () => {
+		const part = (file, number, extra) => [file, header(1, 100, 200, '2026-12-10T01:00:00Z', { FamilyCount: 2, FamilySequenceNumber: number, BackupSetGUID: 'A', ...extra })];
+		const [demo] = planRestores(sets(part('D:/bk/f_2.bak', 2), part('D:/bk/f_1.bak', 1), part('D:/copy/f_1.bak', 1)));
+		assert.strictEqual(demo.backups, 1);
+		assert.deepStrictEqual(demo.plans[0].steps[0].files, ['D:/bk/f_1.bak', 'D:/bk/f_2.bak']);
+		assert.deepStrictEqual(demo.plans[0].steps[0].copies, ['D:/copy/f_1.bak']);
+		assert.ok(buildRestoreScript(demo.plans[0]).includes("FROM DISK = N'D:/bk/f_1.bak',\n     DISK = N'D:/bk/f_2.bak'\nWITH FILE = 1"));
+		const [half] = planRestores(sets(part('D:/bk/f_2.bak', 2)));
+		assert.deepStrictEqual(half.plans, []);
+		assert.ok(/written on 2 files, and only 1 of them was found \(D:\/bk\/f_2\.bak\)/.test(half.warnings[0]) && /No full backup/.test(half.warnings[1]), half.warnings.join('|'));
+	});
+
+	test('the log backups of a branch that a restore abandoned are not mixed with the others', () => {
+		const fork = (first, last) => ({ FirstRecoveryForkID: first, RecoveryForkID: last });
+		const [demo] = planRestores(sets(
+			['full.bak', header(1, 100, 200, '2026-12-10T01:00:00Z', fork('F1', 'F1'))],
+			['log1.trn', header(2, 150, 300, '2026-12-10T02:00:00Z', fork('F1', 'F1'))],
+			['old.trn', header(2, 300, 400, '2026-12-10T03:00:00Z', fork('F1', 'F1'))],
+			['full2.bak', header(1, 320, 330, '2026-12-10T04:00:00Z', fork('F2', 'F2'))],
+			['new.trn', header(2, 325, 500, '2026-12-10T05:00:00Z', fork('F2', 'F2'))]
+		));
+		assert.deepStrictEqual(demo.plans.map(plan => plan.steps.map(set => set.file)), [['full2.bak'], ['full2.bak', 'new.trn'], ['full.bak'], ['full.bak', 'log1.trn', 'old.trn']]);
+	});
+
 	test('databases are separate, and one can be asked for', () => {
 		const other = sets(['D:/bk/other.bak', header(1, 10, 20, '2026-12-09T01:00:00Z', { DatabaseName: 'Other' })]);
 		const all = planRestores(folder().concat(other));

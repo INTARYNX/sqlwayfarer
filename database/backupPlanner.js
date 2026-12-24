@@ -75,6 +75,16 @@ function setFromHeader(file, row) {
         damaged: truthy(pick(row, 'IsDamaged')),
         recoveryModel: pick(row, 'RecoveryModel') || null,
         serverName: pick(row, 'ServerName') || null,
+        // The branch of the history of the database: a restore that is recovered starts another one.
+        firstFork: pick(row, 'FirstRecoveryForkID') || pick(row, 'RecoveryForkID') || null,
+        lastFork: pick(row, 'RecoveryForkID') || null,
+        setGuid: pick(row, 'BackupSetGUID') || null,
+        baseGuid: pick(row, 'DifferentialBaseGUID') || null,
+        // A backup written on several files at once needs them all: which one this is, of how many
+        // (RESTORE LABELONLY, or backupmediafamily).
+        familyCount: Number(pick(row, 'FamilyCount')) || 1,
+        familyNumber: Number(pick(row, 'FamilySequenceNumber')) || 1,
+        files: [file],
         copies: []
     };
 }
@@ -93,41 +103,57 @@ function compareText(a, b) {
 }
 
 // The same backup copied to several folders is one backup: the first file keeps it,
-// the others are listed as its copies.
+// the others are listed as its copies. The files of a backup written on several ones
+// are put together, in their order; `missing` tells how many were not found.
 function dedupe(sets) {
     const seen = new Map();
     const result = [];
     for (const set of sets) {
-        const key = [set.database.toLowerCase(), set.type, set.firstLsn, set.lastLsn, set.checkpointLsn].join('|');
-        const known = seen.get(key);
-        if (known) {
-            known.copies.push(set.file);
-        } else {
-            seen.set(key, set);
-            result.push(set);
+        const key = [set.database.toLowerCase(), set.type, set.firstLsn, set.lastLsn, set.checkpointLsn, set.setGuid || set.finish].join('|');
+        let known = seen.get(key);
+        if (!known) {
+            known = { ...set, copies: [], byFamily: new Map() };
+            seen.set(key, known);
+            result.push(known);
         }
+        if (known.byFamily.has(set.familyNumber)) known.copies.push(set.file);
+        else known.byFamily.set(set.familyNumber, set.file);
+    }
+    for (const set of result) {
+        set.files = [...set.byFamily].sort((a, b) => a[0] - b[0]).map(entry => entry[1]);
+        set.file = set.files[0];
+        set.missing = Math.max(0, set.familyCount - set.files.length);
+        delete set.byFamily;
     }
     return result;
 }
 
 // The log backups that follow `fromLsn` without a gap: each one starts at or before the
 // end of the previous one and goes further. `gap` is the next log backup that does not
-// connect to the chain, when there is one.
-function logChain(logs, fromLsn) {
+// connect to the chain, when there is one. `fork` is the branch of the backup it starts from: after a
+// restore in the past, the log backups of the abandoned branch have LSNs that would connect.
+function logChain(logs, fromLsn, fork = null) {
+    let branch = fork;
     const chain = [];
     let current = fromLsn;
     for (;;) {
         const next = logs
-            .filter(log => compareLsn(log.firstLsn, current) <= 0 && compareLsn(log.lastLsn, current) > 0)
+            .filter(log => compareLsn(log.firstLsn, current) <= 0 && compareLsn(log.lastLsn, current) > 0 && sameFork(log.firstFork, branch))
             .sort((a, b) => compareLsn(a.lastLsn, b.lastLsn))[0];
         if (!next) break;
         chain.push(next);
         current = next.lastLsn;
+        branch = next.lastFork || branch;
     }
     const gap = logs
-        .filter(log => compareLsn(log.firstLsn, current) > 0)
+        .filter(log => compareLsn(log.firstLsn, current) > 0 && sameFork(log.firstFork, branch))
         .sort((a, b) => compareLsn(a.firstLsn, b.firstLsn))[0] || null;
     return { chain, gap, endLsn: current };
+}
+
+// Two branches are only known to differ when both are known.
+function sameFork(a, b) {
+    return !a || !b || String(a).toLowerCase() === String(b).toLowerCase();
 }
 
 function sizeOf(steps) {
@@ -173,11 +199,11 @@ function planDatabase(sets, maxFulls) {
         if (full.copyOnly) notes.push('The full backup is COPY_ONLY.');
         if (full.damaged) notes.push('The full backup is flagged as damaged.');
         const based = diffs
-            .filter(diff => compareLsn(diff.baseLsn, full.checkpointLsn) === 0)
+            .filter(diff => compareLsn(diff.baseLsn, full.checkpointLsn) === 0 && sameFork(diff.baseGuid, full.setGuid))
             .sort((a, b) => compareText(b.finish, a.finish))[0] || null;
         const variants = [];
-        const afterFull = logChain(logs, full.lastLsn);
-        const afterDiff = based ? logChain(logs, based.lastLsn) : null;
+        const afterFull = logChain(logs, full.lastLsn, full.lastFork);
+        const afterDiff = based ? logChain(logs, based.lastLsn, based.lastFork) : null;
         // A chain that starts with a gap stops at the backup it starts from, so
         // the warning belongs to that variant too: without it the plan list
         // says nothing about the log backups that cannot be applied.
@@ -213,13 +239,15 @@ function planRestores(sets, options) {
     }
     const databases = [];
     for (const group of byDatabase.values()) {
-        const plans = planDatabase(group, maxFulls);
-        const hasFull = group.some(set => set.type === TYPE_FULL);
+        const complete = group.filter(set => set.missing === 0);
+        const plans = planDatabase(complete, maxFulls);
+        const hasFull = complete.some(set => set.type === TYPE_FULL);
+        const incomplete = group.filter(set => set.missing > 0).map(set => `The ${set.typeLabel.toLowerCase()} backup of ${set.finish} was written on ${set.familyCount} files, and only ${set.files.length} of them ${set.files.length === 1 ? 'was' : 'were'} found (${set.files.join(', ')}): it cannot be restored.`);
         databases.push({
             name: group[0].database,
             backups: group.length,
             plans,
-            warnings: hasFull ? [] : ['No full backup of this database was found: nothing can be restored from these files.']
+            warnings: hasFull ? incomplete : [...incomplete, 'No full backup of this database was found: nothing can be restored from these files.']
         });
     }
     databases.sort((a, b) => compareText(a.name.toLowerCase(), b.name.toLowerCase()));
@@ -308,7 +336,7 @@ function buildRestoreScript(plan, options) {
         if (isLog && stopStep === set) options.push(`STOPAT = ${literal(stopAt.replace(' ', 'T'))}`);
         options.push('STATS = 10');
         lines.push(`${isLog ? 'RESTORE LOG' : 'RESTORE DATABASE'} ${database}`);
-        lines.push(`FROM DISK = ${literal(set.file)}`);
+        lines.push(`FROM ${set.files.map(file => `DISK = ${literal(file)}`).join(',\n     ')}`);
         lines.push(`WITH ${options.join(', ')};`);
         lines.push('GO');
     });

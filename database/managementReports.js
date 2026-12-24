@@ -173,6 +173,7 @@ class ManagementReports {
                     size_mb: Math.round(set.sizeBytes / 1048576 * 100) / 100,
                     copy_only: set.copyOnly ? 'YES' : '',
                     file: set.file,
+                    part: set.familyCount > 1 ? `${set.familyNumber} of ${set.familyCount}` : '',
                     position: set.position
                 });
             }
@@ -194,12 +195,16 @@ class ManagementReports {
        bs.position AS Position, bs.first_lsn AS FirstLSN, bs.last_lsn AS LastLSN, bs.checkpoint_lsn AS CheckpointLSN,
        bs.differential_base_lsn AS DifferentialBaseLSN, bs.backup_start_date AS BackupStartDate,
        bs.backup_finish_date AS BackupFinishDate, ISNULL(bs.compressed_backup_size, bs.backup_size) AS BackupSize,
-       bs.is_copy_only AS IsCopyOnly, bmf.physical_device_name AS PhysicalDeviceName
+       bs.is_copy_only AS IsCopyOnly, bmf.physical_device_name AS PhysicalDeviceName,
+       bs.backup_set_uuid AS BackupSetGUID, bs.differential_base_guid AS DifferentialBaseGUID,
+       bs.first_recovery_fork_guid AS FirstRecoveryForkID, bs.last_recovery_fork_guid AS RecoveryForkID,
+       bmf.family_sequence_number AS FamilySequenceNumber,
+       (SELECT COUNT(DISTINCT f.family_sequence_number) FROM msdb.dbo.backupmediafamily f WHERE f.media_set_id = bs.media_set_id) AS FamilyCount
 FROM msdb.dbo.backupset bs
-JOIN msdb.dbo.backupmediafamily bmf ON bmf.media_set_id = bs.media_set_id AND bmf.family_sequence_number = 1
+JOIN msdb.dbo.backupmediafamily bmf ON bmf.media_set_id = bs.media_set_id
 WHERE bs.database_name = @database AND bs.type IN ('D', 'I', 'L') AND bmf.device_type = 2
   AND bs.backup_finish_date >= DATEADD(DAY, -${days}, GETDATE())
-ORDER BY bs.backup_finish_date`;
+ORDER BY bs.backup_finish_date, bs.backup_set_id, bmf.mirror, bmf.family_sequence_number`;
         const history = await this.rows(null, sql, { database: db });
         const sets = history.map(row => setFromHeader(String(row.PhysicalDeviceName), row));
         const { databases, planRows, scripts, found } = await this.restorePlans(sets, { target, replace, recovery, stopAt, databaseFilter: db });
@@ -211,7 +216,7 @@ ORDER BY bs.backup_finish_date`;
         return {
             sections: [
                 section('Restore paths', ['plan', 'database', 'chain', 'restore_from', 'restore_to', 'size_mb', 'warnings'], planRows),
-                section('Backups in the history', ['database', 'type', 'backup_start', 'backup_finish', 'size_mb', 'copy_only', 'file', 'position'], found)
+                section('Backups in the history', ['database', 'type', 'backup_start', 'backup_finish', 'size_mb', 'copy_only', 'file', 'part', 'position'], found)
             ],
             sql: sqlWithParams(sql, { database: db }),
             note: notes.join(' '),
@@ -244,7 +249,10 @@ ORDER BY bs.backup_finish_date`;
         for (const file of files) {
             try {
                 const headers = await this.rows(null, 'RESTORE HEADERONLY FROM DISK = @path', { path: file });
-                for (const header of headers) sets.push(setFromHeader(file, header));
+                // Whether the backup was written on this file alone, or on several at once.
+                const [label = {}] = await this.rows(null, 'RESTORE LABELONLY FROM DISK = @path', { path: file });
+                const media = { FamilyCount: field(label, 'FamilyCount'), FamilySequenceNumber: field(label, 'FamilySequenceNumber') };
+                for (const header of headers) sets.push(setFromHeader(file, { ...header, ...media }));
             } catch (error) {
                 skipped.push({ file, reason: firstLine(error.message) });
             }
@@ -261,11 +269,11 @@ ORDER BY bs.backup_finish_date`;
         notes.push('Nothing is restored: click a plan to open its script in a new query tab, and read it before running it.');
 
         const statements = [`EXEC master.sys.xp_dirtree ${literal(folder)}, ${recursive ? 0 : 1}, 1;`];
-        for (const file of files.slice(0, 20)) statements.push(`RESTORE HEADERONLY FROM DISK = ${literal(file)};`);
+        for (const file of files.slice(0, 20)) statements.push(`RESTORE HEADERONLY FROM DISK = ${literal(file)};`, `RESTORE LABELONLY FROM DISK = ${literal(file)};`);
         return {
             sections: [
                 section('Restore paths', ['plan', 'database', 'chain', 'restore_from', 'restore_to', 'size_mb', 'warnings'], planRows),
-                section('Backups found', ['database', 'type', 'backup_start', 'backup_finish', 'size_mb', 'copy_only', 'file', 'position'], found),
+                section('Backups found', ['database', 'type', 'backup_start', 'backup_finish', 'size_mb', 'copy_only', 'file', 'part', 'position'], found),
                 section('Files skipped', ['file', 'reason'], skipped)
             ],
             sql: statements.join('\n'),
