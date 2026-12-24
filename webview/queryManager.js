@@ -827,6 +827,9 @@ class QueryManager {
         this.transactionText.textContent = count === 1 ? 'Transaction open' : `Transaction open (${count} levels)`;
     }
 
+    // What separates the values of a CSV file (sqlwayfarer.results.csvSeparator).
+    static csvSeparator = ',';
+
     // JSON.stringify's own form for a Date: "2008-04-30T00:00:00.000Z".
     // Always milliseconds, always the 'Z' suffix - so the shape is exact.
     static JSON_DATE_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;

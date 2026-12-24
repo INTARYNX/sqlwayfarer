@@ -2972,6 +2972,10 @@ th.rs-sortable.sorted {
     color: var(--vscode-descriptionForeground);
 }
 
+.message-error {
+    color: var(--vscode-errorForeground);
+}
+
 .message-rs-marker {
     padding: 4px 0;
 }

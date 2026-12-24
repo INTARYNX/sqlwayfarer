@@ -12,8 +12,8 @@
 // Scripts what the grid shows as CREATE TABLE #Results + INSERT ... VALUES, so
 // a result can be kept, joined or edited. The column types come from the
 // extension (see database/columnTypes.js: `types`, one { sql, kind, nullable }
-// per column); the values arrive as the grid has them, which is JSON, so a
-// datetime is an ISO string and a binary is { type: 'Buffer', data: [...] }.
+// per column); the values arrive as the grid has them: a date and a binary are the text
+// SQL Server gives them (database/exactValues.js).
 // The pure logic is static so it can be unit-tested without a page.
 
 class TempTableScript {
@@ -38,11 +38,16 @@ class TempTableScript {
             if (/^-?\d+(\.\d+)?$/.test(String(value))) return String(value); // bigint arrives as a string
         }
         if (kind === 'binary') {
+            if (typeof value === 'string' && /^0x(?:[0-9a-f]{2})*$/i.test(value)) return value;
             if (value && value.type === 'Buffer' && Array.isArray(value.data)) {
                 return '0x' + value.data.map(b => (b & 255).toString(16).padStart(2, '0')).join('');
             }
         }
         if (typeof value === 'string') {
+            // With a T, a date is read the same way in every language.
+            const exact = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?)(?: ([+-]\d\d:\d\d))?$/.exec(value);
+            if (exact && (kind === 'datetime' || kind === 'datetimeoffset')) return TempTableScript.quote(`${exact[1]}T${exact[2]}${exact[3] || ''}`);
+            if ((kind === 'date' && /^\d{4}-\d\d-\d\d$/.test(value)) || (kind === 'time' && /^\d\d:\d\d:\d\d(?:\.\d+)?$/.test(value))) return TempTableScript.quote(value);
             // JSON.stringify's Date form: the exact stored value, in UTC.
             const iso = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z$/.exec(value);
             if (iso) {
@@ -69,9 +74,6 @@ class TempTableScript {
         const lines = [`-- Result set scripted as a temp table (${(set.rows || []).length} row(s)).`];
         if ((set.rows || []).length < set.totalRows) lines.push(`-- Only the first ${set.rows.length} of ${set.totalRows} rows were fetched (Max rows).`);
         if (unsupported.length) lines.push(`-- Not scripted, NULL instead: ${unsupported.map(TempTableScript.bracket).join(', ')} (type that has no literal).`);
-        // What the driver hands over: dates as a JS Date (milliseconds, UTC).
-        const approximate = names.filter((n, i) => ['datetime2', 'time', 'datetimeoffset'].some(t => types[i].sql.startsWith(t)));
-        if (approximate.length) lines.push(`-- Values of ${approximate.map(TempTableScript.bracket).join(', ')} are scripted to the millisecond, a datetimeoffset in UTC (+00:00): the driver gives no more.`);
         lines.push(`IF OBJECT_ID('tempdb..${tableName}') IS NOT NULL DROP TABLE ${tableName};`);
         lines.push(`CREATE TABLE ${tableName} (`);
         lines.push(names.map((n, i) => `    ${TempTableScript.bracket(n)} ${types[i].sql} ${types[i].nullable === false ? 'NOT NULL' : 'NULL'}`).join(',\n'));

@@ -317,7 +317,7 @@ namespace SqlWayfarer
                 // extension what to turn the string back into.
                 string kind = "value";
                 if (fieldType == typeof(DateTime) || fieldType == typeof(DateTimeOffset) || fieldType == typeof(TimeSpan)) kind = "date";
-                else if (fieldType == typeof(byte[])) kind = "binary";
+                else if (fieldType == typeof(byte[]) || IsClrType(typeName)) kind = "binary";
                 sb.Append("{\"name\":");
                 AppendString(sb, reader.GetName(i));
                 sb.Append(",\"type\":");
@@ -328,9 +328,31 @@ namespace SqlWayfarer
             return sb.ToString();
         }
 
+        // geography, geometry and hierarchyid: named database.sys.geography, sent as their bytes.
+        static bool IsClrType(string typeName)
+        {
+            return typeName.IndexOf(".sys.", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        // More than 15 significant digits do not hold in the only number of JavaScript: they go as text.
+        static void AppendDecimal(StringBuilder sb, string text)
+        {
+            if (text.TrimStart('-').Replace(".", "").TrimStart('0').Length <= 15) sb.Append(text);
+            else AppendString(sb, text);
+        }
+
         static void AppendValue(StringBuilder sb, SqlDataReader reader, int i)
         {
             if (reader.IsDBNull(i)) { sb.Append("null"); return; }
+
+            string sqlType = reader.GetDataTypeName(i);
+            if (sqlType == "decimal" || sqlType == "numeric")
+            {
+                // The decimal of .NET stops at 28 digits, the one of the server at 38.
+                AppendDecimal(sb, reader.GetSqlDecimal(i).ToString());
+                return;
+            }
+            if (IsClrType(sqlType)) { AppendString(sb, Convert.ToBase64String(reader.GetSqlBytes(i).Value)); return; }
 
             object value;
             try { value = reader.GetValue(i); }
@@ -347,16 +369,16 @@ namespace SqlWayfarer
                 sb.Append(Convert.ToString(value, CultureInfo.InvariantCulture));
             // Like the Node driver, bigint stays a string: a double would lose digits.
             else if (value is long) AppendString(sb, ((long)value).ToString(CultureInfo.InvariantCulture));
-            else if (value is decimal) sb.Append(((decimal)value).ToString(CultureInfo.InvariantCulture));
+            else if (value is decimal) AppendDecimal(sb, ((decimal)value).ToString(CultureInfo.InvariantCulture));
             else if (value is double) sb.Append(((double)value).ToString("R", CultureInfo.InvariantCulture));
             else if (value is float) sb.Append(((double)(float)value).ToString("R", CultureInfo.InvariantCulture));
             // The Node driver reads dates as UTC (its default), so the same here.
             else if (value is DateTime)
-                AppendString(sb, DateTime.SpecifyKind((DateTime)value, DateTimeKind.Utc).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
+                AppendString(sb, DateTime.SpecifyKind((DateTime)value, DateTimeKind.Utc).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture));
             else if (value is DateTimeOffset)
-                AppendString(sb, ((DateTimeOffset)value).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture));
+                AppendString(sb, ((DateTimeOffset)value).ToString("yyyy-MM-dd'T'HH:mm:ss.fffffffzzz", CultureInfo.InvariantCulture));
             else if (value is TimeSpan)
-                AppendString(sb, "1970-01-01T" + ((TimeSpan)value).ToString(@"hh\:mm\:ss\.fff", CultureInfo.InvariantCulture) + "Z");
+                AppendString(sb, "1970-01-01T" + ((TimeSpan)value).ToString(@"hh\:mm\:ss\.fffffff", CultureInfo.InvariantCulture) + "Z");
             else if (value is Guid) AppendString(sb, ((Guid)value).ToString().ToUpperInvariant());
             else if (value is byte[]) AppendString(sb, Convert.ToBase64String((byte[])value));
             else AppendString(sb, Convert.ToString(value, CultureInfo.InvariantCulture));

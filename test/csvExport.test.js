@@ -44,13 +44,13 @@ suite('QueryManager.toDelimited neutralizes formula injection', () => {
 			rows: [
 				{ value: "=cmd|'/C calc'!A0" },
 				{ value: '+1234' },
-				{ value: '-1234' }
+				{ value: '-1+2' }
 			]
 		};
 		const lines = QueryManager.toDelimited(set, ',').split('\r\n');
 		assert.strictEqual(lines[1], "'=cmd|'/C calc'!A0");
 		assert.strictEqual(lines[2], "'+1234");
-		assert.strictEqual(lines[3], "'-1234");
+		assert.strictEqual(lines[3], "'-1+2");
 	});
 
 	test('the formula prefix still applies when the value also needs RFC 4180 quoting', () => {

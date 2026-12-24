@@ -446,6 +446,16 @@
           "minimum": 0,
           "description": "Seconds a batch of the query editor may run before it is cancelled. 0: no limit."
         },
+        "sqlwayfarer.results.csvSeparator": {
+          "type": "string",
+          "enum": [
+            "comma",
+            "semicolon",
+            "tab"
+          ],
+          "default": "comma",
+          "description": "What separates the values in the exported CSV files. Excel expects a semicolon where the comma is the decimal sign (French, German, Swiss...)."
+        },
         "sqlwayfarer.query.statisticsIo": {
           "type": "boolean",
           "default": false,

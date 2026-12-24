@@ -8,6 +8,9 @@ const { SspiPool } = require('./SspiPool');
 const { serverForDriver, parseServerAddress } = require('./serverAddress');
 const { parseConnectionString, certificateDefaults } = require('./connectionString');
 const { POOL_MAX } = require('./poolLimits');
+const { readExactValues } = require('./exactValues');
+
+readExactValues();
 
 // "Lock request time out period exceeded."
 const LOCK_TIMEOUT_ERROR = 1222;

@@ -7,6 +7,7 @@ const path = require('path');
 const { bracketIdentifier } = require('../../database/sqlIdentifier');
 const { decodePlanBuffer, parsePlanFile, MAX_PLAN_FILE_BYTES } = require('../../database/planFile');
 const { describeColumn } = require('../../database/columnTypes');
+const { cellValue } = require('../../database/exactValues');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
 const { splitBatches } = require('../../database/sqlBatches');
 const { prepareSqlcmd } = require('../../database/sqlcmd');
@@ -349,7 +350,12 @@ class QueryHandlers {
                     isFirstBatch = false;
                     if (tab.cancelReason) break batchLoop;
                     for (const err of errors) {
-                        formattedErrors.push(this._formatSqlError(err, batch.startLine, origins));
+                        const text = this._formatSqlError(err, batch.startLine, origins);
+                        formattedErrors.push(text);
+                        // In its place among the messages; the one that only came at the end of the batch is the last.
+                        const entry = timeline.find(item => item.error === err);
+                        if (entry) { entry.text = text; delete entry.error; }
+                        else if (!timeline.some(item => item.type === 'error' && item.text === text)) timeline.push({ type: 'error', text });
                     }
                     // SSMS doesn't stop a script after one batch fails - the next
                     // GO-separated batch (or repetition) still runs. Only an
@@ -369,6 +375,9 @@ class QueryHandlers {
         await this._postTransactionState(tab);
 
         const durationMs = Date.now() - startedAt;
+        // A cancel leaves its own error, which is said once, in words.
+        timeline.forEach((item, i) => { if (item.error) timeline[i] = null; });
+        const said = timeline.filter(Boolean);
 
         if (tab.cancelReason || formattedErrors.length > 0) {
             let message;
@@ -387,7 +396,7 @@ class QueryHandlers {
                 // UI show the partial results instead of just the error.
                 resultSets: resultSets.length > 0 ? resultSets : undefined,
                 rowsAffected: rowsAffected.length > 0 ? rowsAffected : undefined,
-                timeline: timeline.length > 0 ? timeline : undefined
+                timeline: said.length > 0 ? said : undefined
             });
             if (schemaScope) this._post(schemaMessage);
             return;
@@ -491,8 +500,8 @@ class QueryHandlers {
             if (!currentSet) return;
             currentSet.totalRows++;
             if (currentSet.rows.length < rowCap) {
-                const byKey = {};
-                keys.forEach((key, i) => { byKey[key] = row[i]; });
+                const byKey = Object.create(null); // a column may be called __proto__
+                keys.forEach((key, i) => { byKey[key] = cellValue(row[i], currentSet.types[i].sql); });
                 currentSet.rows.push(byKey);
             }
         });
@@ -500,7 +509,10 @@ class QueryHandlers {
             if (info && info.message) timeline.push({ type: 'message', text: info.message });
         });
         request.on('rowsaffected', count => rowsAffected.push(count));
-        request.on('error', err => errors.push(err));
+        request.on('error', err => {
+            errors.push(err);
+            timeline.push({ type: 'error', error: err });
+        });
 
         const limit = this._timeoutSeconds() * 1000;
         const timeout = limit > 0 && setTimeout(() => {

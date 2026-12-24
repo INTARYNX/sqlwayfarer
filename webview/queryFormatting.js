@@ -21,7 +21,8 @@ class QueryFormattingMethods {
         // "force text" convention) so a result value like "=cmd|'/C calc'!A0"
         // never executes. Quoting the field for the separator/newline rule below
         // isn't enough on its own: Excel still evaluates a quoted leading '='.
-        const FORMULA_LEADING_RE = /^[=+\-@\t\r]/;
+        // A number is not a formula: -4.3 has to stay one.
+        const FORMULA_LEADING_RE = /^(?!-\d+(?:[.,]\d+)?(?:e[+-]?\d+)?$)[=+\-@\t\r]/i;
         const escapeField = (value) => {
             let text;
             if (value === null || value === undefined) text = '';
@@ -48,8 +49,9 @@ class QueryFormattingMethods {
     static toJson(set) {
         const types = QueryManager.typesByColumn(set);
         const rows = set.rows.map(row => {
-            const out = {};
-            for (const col of set.columns) out[col] = row[col] === undefined ? null : QueryManager.narrowTemporal(row[col], types[col]);
+            // Without a prototype: a column may be called __proto__.
+            const out = Object.create(null);
+            for (const col of set.columns) out[col] = row[col] === undefined ? null : QueryManager.isoText(QueryManager.narrowTemporal(row[col], types[col]), types[col]);
             return out;
         });
         return JSON.stringify(rows, null, 2);
@@ -85,6 +87,13 @@ class QueryFormattingMethods {
         return digits > 0 ? `${value.slice(11, 19)}.${value.slice(20, 20 + digits)}` : value.slice(11, 19);
     }
 
+    // "2024-01-01 10:20:30.1234567 +05:30", as the extension sends a date and a time, in the form
+    // of ISO 8601 (the T, no blank before the offset), for the formats another program reads.
+    static isoText(value, type) {
+        if (!type || typeof value !== 'string' || (type.kind !== 'datetime' && type.kind !== 'datetimeoffset')) return value;
+        return value.replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?)(?: ([+-]\d\d:\d\d))?$/, (all, date, time, offset) => `${date}T${time}${offset || ''}`);
+    }
+
     // The order of two values of one column. A bigint (and any number the driver sends as
     // text) is compared as a number, not as text: "9" before "10".
     static compareValues(a, b, type) {
@@ -99,7 +108,25 @@ class QueryFormattingMethods {
             const y = Number(b);
             if (!Number.isNaN(x) && !Number.isNaN(y)) return x === y ? 0 : (x < y ? -1 : 1);
         }
+        // By the instant: 10:00 +05:30 is before 06:00 +00:00.
+        if (type && type.kind === 'datetimeoffset') {
+            const x = Date.parse(QueryManager.isoText(a, type));
+            const y = Date.parse(QueryManager.isoText(b, type));
+            if (x !== y && !Number.isNaN(x) && !Number.isNaN(y)) return x < y ? -1 : 1;
+        }
+        // Words in the order of the language of VS Code (Été after eta, not after zoo), dates as they are.
+        if (typeof a === 'string' && typeof b === 'string' && (!type || type.kind === 'string')) return QueryManager.collator().compare(a, b) || (a === b ? 0 : (a < b ? -1 : 1));
         return a < b ? -1 : 1;
+    }
+
+    // For a search: no case, no accent (ete finds Été).
+    static foldText(text) {
+        return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    }
+
+    static collator() {
+        QueryManager._collator = QueryManager._collator || new Intl.Collator(undefined, { sensitivity: 'variant' });
+        return QueryManager._collator;
     }
 
     formatValue(value, type) {
@@ -134,7 +161,7 @@ class QueryFormattingMethods {
 
     static plainCell(value, type) {
         if (value === null || value === undefined) return '';
-        value = QueryManager.narrowTemporal(value, type);
+        value = QueryManager.isoText(QueryManager.narrowTemporal(value, type), type);
         if (value instanceof Date) return value.toISOString();
         if (typeof value === 'object') return JSON.stringify(value);
         return String(value);
@@ -191,6 +218,10 @@ class QueryFormattingMethods {
                 || (type && type.kind === 'number' && typeof narrow === 'string'
                     && numberText.test(narrow.trim()) && narrow.trim().length <= 15);
             if (isNumeric) return '<Cell><Data ss:Type="Number">' + esc(narrow) + '</Data></Cell>';
+            // A date Excel knows as one (it has none before 1900).
+            const iso = String(type && type.kind === 'date' && typeof narrow === 'string' ? `${narrow}T00:00:00.000` : QueryManager.isoText(narrow, type));
+            const day = type && (type.kind === 'date' || type.kind === 'datetime') && /^(?:19|[2-9]\d)\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?/.exec(iso);
+            if (day) return `<Cell ss:StyleID="${type.kind}"><Data ss:Type="DateTime">${day[0]}</Data></Cell>`;
             const text = narrow instanceof Date ? narrow.toISOString()
                 : (typeof narrow === 'object' ? JSON.stringify(narrow) : String(narrow));
             return '<Cell><Data ss:Type="String">' + esc(text) + '</Data></Cell>';
@@ -202,7 +233,7 @@ class QueryFormattingMethods {
             ' xmlns:o="urn:schemas-microsoft-com:office:office"',
             ' xmlns:x="urn:schemas-microsoft-com:office:excel"',
             ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">',
-            '<Styles><Style ss:ID="header"><Font ss:Bold="1"/></Style></Styles>',
+            '<Styles><Style ss:ID="header"><Font ss:Bold="1"/></Style><Style ss:ID="date"><NumberFormat ss:Format="yyyy\\-mm\\-dd"/></Style><Style ss:ID="datetime"><NumberFormat ss:Format="yyyy\\-mm\\-dd\\ hh:mm:ss"/></Style></Styles>',
             '<Worksheet ss:Name="Results"><Table>',
             '<Row>' + set.columns.map(col => '<Cell ss:StyleID="header"><Data ss:Type="String">' + esc(col) + '</Data></Cell>').join('') + '</Row>'
         ];
@@ -213,13 +244,34 @@ class QueryFormattingMethods {
         return lines.join('\n');
     }
 
+    // JSON with its lines and its indentation, every value as it is written: a number that goes
+    // through JSON.parse loses its digits (12345678901234567890) or its zeros (1.10).
+    static indentJson(text) {
+        const tokens = text.match(/"(?:[^"\\]|\\.)*"|[{}[\],:]|[^\s{}[\],:"]+/g) || [];
+        let out = '';
+        let depth = 0;
+        const line = () => `\n${'  '.repeat(depth)}`;
+        tokens.forEach((token, i) => {
+            if (token === '{' || token === '[') {
+                const empty = tokens[i + 1] === (token === '{' ? '}' : ']');
+                depth++;
+                out += token + (empty ? '' : line());
+            } else if (token === '}' || token === ']') {
+                depth--;
+                out += (/[{[]/.test(tokens[i - 1]) && tokens[i - 1].length === 1 ? '' : line()) + token;
+            } else if (token === ',') out += token + line();
+            else out += token === ':' ? ': ' : token;
+        });
+        return out;
+    }
+
     // Indented text for the cell viewer: JSON is pretty-printed, the rest stays as-is.
     static prettifyCellValue(value) {
         if (value === null || value === undefined) return '';
         const text = typeof value === 'string' ? value : (typeof value === 'object' ? JSON.stringify(value) : String(value));
         const trimmed = text.trim();
         if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-            try { return JSON.stringify(JSON.parse(trimmed), null, 2); } catch { /* not JSON */ }
+            try { JSON.parse(trimmed); return QueryManager.indentJson(trimmed); } catch { /* not JSON */ }
         }
         return text;
     }

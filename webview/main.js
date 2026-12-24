@@ -121,6 +121,10 @@ class MessageHandler {
                 }
                 break;
 
+            case 'resultsSettings':
+                QueryManager.csvSeparator = { semicolon: ';', tab: '\t' }[message.csvSeparator] || ',';
+                break;
+
             case 'diagnosticsSettings':
                 if (this.queryManager) this.queryManager.setSyntaxEnabled(message.syntax);
                 break;

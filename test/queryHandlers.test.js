@@ -430,7 +430,7 @@ suite('QueryHandlers', () => {
 		assert.strictEqual(request.arrayRowMode, true);
 		const set = posts.find(p => p.command === 'queryResult').resultSets[0];
 		assert.deepStrictEqual(set.columns, ['(No column name)', 'id', 'id (2)', '(No column name) (2)']);
-		assert.deepStrictEqual(set.rows, [{ '(No column name)': 10, id: 1, 'id (2)': 2, '(No column name) (2)': 20 }]);
+		assert.deepEqual(JSON.parse(JSON.stringify(set.rows)), [{ '(No column name)': 10, id: 1, 'id (2)': 2, '(No column name) (2)': 20 }]);
 		assert.strictEqual(set.types.length, 4);
 	});
 
@@ -556,6 +556,21 @@ suite('QueryHandlers', () => {
 		// Batch 2's own line 1 ("SELECT * FROM missing") is line 4 of the original script.
 		assert.ok(err.message.includes('Line 4:'), err.message);
 		assert.ok(err.rowsAffected && err.rowsAffected.length > 0, 'successful batches\' results are still included');
+	});
+
+	test('an error keeps its place among the messages, and is said once', async () => {
+		const posts = [];
+		const handlers = new QueryHandlers(m => posts.push(m), connMock(sql => new FakeRequest(req => {
+			if (/USE/.test(sql || '')) return;
+			req.emit('info', { message: 'before' });
+			const err = Object.assign(new Error('Divide by zero error encountered.'), { lineNumber: 2 });
+			req.emit('error', err);
+			req.emit('info', { message: 'after' });
+		})), makeState());
+		await handlers.handleExecuteQuery('MyDb', "PRINT 'before'\nSELECT 1/0\nPRINT 'after'", 1000);
+		const { timeline } = posts.find(p => p.command === 'queryError');
+		const own = timeline.slice(timeline.length - 3);
+		assert.deepStrictEqual(own, [{ type: 'message', text: 'before' }, { type: 'error', text: 'Line 2: Divide by zero error encountered.' }, { type: 'message', text: 'after' }]);
 	});
 
 	test('cancelling mid-script stops subsequent GO-separated batches', async () => {

@@ -60,7 +60,7 @@ class QueryResultsMethods {
         const suffix = this.lastResultSets.length > 1 ? `-${index + 1}` : '';
         this._exportResultSet({
             command: 'exportCsv',
-            csv: QueryManager.toDelimited(set, ','),
+            csv: QueryManager.toDelimited(set, QueryManager.csvSeparator),
             defaultName: `query-results${suffix}.csv`
         }, set);
     }
@@ -317,7 +317,9 @@ class QueryResultsMethods {
             const scroll = this.resultsContainer.querySelector('.result-scroll');
             if (scroll) scroll.insertAdjacentHTML('afterbegin', errorHtml);
         } else {
-            this.setResultsHtml(errorHtml);
+            // What it printed before (and after) the error, in the order it came.
+            const printed = (message.timeline || []).some(entry => entry.type === 'message');
+            this.setResultsHtml(errorHtml + (printed ? this.buildMessagesBlock(message.timeline, []) : ''));
         }
 
         const duration = message.durationMs ? ` after ${this.formatDuration(message.durationMs)}` : '';
@@ -847,14 +849,9 @@ class QueryResultsMethods {
 
     // rows is already filtered/sorted (see visibleRows) - this only renders.
     buildResultSetTableHtml(rows, columns, index) {
-        if (rows.length === 0) {
-            const state = this._gridState[index];
-            return state && state.filterText
-                ? '<p class="placeholder-text">No rows match this filter.</p>'
-                : '<p class="placeholder-text">No rows.</p>';
-        }
-
         const state = this._gridState[index] || {};
+        // The columns are an answer too: they are shown even without a row.
+        const none = rows.length === 0 ? `<p class="placeholder-text">${state.filterText ? 'No rows match this filter.' : 'No rows.'}</p>` : '';
         const hidden = new Set(state.hiddenCols || []);
         const visibleColumns = columns.filter(col => !hidden.has(col));
         if (visibleColumns.length === 0) {
@@ -921,7 +918,7 @@ class QueryResultsMethods {
             });
             html += (widths ? '<td class="rs-filler"></td>' : '') + '</tr>';
         });
-        html += '</tbody></table>';
+        html += `</tbody></table>${none}`;
 
         if (drawn.length < rows.length) {
             html += `<p class="truncation-note"><i class="codicon codicon-warning"></i> `
@@ -1056,8 +1053,8 @@ class QueryResultsMethods {
 
         let rows = set.rows;
         if (state.filterText) {
-            const needle = state.filterText.toLowerCase();
-            rows = rows.filter(row => set.columns.some(col => this.formatValue(row[col], state.types && state.types[col]).toLowerCase().includes(needle)));
+            const needle = QueryManager.foldText(state.filterText);
+            rows = rows.filter(row => set.columns.some(col => QueryManager.foldText(this.formatValue(row[col], state.types && state.types[col])).includes(needle)));
         }
         if (state.sortCol) {
             const col = state.sortCol;
@@ -1077,7 +1074,9 @@ class QueryResultsMethods {
     sortResultSet(index, column) {
         const state = this._gridState[index];
         if (!state) return;
-        if (state.sortCol === column) state.sortDir *= -1;
+        // Up, down, then the order the server gave.
+        if (state.sortCol === column && state.sortDir === -1) { state.sortCol = null; state.sortDir = 1; }
+        else if (state.sortCol === column) state.sortDir = -1;
         else { state.sortCol = column; state.sortDir = 1; }
         state.selection = null;
         this.rerenderResultTable(index);
@@ -1137,6 +1136,7 @@ class QueryResultsMethods {
                     + `title="Jump to Result ${entry.index + 1}"><i class="codicon codicon-arrow-right"></i> Result ${entry.index + 1} `
                     + `<span class="result-tab-count">${count} row(s)</span></button></div>`;
             }
+            if (entry.type === 'error') return `<div class="message-line message-error">${QueryManager.linkErrorLines(entry.text, t => this.escapeHtml(t))}</div>`;
             return `<div class="message-line">${this.escapeHtml(entry.text)}</div>`;
         });
         return `<div class="query-messages">${lines.join('')}</div>`;

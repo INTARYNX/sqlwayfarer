@@ -2016,7 +2016,7 @@ class ManagementManager {
         const set = this.sectionSet(part);
         const slug = `${this.reportAction || 'report'}-${String(part.title || 'rows').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`;
         this.pendingExport = true;
-        const request = { command: 'exportCsv', csv: QueryManager.toDelimited(set, ','), defaultName: `${slug}.csv` };
+        const request = { command: 'exportCsv', csv: QueryManager.toDelimited(set, QueryManager.csvSeparator), defaultName: `${slug}.csv` };
         // The answer is said in this tab: the page keeps the exports in order,
         // so the answer belongs to the request that is waiting for it.
         const deliver = answer => { this.pendingExport = false; this.onExported(answer); };

@@ -6,6 +6,7 @@ const readline = require('readline');
 const fs = require('fs');
 const crypto = require('crypto');
 const { POOL_MAX } = require('./poolLimits');
+const { parseExactDate } = require('./exactValues');
 
 // Windows integrated authentication.
 //
@@ -52,13 +53,13 @@ function encodeParam(name, value) {
     return { name, type: 'nvarchar', value: String(value) };
 }
 
-// The helper sends dates as ISO strings and binaries as base64, and tells
+// The helper sends dates as ISO strings (seven decimals, the offset of a datetimeoffset) and binaries as base64, and tells
 // which columns are which in the 'recordset' event.
 function decodeValues(raw, columns) {
     return columns.map((column, i) => {
         const value = raw[i];
         if (value === null) return value;
-        if (column.kind === 'date') return new Date(value);
+        if (column.kind === 'date') return parseExactDate(value);
         if (column.kind === 'binary') return Buffer.from(value, 'base64');
         return value;
     });

@@ -111,6 +111,24 @@ suite('QueryManager grid rendering', () => {
 		assert.ok(html.includes(`first ${QueryManager.MAX_RENDERED_ROWS} of ${QueryManager.MAX_RENDERED_ROWS + 500} rows`));
 	});
 
+	test('without a row, the columns are shown all the same', () => {
+		const html = makeGrid([]);
+		assert.ok(html.includes('data-sort-col="id"') && html.includes('No rows.'), html);
+	});
+
+	test('a third click on a column gives the order of the server back, and a search does not mind the accents', () => {
+		const grid = Object.create(QueryManager.prototype);
+		grid.rerenderResultTable = grid.updateSelectionSummary = () => {};
+		grid._gridState = [{ filterText: '', sortCol: null, sortDir: 1, types: {} }];
+		const set = { columns: ['w'], rows: [{ w: 'zoo' }, { w: 'Été' }, { w: 'eta' }] };
+		const order = () => grid.visibleRows(set, 0).map(row => row.w).join();
+		const seen = [];
+		for (let i = 0; i < 3; i++) { grid.sortResultSet(0, 'w'); seen.push(order()); }
+		assert.deepStrictEqual(seen, ['eta,Été,zoo', 'zoo,Été,eta', 'zoo,Été,eta']);
+		grid._gridState[0].filterText = 'ETE';
+		assert.strictEqual(order(), 'Été');
+	});
+
 	test('a result set exactly at the limit is drawn whole', () => {
 		const html = makeGrid(makeRows(QueryManager.MAX_RENDERED_ROWS));
 

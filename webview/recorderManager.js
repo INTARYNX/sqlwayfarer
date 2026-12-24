@@ -364,7 +364,7 @@ class RecorderManager {
     export() {
         const columns = RecorderManager.COLUMNS[this.view].filter(c => c.value);
         const rows = this.table.shown.map(row => Object.fromEntries(columns.map(c => [c.label, c.value(row)])));
-        const csv = QueryManager.toDelimited({ columns: columns.map(c => c.label), rows }, ',');
+        const csv = QueryManager.toDelimited({ columns: columns.map(c => c.label), rows }, QueryManager.csvSeparator);
         window.exportQueue.ask(
             answer => this.setNote(answer.success ? `CSV saved to ${answer.path}` : answer.cancelled ? 'CSV export cancelled.' : `CSV export failed: ${answer.message}`, answer.success ? 'success' : answer.cancelled ? '' : 'error'),
             () => vscode.postMessage({ command: 'exportCsv', csv, defaultName: `recording-${this.view}.csv` })

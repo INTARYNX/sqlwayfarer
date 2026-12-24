@@ -115,10 +115,12 @@ suite('TempTableScript.build', () => {
 		assert.ok(/no column/.test(script) && !/CREATE TABLE/.test(script));
 	});
 
-	test('what the driver cannot carry (sub-millisecond, the offset) is said in a comment', () => {
-		const script = TempTableScript.build({ columns: ['a', 'b', 'c'], types: [t('datetime2(7)', 'datetime'), t('datetimeoffset(7)', 'datetimeoffset'), t('int', 'number')], rows: [], totalRows: 0 });
-		assert.ok(/-- Values of \[a\], \[b\] are scripted to the millisecond/.test(script));
-		const plain = TempTableScript.build({ columns: ['n'], types: [t('int', 'number')], rows: [], totalRows: 0 });
-		assert.ok(!/millisecond/.test(plain));
+	test('dates to their last decimal, an offset and a binary are written as they are', () => {
+		const lit = TempTableScript.literal;
+		assert.strictEqual(lit('2024-01-01 10:20:30.1234567', 'datetime'), "'2024-01-01T10:20:30.1234567'");
+		assert.strictEqual(lit('2024-01-01 10:20:30.1234567 +05:30', 'datetimeoffset'), "'2024-01-01T10:20:30.1234567+05:30'");
+		assert.strictEqual(lit('10:20:30.1234567', 'time'), "'10:20:30.1234567'");
+		assert.strictEqual(lit('0x0102FF', 'binary'), '0x0102FF');
+		assert.strictEqual(lit('12345678901234567890.1234567891', 'number'), '12345678901234567890.1234567891');
 	});
 });

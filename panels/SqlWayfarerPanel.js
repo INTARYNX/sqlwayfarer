@@ -645,6 +645,10 @@ class SqlWayfarerPanel {
         this.post({ command: 'formatSettings', settings: readFormatSettings(vscode.workspace.getConfiguration('sqlwayfarer.format')) });
     }
 
+    _postResultsSettings() {
+        this.post({ command: 'resultsSettings', csvSeparator: vscode.workspace.getConfiguration('sqlwayfarer.results').get('csvSeparator', 'comma') });
+    }
+
     _postDomainsSettings() {
         this.post({ command: 'domainsSettings', enabled: vscode.workspace.getConfiguration('sqlwayfarer.experimental').get('domains', false) === true });
     }
@@ -670,6 +674,7 @@ class SqlWayfarerPanel {
             if (event.affectsConfiguration('sqlwayfarer.autocomplete')) this._postAutocompleteSettings();
             if (event.affectsConfiguration('sqlwayfarer.diagnostics')) this._postDiagnosticsSettings();
             if (event.affectsConfiguration('sqlwayfarer.format')) this._postFormatSettings();
+            if (event.affectsConfiguration('sqlwayfarer.results')) this._postResultsSettings();
             if (event.affectsConfiguration('sqlwayfarer.experimental')) this._postDomainsSettings();
         }));
         this._panel.webview.onDidReceiveMessage(
@@ -747,7 +752,7 @@ class SqlWayfarerPanel {
             case 'getTableSampleData':          await d.handleGetTableSampleData(message.database, message.tableName, message.limit); break;
             case 'getObjectColumns':            await d.handleGetObjectColumns(message.database, message.objectName); break;
             case 'getObjectParameters':          await d.handleGetObjectParameters(message.database, message.objectName); break;
-            case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); this._postFormatSettings(); this._postDomainsSettings(); break;
+            case 'getAutocompleteSettings':      this._postAutocompleteSettings(); this._postDiagnosticsSettings(); this._postFormatSettings(); this._postResultsSettings(); this._postDomainsSettings(); break;
             // Keyboard shortcuts (see KeyboardController)
             case 'getKeyboardSettings':         if (this._keyboard) await this._keyboard.onPageReady(this); break;
             case 'keyboardContext':             if (this._keyboard) await this._keyboard.onPageContext(this, message); break;
