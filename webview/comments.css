@@ -248,12 +248,12 @@
 
 .comments-status.success {
    background: var(--vscode-terminal-ansiGreen);
-   color: var(--vscode-terminal-background);
+   color: var(--vscode-terminal-background, var(--vscode-editor-background));
 }
 
 .comments-status.error {
    background: var(--vscode-terminal-ansiRed);
-   color: var(--vscode-terminal-background);
+   color: var(--vscode-terminal-background, var(--vscode-editor-background));
 }
 
 .comments-placeholder {

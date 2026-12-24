@@ -38,7 +38,7 @@ import { findToken } from './findToken';
 // highlighter (sql-tok-*), themselves VS Code Dark+ values - same look,
 // now driven by a real tokenizer instead of a hand-rolled one.
 const sqlHighlightStyle = HighlightStyle.define([
-    { tag: [tags.keyword, tags.typeName, tags.bool, tags.null], color: 'var(--vscode-terminal-ansiBlue, #569cd6)', fontWeight: '600' },
+    { tag: [tags.keyword, tags.typeName, tags.bool, tags.null], color: 'var(--sw-keyword, #569cd6)', fontWeight: '600' },
     { tag: tags.standard(tags.name), color: 'var(--vscode-terminal-ansiCyan, #4ec9b0)' },
     { tag: tags.string, color: 'var(--vscode-terminal-ansiGreen, #ce9178)' },
     { tag: tags.number, color: 'var(--vscode-terminal-ansiMagenta, #b5cea8)' },
