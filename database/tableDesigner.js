@@ -1,6 +1,8 @@
 'use strict';
 
 const { bracketIdentifier, escapeLiteral } = require('./sqlIdentifier');
+const { nameParts } = require('./synonyms');
+const { modulesInTheWay, alterModuleSql, cannotUnbind, moduleKind } = require('./boundModules');
 
 // === Table Designer: the SQL of a new or altered table ======================
 //
@@ -51,7 +53,7 @@ const TYPE_SPECS = {
     ntext: { kind: 'none' },
     image: { kind: 'none' },
     uniqueidentifier: { kind: 'none' },
-    xml: { kind: 'none' },
+    xml: { kind: 'xml' },
     timestamp: { kind: 'none' },
     rowversion: { kind: 'none' },
     sql_variant: { kind: 'none' },
@@ -106,6 +108,11 @@ function normalizeColumnType(type, args) {
         baseText = split.type;
         if (argText === null || argText === '') argText = split.args;
     }
+    if (/^(?:\[(?:[^\]]|\]\])+\]|[^.[\]()\s]+)\.(?:\[(?:[^\]]|\]\])+\]|[^.[\]()\s]+)$/.test(baseText)) {
+        // A type of the user, with its schema.
+        if (argText) throw new Error(`Type ${baseText} does not take arguments.`);
+        return nameParts(baseText).map(q).join('.');
+    }
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(baseText)) {
         throw new Error(`Invalid type "${baseText}".`);
     }
@@ -120,6 +127,15 @@ function normalizeColumnType(type, args) {
         return lower;
     }
     if (argText === null || argText === '') argText = spec.defaultArgs || '';
+    if (spec.kind === 'xml') {
+        if (!argText) return lower;
+        // xml(dbo.Orders): the collection of schemas the documents are checked against.
+        const [, facet, name] = /^(?:(CONTENT|DOCUMENT)\s+)?([\s\S]+)$/i.exec(argText);
+        const parts = nameParts(name);
+        if (parts.length < 1 || parts.length > 2) throw new Error('Type xml expects the name of an XML schema collection, such as dbo.Orders, or nothing.');
+        if (parts.length === 1) parts.unshift('dbo');
+        return `xml(${/^document$/i.test(facet || '') ? 'DOCUMENT ' : ''}${parts.map(q).join('.')})`;
+    }
     if (spec.kind === 'length') {
         if (argText.toLowerCase() === 'max') {
             if (!spec.allowMax) throw new Error(`Type ${lower} does not allow (max).`);
@@ -183,6 +199,11 @@ function unwrapDefault(text) {
                     if (s[i + 1] === "'") i++;
                     else inQuote = false;
                 }
+                continue;
+            }
+            // Between brackets, a quote or a parenthesis is part of a name.
+            if (ch === '[') {
+                for (i++; i < s.length && (s[i] !== ']' || s[i + 1] === ']'); i++) if (s[i] === ']') i++;
                 continue;
             }
             if (ch === "'") { inQuote = true; continue; }
@@ -603,11 +624,11 @@ function header(kind, schema, name, database, steps, now) {
     return lines.join('\n');
 }
 
-function finishScript(kind, schema, name, database, statements, now) {
+function finishScript(kind, schema, name, database, statements, now, notes = []) {
     // The script runs in a transaction: a statement that fails leaves the
     // table as it was, instead of half changed.
     const body = statements.join('\n\n');
-    const script = `${header(kind, schema, name, database, statements.length, now)}\n\nBEGIN TRY\n    BEGIN TRANSACTION;\n\n${body}\n\n    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH;\n`;
+    const script = `${header(kind, schema, name, database, statements.length, now)}${notes.map(note => `\n-- ${note}`).join('')}\n\nBEGIN TRY\n    BEGIN TRANSACTION;\n\n${body}\n\n    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH;\n`;
     return { script, steps: statements.length, schema, name };
 }
 
@@ -668,9 +689,9 @@ function primaryKeyIndex(design, name, keys, { columns, original, otherIndexes }
     };
 }
 
-function propertySql(procedure, name, value, schema, table, level, item) {
+function propertySql(procedure, name, value, schema, table, level, item, parent = 'TABLE') {
     const text = part => `N'${escapeLiteral(part)}'`;
-    return `EXEC sys.${procedure} @name = ${text(name)}${value === null ? '' : `, @value = ${text(value)}`}, @level0type = N'SCHEMA', @level0name = ${text(schema)}, @level1type = N'TABLE', @level1name = ${text(table)}${level ? `, @level2type = N'${level}', @level2name = ${text(item)}` : ''};`;
+    return `EXEC sys.${procedure} @name = ${text(name)}${value === null ? '' : `, @value = ${text(value)}`}, @level0type = N'SCHEMA', @level0name = ${text(schema)}, @level1type = N'${parent}', @level1name = ${text(table)}${level ? `, @level2type = N'${level}', @level2name = ${text(item)}` : ''};`;
 }
 
 // The statement that brings a description from `before` to `after`, or none.
@@ -741,6 +762,8 @@ function readIndexDefinition(row, columnRows) {
     try { info = JSON.parse(row.index_json || '{}'); } catch { /* an older reader */ }
     try { partitions = JSON.parse(row.partitions_json || '[]'); } catch { /* an older reader */ }
     try { properties = JSON.parse(row.properties_json || '[]'); } catch { /* an older reader */ }
+    let xml = null;
+    try { xml = JSON.parse(row.xml_json || 'null'); } catch { /* an older reader */ }
     if (!info.type) return null;
     const kinds = [...new Set(partitions.map(part => part.kind))];
     return {
@@ -749,6 +772,8 @@ function readIndexDefinition(row, columnRows) {
         keys: columnRows.filter(item => Number(item.key_ordinal) > 0).map(item => ({ name: item.column_name, descending: !!item.is_descending_key })),
         included: columnRows.filter(item => !!item.is_included_column).map(item => item.column_name),
         filter: info.has_filter ? info.filter_definition : null,
+        // A primary or a secondary XML index; a selective one has paths of its own, that are not read.
+        ...(xml && xml.xml_index_type <= 1 ? { xml: { primary: !xml.xml_index_type, using: xml.using_name || null, purpose: xml.secondary_type_desc || null } } : {}),
         // An XML or a spatial index has no key of its own: every column it lists counts.
         others: Number(info.type) > 2 ? columnRows.map(item => item.column_name) : [],
         order: columnRows.map(columnOrder).filter(item => item.ordinal > 0).sort((a, b) => a.ordinal - b.ordinal).map(item => item.name),
@@ -763,7 +788,8 @@ function readIndexDefinition(row, columnRows) {
             !COLUMNSTORE_TYPES.has(info.type) && info.allow_page_locks === false && 'ALLOW_PAGE_LOCKS = OFF',
             info.compression_delay > 0 && `COMPRESSION_DELAY = ${Number(info.compression_delay)}`,
             info.optimize_for_sequential_key && 'OPTIMIZE_FOR_SEQUENTIAL_KEY = ON',
-            ...compressionOptions(partitions)
+            ...compressionOptions(partitions),
+            ...xmlCompression(partitions)
         ].filter(Boolean),
         disabled: !!info.is_disabled,
         space: row.data_space && (row.data_space_type === 'PS' || !row.data_space_is_default) ? row.data_space : null,
@@ -786,6 +812,16 @@ function compressionOptions(partitions) {
     if (kinds.size < 2) return [...kinds.keys()].filter(kind => kind !== 'NONE' && kind !== 'COLUMNSTORE').map(kind => `DATA_COMPRESSION = ${kind}`);
     return [...kinds].map(([kind, numbers]) => `DATA_COMPRESSION = ${kind} ON PARTITIONS (${numbers.join(', ')})`);
 }
+
+// SQL Server 2022: the XML of a table or of an XML index can be compressed too.
+function xmlCompression(partitions) {
+    const on = partitions.filter(part => part.xml_compression).map(part => part.number);
+    if (on.length === 0) return [];
+    return [`XML_COMPRESSION = ON${on.length < partitions.length ? ` ON PARTITIONS (${on.join(', ')})` : ''}`];
+}
+
+// The indexes this designer can make again: a spatial one is not, nor a selective XML one.
+const canRemake = ix => ix.definition.type <= 2 || COLUMNSTORE_TYPES.has(ix.definition.type) || !!ix.definition.xml;
 
 // Every column an index depends on: its keys, its INCLUDE, its filter, its partitions.
 function indexUsesColumn(ix, column) {
@@ -813,8 +849,10 @@ function indexTail(definition, columnName) {
 }
 
 const keyList = (definition, columnName) => definition.keys.map(key => `${q(columnName(key.name))}${key.descending ? ' DESC' : ''}`).join(', ');
-const clusteredLast = list => [...list.filter(ix => !CLUSTERED_TYPES.has(ix.definition.type)), ...list.filter(ix => CLUSTERED_TYPES.has(ix.definition.type))];
-const clusteredFirst = list => [...list.filter(ix => CLUSTERED_TYPES.has(ix.definition.type)), ...list.filter(ix => !CLUSTERED_TYPES.has(ix.definition.type))];
+// An index stands on another: a secondary XML one on the primary one, which stands on the clustered key.
+const indexRank = ix => (CLUSTERED_TYPES.has(ix.definition.type) ? 0 : ix.definition.xml && ix.definition.xml.primary ? 1 : 2);
+const clusteredFirst = list => [...list].sort((a, b) => indexRank(a) - indexRank(b));
+const clusteredLast = list => [...list].sort((a, b) => indexRank(b) - indexRank(a));
 
 // An older reader (or a test) only gives the columns.
 function withDefinition(ix, type) {
@@ -822,8 +860,8 @@ function withDefinition(ix, type) {
     return { ...ix, definition: { type, keys: (ix.columns || []).map(name => ({ name, descending: false })), included: [], filter: null, options: [], properties: [] } };
 }
 
-function restoreProperties(properties, schema, table, level, name) {
-    return (properties || []).map(property => propertySql('sp_addextendedproperty', property.name, String(property.value), schema, table, level, name));
+function restoreProperties(properties, schema, table, level, name, parent) {
+    return (properties || []).map(property => propertySql('sp_addextendedproperty', property.name, String(property.value), schema, table, level, name, parent));
 }
 
 function keyConstraint(ix, columnName) {
@@ -832,7 +870,7 @@ function keyConstraint(ix, columnName) {
 }
 
 // The statements that create an index, or the key behind a constraint, the way it is described.
-function recreateIndex(ix, { schema, name, label, columnName }) {
+function recreateIndex(ix, { schema, name, label, columnName, parent }) {
     const definition = ix.definition;
     const names = list => list.map(columnName).map(q).join(', ');
     const tail = indexTail(definition, columnName);
@@ -842,15 +880,23 @@ function recreateIndex(ix, { schema, name, label, columnName }) {
     if (ix.isConstraint) create = `ALTER TABLE ${label} ADD ${keyConstraint(ix, columnName)};`;
     else if (definition.type === 5) create = `CREATE CLUSTERED COLUMNSTORE INDEX ${q(ix.name)} ON ${label}${ordered}${tail};`;
     else if (definition.type === 6) create = `CREATE NONCLUSTERED COLUMNSTORE INDEX ${q(ix.name)} ON ${label} (${names(definition.included)})${ordered}${filter}${tail};`;
-    else {
+    else if (definition.xml) {
+        const { primary, using, purpose } = definition.xml;
+        const options = definition.options.filter(option => /^(PAD_INDEX|FILLFACTOR|ALLOW_ROW_LOCKS|ALLOW_PAGE_LOCKS|XML_COMPRESSION)\b/.test(option));
+        create = `CREATE ${primary ? 'PRIMARY ' : ''}XML INDEX ${q(ix.name)} ON ${label} (${names(definition.others.slice(0, 1))})${primary ? '' : ` USING XML INDEX ${q(using)}${purpose ? ` FOR ${purpose}` : ''}`}${options.length ? ` WITH (${options.join(', ')})` : ''};`;
+    } else {
         const included = definition.included.length ? ` INCLUDE (${names(definition.included)})` : '';
         create = `CREATE ${ix.unique ? 'UNIQUE ' : ''}${definition.type === 1 ? 'CLUSTERED' : 'NONCLUSTERED'} INDEX ${q(ix.name)} ON ${label} (${keyList(definition, columnName)})${included}${filter}${tail};`;
     }
     return [
         create,
         ...(definition.disabled ? [`ALTER INDEX ${q(ix.name)} ON ${label} DISABLE;`] : []),
-        ...restoreProperties(definition.properties, schema, name, ix.isConstraint ? 'CONSTRAINT' : 'INDEX', ix.name)
+        ...restoreProperties(definition.properties, schema, name, ix.isConstraint ? 'CONSTRAINT' : 'INDEX', ix.name, parent)
     ];
+}
+
+function createStatistics(item, label, columnName) {
+    return `CREATE STATISTICS ${q(item.name)} ON ${label} (${item.columns.map(columnName).map(q).join(', ')})${item.filter ? ` WHERE ${renameInExpression(item.filter, columnName)}` : ''}${item.noRecompute ? ' WITH NORECOMPUTE' : ''};`;
 }
 
 // Two indexes that are made the same way, whatever their names.
@@ -1063,10 +1109,15 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     const isChanged = ix => changedIndexes.some(item => item.before === ix);
     const blockedIndexes = keptIndexes.filter(ix => !isChanged(ix) && (
         [...strictlyAltered, ...remadeNames].some(column => indexUsesColumn(ix, column)) || (!!ix.definition.filter && mentions(ix.definition.filter, renamedFrom))));
-    for (const ix of blockedIndexes) {
-        if (ix.definition.type > 2 && !COLUMNSTORE_TYPES.has(ix.definition.type)) {
-            throw new Error(`Index [${ix.name}] (${String(ix.definition.kind || '').toLowerCase()}) uses a column that changes: drop it first, and create it again after.`);
-        }
+    const mustRemake = ix => {
+        // An XML index only stands on a column that is still xml.
+        const noLongerXml = ix.definition.xml && desired.some(column => column.alterNeeded && !/^xml/i.test(column.canonicalType) && indexUsesColumn(ix, column.original.name));
+        if (!canRemake(ix) || noLongerXml) throw new Error(`Index [${ix.name}] (${String(ix.definition.kind || '').toLowerCase()}) uses a column that changes: drop it first, and create it again after.`);
+    };
+    blockedIndexes.forEach(mustRemake);
+    for (const ix of keptIndexes) {
+        const below = ix.definition.xml && droppedIndexes.find(item => same(item.name, ix.definition.xml.using || ''));
+        if (below) throw new Error(`Index [${ix.name}] stands on the XML index [${below.name}]: drop it too.`);
     }
     const finalName = ix => (renamedIndexes.find(item => item.before === ix) || { after: ix }).after.name;
     const comesBack = [
@@ -1079,6 +1130,15 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     checkClustered([primaryKey, ...untouched, ...comesBack]);
     const keySame = !!primaryKey && !!beforeKey && sameIndex(beforeKey, primaryKey, columnName);
     const keyRemade = !keySame ? !!(primaryKey || beforeKey) : uses(beforeKey.definition.keys.map(key => key.name), [...altered, ...remadeNames]);
+    // The XML and the spatial indexes stand on the clustered key.
+    if (keyRemade && beforeKey && beforeKey.definition.type === 1) {
+        for (const ix of untouched.filter(item => [3, 4].includes(item.definition.type))) {
+            if (!primaryKey || primaryKey.definition.type !== 1) throw new Error(`Index [${ix.name}] (${String(ix.definition.kind || '').toLowerCase()}) needs a clustered primary key: drop it too.`);
+            mustRemake(ix);
+            blockedIndexes.push(ix);
+            comesBack.push({ ...ix, rename: columnName });
+        }
+    }
     if (primaryKey && keyRemade) comesBack.push({ ...primaryKey, rename: asIs });
     const goneIndexes = new Set([...droppedIndexes, ...blockedIndexes, ...changedIndexes.map(item => item.before)].map(ix => ix.name));
     if (beforeKey && keyRemade) goneIndexes.add(beforeKey.name);
@@ -1125,12 +1185,68 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     const fresh = desired.filter(column => !column.original || column.renameNeeded).map(column => column.name);
     const late = (sql, ...expressions) => (expressions.some(text => text && mentions(text, fresh)) ? `EXEC sys.sp_executesql N'${escapeLiteral(sql)}';` : sql);
 
+    // === The views and functions bound to the table (SCHEMABINDING).
+    const bound = original.bound || [];
+    for (const [names, what] of [[dropped.map(column => column.name), 'dropped'], [renamedFrom, 'renamed']]) {
+        for (const entry of bound) {
+            const column = names.find(item => uses(entry.columns, [item]));
+            if (column) throw new Error(`The ${moduleKind(entry)} ${entry.schema}.${entry.name} is bound to the ${what} column [${column}] (SCHEMABINDING): change it first.`);
+        }
+    }
+    const reshaped = desired.filter(column => column.original && !column.computed && (column.sparse !== !!column.original.sparse || column.mask !== (column.original.mask || ''))).map(column => column.original.name);
+    const unbound = modulesInTheWay(bound, [...altered, ...remadeNames, ...reshaped]);
+    for (const entry of unbound) {
+        const reason = cannotUnbind(entry) || (!entry.indexes.every(canRemake) ? 'is bound to it, and has an index that cannot be made again here' : null);
+        if (reason) throw new Error(`A column of ${schema}.${name} cannot change: the ${moduleKind(entry)} ${entry.schema}.${entry.name} ${reason}. Drop it first, and create it again after.`);
+    }
+
+    // === A table with a history (SYSTEM_VERSIONING). The server carries every change of a column to
+    // the history by itself, and keeps a few for a table without versioning.
+    const { temporal } = original;
+    for (const column of [...dropped, ...desired.filter(item => item.alterNeeded).map(item => item.original)]) {
+        if (column.generated) throw new Error(`[${column.name}] is a column of the period (SYSTEM_TIME): only its name can be changed.`);
+    }
+    if (temporal) {
+        const refused = desired.find(column => (!column.original && (column.computed || column.identity)) || remade.includes(column));
+        if (refused) throw new Error(`[${refused.name}]: SQL Server does not add ${refused.computed ? 'a computed' : 'an identity'} column to a table with a history while SYSTEM_VERSIONING is ON. Turn it off first.`);
+        if (keyRemade && !primaryKey) throw new Error(`${schema}.${name} has a history (SYSTEM_VERSIONING): it needs a primary key.`);
+        const ix = temporal.indexes.find(item => dropped.some(column => indexUsesColumn(item, column.name)) || (!canRemake(item) && altered.some(column => indexUsesColumn(item, column))));
+        if (ix) throw new Error(`Index [${ix.name}] of the history ${temporal.schema}.${temporal.name} uses a column that changes: drop it first.`);
+    }
+    const history = temporal ? tableRef(temporal.schema, temporal.name) : null;
+    const historyIndexes = temporal ? temporal.indexes.filter(ix => strictlyAltered.some(column => indexUsesColumn(ix, column))) : [];
+    // The key cannot go while the versioning is on: the history then takes each change by hand.
+    const versioningOff = !!temporal && keyRemade && !!beforeKey;
+
+    // === The security policies: a predicate leaves the policy and comes back in the same transaction,
+    // so no row is read or written without it, and the policy keeps its state and its permissions.
+    const policies = original.policies || [];
+    for (const [names, action] of [[dropped.map(column => column.name), 'dropped']]) {
+        const policy = policies.find(item => mentions(item.predicate, names));
+        if (policy) throw new Error(`The security policy ${policy.policy_schema}.${policy.policy_name} uses a ${action} column: ${unwrapDefault(policy.predicate)}. Change it first.`);
+    }
+    const blockedPolicies = policies.filter(item => mentions(item.predicate, [...altered, ...remadeNames, ...renamedFrom]));
+    const policySql = (item, verb, predicate) => `ALTER SECURITY POLICY ${tableRef(item.policy_schema, item.policy_name)} ${verb} ${item.kind} PREDICATE ${predicate}ON ${label}${item.operation ? ` ${item.operation}` : ''};`;
+    const notes = [...new Set(blockedPolicies.filter(item => desired.some(column => column.alterNeeded && column.canonicalType !== column.original.canonicalType && mentions(item.predicate, [column.original.name])))
+        .map(item => `The function of the security policy ${item.policy_schema}.${item.policy_name} keeps the type of its parameters: a longer value may be cut there. Check ${unwrapDefault(item.predicate)}`))];
+
+    // === What the server does not do, said before.
+    if (original.changeTracking && beforeKey && keyRemade) throw new Error(`${schema}.${name} has CHANGE_TRACKING, which stands on its primary key: turn it off first (what it tracked is then lost).`);
+    for (const ix of [beforeKey, ...keptIndexes]) {
+        const column = ix && ix.definition.partitionColumn && desired.find(item => item.alterNeeded && item.canonicalType !== item.original.canonicalType && same(item.original.name, ix.definition.partitionColumn));
+        if (column) throw new Error(`[${column.original.name}] is the column of the partitions (${ix.definition.space}): SQL Server does not change its type. A new table has to be made on a partition function of that type.`);
+    }
+
     const statements = [];
+    const toHistory = sql => { if (versioningOff) statements.push(sql); };
     const dropConstraint = (constraint, table = label) => statements.push(`ALTER TABLE ${table} DROP CONSTRAINT ${q(constraint)};`);
     const dropIndex = ix => (ix.isConstraint ? dropConstraint(ix.name) : statements.push(`DROP INDEX ${q(ix.name)} ON ${label};`));
 
     // 1. What was removed, then what makes way. The clustered index goes last, and comes back
-    //    first: the others are not built twice.
+    //    first: the others are not built twice. A bound view or function only loses its binding:
+    //    what it is granted, its description and its triggers stay.
+    for (const entry of unbound) statements.push(alterModuleSql(entry, false));
+    for (const item of blockedPolicies) statements.push(policySql(item, 'DROP', ''));
     for (const fk of [...droppedForeignKeys, ...blockedForeignKeys]) dropConstraint(fk.name);
     for (const fk of incoming) dropConstraint(fk.name, tableRef(fk.schema, fk.table));
     for (const check of [...droppedChecks, ...blockedChecks]) dropConstraint(check.name);
@@ -1139,11 +1255,14 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
     for (const item of statistics) statements.push(`DROP STATISTICS ${label}.${q(item.name)};`);
     const leaving = [...droppedIndexes, ...blockedIndexes, ...changedIndexes.map(item => item.before), ...(beforeKey && keyRemade ? [beforeKey] : [])];
+    if (versioningOff) statements.push(`ALTER TABLE ${label} SET (SYSTEM_VERSIONING = OFF);`);
+    for (const ix of clusteredLast(historyIndexes)) statements.push(`DROP INDEX ${q(ix.name)} ON ${history};`);
     for (const ix of clusteredLast(leaving)) dropIndex(ix);
 
     // 2. The columns: a computed one goes before those it reads.
     for (const column of [...remade.map(item => item.original), ...dropped.filter(item => item.computed), ...dropped.filter(item => !item.computed)]) {
         statements.push(`ALTER TABLE ${label} DROP COLUMN ${q(column.name)};`);
+        toHistory(`ALTER TABLE ${history} DROP COLUMN ${q(column.name)};`);
     }
 
     //    Renames, ordered so a name is free before it is taken.
@@ -1155,16 +1274,25 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         if (index === -1) throw new Error('Column renames swap names: rename one column through a temporary name instead.');
         const [rename] = pending.splice(index, 1);
         statements.push(`EXEC sp_rename N'${escapeLiteral(`${label}.${q(rename.from)}`)}', N'${escapeLiteral(rename.to)}', N'COLUMN';`);
+        toHistory(`EXEC sp_rename N'${escapeLiteral(`${history}.${q(rename.from)}`)}', N'${escapeLiteral(rename.to)}', N'COLUMN';`);
         taken.delete(rename.from.toLowerCase());
         taken.add(rename.to.toLowerCase());
     }
 
     for (const column of desired) {
-        if (column.alterNeeded) statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${column.canonicalType}${keptAttributes(column)} ${column.nullable ? 'NULL' : 'NOT NULL'};`);
+        if (!column.alterNeeded) continue;
+        if (column.original.rowGuid) statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} DROP ROWGUIDCOL;`);
+        const change = `ALTER COLUMN ${q(column.name)} ${column.canonicalType}${keptAttributes(column)} ${column.nullable ? 'NULL' : 'NOT NULL'};`;
+        statements.push(`ALTER TABLE ${label} ${change}`);
+        toHistory(`ALTER TABLE ${history} ${change}`);
+        if (column.original.rowGuid && column.canonicalType === column.original.canonicalType) statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ADD ROWGUIDCOL;`);
     }
     for (const column of desired) {
         if (!column.original || column.computed) continue;
-        const attribute = text => statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${text};`);
+        const attribute = text => {
+            statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(column.name)} ${text};`);
+            toHistory(`ALTER TABLE ${history} ALTER COLUMN ${q(column.name)} ${text};`);
+        };
         // An ALTER COLUMN to NOT NULL already left SPARSE out.
         if (column.sparse !== !!column.original.sparse && !(column.alterNeeded && !column.nullable)) attribute(column.sparse ? 'ADD SPARSE' : 'DROP SPARSE');
         if (column.mask !== (column.original.mask || '')) {
@@ -1175,7 +1303,12 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     const defaultName = column => uniqueGeneratedName(autoName('DF', name, [column.name]), constraintNames);
     const added = desired.filter(column => !column.original || remade.includes(column));
     for (const column of [...added.filter(item => !item.computed), ...added.filter(item => item.computed)]) {
-        statements.push(late(`ALTER TABLE ${label} ADD ${columnDefinition(column, column.defaultText ? defaultName(column) : '')};`, column.expression));
+        const constraint = column.defaultText ? defaultName(column) : '';
+        statements.push(late(`ALTER TABLE ${label} ADD ${columnDefinition(column, constraint)};`, column.expression));
+        // The rows of the history take the value too, and the history keeps no default.
+        const past = constraint && truncate(`${constraint}_history`, MAX_NAME);
+        toHistory(`ALTER TABLE ${history} ADD ${columnDefinition(column, past)};`);
+        if (past) toHistory(`ALTER TABLE ${history} DROP CONSTRAINT ${q(past)};`);
     }
 
     // 3. Everything comes back: defaults, indexes, statistics, foreign keys, checks, descriptions.
@@ -1187,6 +1320,8 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         const [create, ...rest] = recreateIndex(ix, { schema, name, label, columnName: ix.rename });
         statements.push(late(create, ix.definition.filter && renameInExpression(ix.definition.filter, ix.rename)), ...rest);
     }
+    for (const ix of clusteredFirst(historyIndexes)) statements.push(...recreateIndex(ix, { schema: temporal.schema, name: temporal.name, label: history, columnName }));
+    if (versioningOff) statements.push(`ALTER TABLE ${label} SET (SYSTEM_VERSIONING = ON (HISTORY_TABLE = ${history}, DATA_CONSISTENCY_CHECK = ON${temporal.retention ? `, HISTORY_RETENTION_PERIOD = ${temporal.retention}` : ''}));`);
     for (const { before, after } of renamedIndexes) {
         if (goneIndexes.has(before.name)) continue;
         statements.push(before.isConstraint
@@ -1196,7 +1331,7 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     if (beforeKey && primaryKey && !keyRemade && beforeKey.name !== keyName) {
         statements.push(`EXEC sp_rename N'${escapeLiteral(`${q(schema)}.${q(beforeKey.name)}`)}', N'${escapeLiteral(keyName)}', N'OBJECT';`);
     }
-    for (const item of statisticsBack) statements.push(late(`CREATE STATISTICS ${q(item.name)} ON ${label} (${item.columns.map(columnName).map(q).join(', ')})${item.filter ? ` WHERE ${renameInExpression(item.filter, columnName)}` : ''}${item.noRecompute ? ' WITH NORECOMPUTE' : ''};`, item.filter && renameInExpression(item.filter, columnName)));
+    for (const item of statisticsBack) statements.push(late(createStatistics(item, label, columnName), item.filter && renameInExpression(item.filter, columnName)));
     for (const fk of blockedForeignKeys) {
         const self = same(fk.refSchema, schema) && same(fk.refTable, name);
         statements.push(...addForeignKeySql(label, self ? inKeyOrder(fk) : fk, columnName, self ? columnName : asIs), ...restoreProperties(fk.properties, schema, name, 'CONSTRAINT', fk.name));
@@ -1212,16 +1347,34 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         statements.push(...restoreProperties(check.properties, schema, name, 'CONSTRAINT', check.name));
     }
     for (const check of newConstraints.checks) statements.push(late(check.sql, check.expression));
+    for (const item of blockedPolicies) {
+        // Only the arguments name columns: the function is before the first parenthesis.
+        const predicate = unwrapDefault(item.predicate);
+        const at = /^(?:\[(?:[^\]]|\]\])*\]|[^[(])*/.exec(predicate)[0].length;
+        // In a batch of its own: the server compares it with the policy as it was when the script started.
+        statements.push(`EXEC sys.sp_executesql N'${escapeLiteral(policySql(item, 'ADD', `${predicate.slice(0, at)}${renameInExpression(predicate.slice(at), columnName)} `))}';`);
+    }
+    // The indexes and the statistics of a view went with its binding.
+    for (const entry of [...unbound].reverse()) {
+        const target = tableRef(entry.schema, entry.name);
+        statements.push(alterModuleSql(entry, true));
+        for (const ix of clusteredFirst(entry.indexes)) statements.push(...recreateIndex(ix, { schema: entry.schema, name: entry.name, label: target, columnName: asIs, parent: 'VIEW' }));
+        for (const item of entry.statistics) statements.push(createStatistics(item, target, asIs));
+    }
     if (design.description !== undefined) statements.push(...descriptionSql(original.description, String(design.description || '').replace(/\r\n/g, '\n').trim(), schema, name));
     for (const column of desired) {
         // A computed column that was made again lost its properties.
         if (remade.includes(column)) statements.push(...restoreProperties(column.original.properties, schema, name, 'COLUMN', column.name));
+        // And who may read it, which nothing would tell.
+        for (const right of remade.includes(column) ? column.original.permissions || [] : []) {
+            statements.push(`${right.state === 'DENY' ? 'DENY' : 'GRANT'} ${right.permission} ON ${label} (${q(column.name)}) TO ${q(right.grantee)}${right.state === 'GRANT_WITH_GRANT_OPTION' ? ' WITH GRANT OPTION' : ''};`);
+        }
         const before = column.original && !remade.includes(column) ? column.original.description : '';
         statements.push(...descriptionSql(before, column.description, schema, name, column.name));
     }
 
     if (statements.length === 0) throw new Error('There are no changes to generate.');
-    return finishScript('alter table', schema, name, database, statements, now);
+    return finishScript('alter table', schema, name, database, statements, now, notes);
 }
 
 // === Catalog queries of the designer =======================================
@@ -1235,6 +1388,12 @@ const TABLE_DESIGN_COLUMNS_SQL = `
             WHERE ep.class = 1 AND ep.major_id = c.object_id AND ep.minor_id = c.column_id FOR JSON PATH) AS properties_json,
            dc.name AS default_name, dc.definition AS default_definition,
            CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS sysname) THEN c.collation_name END AS own_collation,
+           t.is_user_defined, SCHEMA_NAME(t.schema_id) AS type_schema, c.is_rowguidcol,
+           CASE WHEN c.is_computed = 1 THEN (SELECT dp.state_desc AS state, dp.permission_name AS permission, USER_NAME(dp.grantee_principal_id) AS grantee FROM sys.database_permissions dp
+            WHERE dp.class = 1 AND dp.major_id = c.object_id AND dp.minor_id = c.column_id FOR JSON PATH) END AS permissions_json,
+           c.is_xml_document, c.generated_always_type,
+           (SELECT xs.name AS [schema], x.name FROM sys.xml_schema_collections x JOIN sys.schemas xs ON xs.schema_id = x.schema_id
+            WHERE x.xml_collection_id = c.xml_collection_id AND c.xml_collection_id > 0 FOR JSON PATH) AS xml_collection_json,
            c.is_sparse, (SELECT mc.masking_function FROM sys.masked_columns mc WHERE mc.object_id = c.object_id AND mc.column_id = c.column_id AND mc.is_masked = 1) AS masking_function
     FROM sys.columns c
     JOIN sys.types t ON t.user_type_id = c.user_type_id
@@ -1252,7 +1411,10 @@ const TABLE_DESIGN_INDEXES_SQL = `
            ds.name AS data_space, RTRIM(ds.type) AS data_space_type, ds.is_default AS data_space_is_default, st.no_recompute,
            (SELECT x.* FROM sys.indexes x WHERE x.object_id = i.object_id AND x.index_id = i.index_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS index_json,
            (SELECT x.* FROM sys.index_columns x WHERE x.object_id = ic.object_id AND x.index_id = ic.index_id AND x.index_column_id = ic.index_column_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS column_json,
-           (SELECT p.partition_number AS number, p.data_compression_desc AS kind FROM sys.partitions p
+           (SELECT x.xml_index_type, x.secondary_type_desc, u.name AS using_name FROM sys.xml_indexes x
+            LEFT JOIN sys.indexes u ON u.object_id = x.object_id AND u.index_id = x.using_xml_index_id
+            WHERE x.object_id = i.object_id AND x.index_id = i.index_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS xml_json,
+           (SELECT p.partition_number AS number, p.data_compression_desc AS kind, p.* FROM sys.partitions p
             WHERE p.object_id = i.object_id AND p.index_id = i.index_id ORDER BY p.partition_number FOR JSON PATH) AS partitions_json,
            (SELECT ep.name, CAST(ep.value AS nvarchar(4000)) AS value FROM sys.extended_properties ep
             WHERE (ep.class = 7 AND ep.major_id = i.object_id AND ep.minor_id = i.index_id AND kc.object_id IS NULL)
@@ -1326,6 +1488,25 @@ const TABLE_DESIGN_STATISTICS_SQL = `
     ORDER BY s.name, sc.stats_column_id
 `;
 
+// The history of a table with SYSTEM_VERSIONING. `t.*`: the retention came with SQL Server 2017.
+const TABLE_DESIGN_TEMPORAL_SQL = `
+    SELECT h.object_id AS history_id, SCHEMA_NAME(h.schema_id) AS history_schema, h.name AS history_name,
+           (SELECT x.* FROM sys.tables x WHERE x.object_id = t.object_id FOR JSON PATH, WITHOUT_ARRAY_WRAPPER) AS table_json
+    FROM sys.tables t
+    JOIN sys.tables h ON h.object_id = t.history_table_id
+    WHERE t.object_id = @objectId
+`;
+
+const plainName = name => (/^[A-Za-z_]\w*$/.test(name) ? name : q(name));
+
+// The collection a typed xml column is checked against, as it is written between parentheses.
+function xmlCollection(row) {
+    let found = [];
+    try { found = JSON.parse(row.xml_collection_json || '[]'); } catch { /* none */ }
+    if (!found[0]) return '';
+    return `${row.is_xml_document ? 'DOCUMENT ' : ''}${plainName(found[0].schema)}.${plainName(found[0].name)}`;
+}
+
 const TABLE_DESIGN_DESCRIPTION_SQL = `
     SELECT CAST(ep.value AS nvarchar(4000)) AS table_description
     FROM sys.extended_properties ep
@@ -1354,5 +1535,5 @@ module.exports = {
     buildCreateTableScript, buildAlterTableScript, readIndexDefinition,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
     TABLE_DESIGN_CHECKS_SQL, TABLE_DESIGN_REFERENCES_SQL, TABLE_DESIGN_STATISTICS_SQL,
-    TABLE_DESIGN_DESCRIPTION_SQL, COLLATIONS_SQL, TARGET_COLUMNS_SQL
+    TABLE_DESIGN_DESCRIPTION_SQL, TABLE_DESIGN_TEMPORAL_SQL, xmlCollection, plainName, COLLATIONS_SQL, TARGET_COLUMNS_SQL
 };

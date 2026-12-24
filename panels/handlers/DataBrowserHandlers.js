@@ -12,9 +12,11 @@ const {
 const {
     splitColumnType, unwrapDefault, buildCreateTableScript, buildAlterTableScript, readIndexDefinition,
     TABLE_DESIGN_COLUMNS_SQL, TABLE_DESIGN_INDEXES_SQL, TABLE_DESIGN_FOREIGN_KEYS_SQL,
-    TABLE_DESIGN_CHECKS_SQL, TABLE_DESIGN_REFERENCES_SQL, TABLE_DESIGN_STATISTICS_SQL, TABLE_DESIGN_DESCRIPTION_SQL, COLLATIONS_SQL,
+    TABLE_DESIGN_CHECKS_SQL, TABLE_DESIGN_REFERENCES_SQL, TABLE_DESIGN_STATISTICS_SQL, TABLE_DESIGN_DESCRIPTION_SQL, TABLE_DESIGN_TEMPORAL_SQL, xmlCollection, plainName, COLLATIONS_SQL,
     TARGET_COLUMNS_SQL
 } = require('../../database/tableDesigner');
+const { TABLE_DESIGN_BOUND_SQL, TABLE_DESIGN_POLICIES_SQL, readBoundModules } = require('../../database/boundModules');
+const { readDdlTriggers, readServerTriggers, scriptNotes } = require('../../database/ddlTriggers');
 
 // === Data Browser handler ===================================================
 // Reads the columns and key of one table or view, pages of its rows (with the
@@ -501,12 +503,18 @@ class DataBrowserHandlers {
         const columns = (colRows.recordset || []).map(row => {
             const dataType = String(row.data_type || '');
             const typeText = formatColumnType(dataType, row.max_length, row.precision, row.scale);
-            const split = splitColumnType(typeText);
+            const collection = xmlCollection(row);
+            // A type of the user is written with its schema, and as it was created.
+            const alias = row.is_user_defined && row.type_schema ? `${plainName(row.type_schema)}.${plainName(dataType)}` : '';
+            const split = collection ? { type: 'xml', args: collection } : alias ? { type: alias, args: '' } : splitColumnType(typeText);
             return {
                 name: row.name,
                 type: split.type,
                 args: split.args,
-                typeText,
+                typeText: collection ? `xml(${collection})` : alias || typeText,
+                ...(row.is_rowguidcol ? { rowGuid: true } : {}),
+                ...(row.permissions_json ? { permissions: JSON.parse(row.permissions_json) } : {}),
+                ...(row.generated_always_type ? { generated: true } : {}),
                 baseType: String(row.base_type || dataType).toLowerCase(),
                 nullable: !!row.is_nullable,
                 identity: !!row.is_identity,
@@ -525,37 +533,7 @@ class DataBrowserHandlers {
         });
         if (columns.length === 0) throw new Error(`${schema}.${name} has no readable columns.`);
 
-        const indexRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_INDEXES_SQL, { objectId });
-        const indexesById = new Map();
-        const indexOrder = [];
-        for (const row of indexRows.recordset || []) {
-            let entry = indexesById.get(row.index_id);
-            if (!entry) {
-                entry = {
-                    indexId: row.index_id,
-                    name: row.index_name,
-                    primaryKey: !!row.is_primary_key,
-                    unique: !!row.is_unique,
-                    constraint: !!row.is_unique_constraint,
-                    columns: [],
-                    rows: []
-                };
-                indexesById.set(row.index_id, entry);
-                indexOrder.push(entry);
-            }
-            entry.rows.push(row);
-            if (Number(row.key_ordinal) > 0 && row.column_name) entry.columns.push(row.column_name);
-        }
-        const primaryKeyEntry = indexOrder.find(index => index.primaryKey) || null;
-        // How each one is made: what an ALTER COLUMN has to drop is created again as it was.
-        const withDefinition = (index, entry) => {
-            const definition = readIndexDefinition(entry.rows[0], entry.rows);
-            return definition ? { ...index, definition } : index;
-        };
-        const primaryKey = primaryKeyEntry ? withDefinition({ name: primaryKeyEntry.name, columns: primaryKeyEntry.columns }, primaryKeyEntry) : null;
-        const indexes = indexOrder
-            .filter(index => !index.primaryKey && index.name && index.rows.some(row => row.column_name))
-            .map(index => withDefinition({ name: index.name, unique: index.unique, columns: index.columns, isConstraint: index.constraint }, index));
+        const { primaryKey, indexes } = await this._readDesignIndexes(database, objectId);
 
         const fkRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_FOREIGN_KEYS_SQL, { objectId });
         const foreignKeysByFk = new Map();
@@ -594,10 +572,9 @@ class DataBrowserHandlers {
             ...constraintState(row)
         }), (entry, row) => { entry.columns.push(row.column_name); entry.refColumns.push(row.ref_column); });
 
-        const statisticsRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_STATISTICS_SQL, { objectId });
-        const statistics = grouped(statisticsRows.recordset, row => row.statistics_name, row => ({
-            name: row.statistics_name, columns: [], filter: row.filter_definition || null, noRecompute: !!row.no_recompute
-        }), (entry, row) => entry.columns.push(row.column_name));
+        const statistics = await this._readDesignStatistics(database, objectId);
+        const bound = await this._readBoundModules(database, objectId);
+        const temporal = await this._readTemporal(database, objectId);
 
         const descriptionRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_DESCRIPTION_SQL, { objectId });
         const description = String((descriptionRows.recordset && descriptionRows.recordset[0] && descriptionRows.recordset[0].table_description) || '');
@@ -612,12 +589,110 @@ class DataBrowserHandlers {
             foreignKeys: [...foreignKeysByFk.values()],
             checks,
             references,
-            statistics
+            statistics,
+            bound,
+            policies: await this._readOrNone(database, TABLE_DESIGN_POLICIES_SQL, objectId),
+            changeTracking: (await this._readOrNone(database, 'SELECT object_id FROM sys.change_tracking_tables WHERE object_id = @objectId', objectId)).length > 0,
+            ...(temporal ? { temporal } : {})
         };
+    }
+
+    async _readDesignIndexes(database, objectId) {
+        const indexRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_INDEXES_SQL, { objectId });
+        const indexesById = new Map();
+        const indexOrder = [];
+        for (const row of indexRows.recordset || []) {
+            let entry = indexesById.get(row.index_id);
+            if (!entry) {
+                entry = {
+                    indexId: row.index_id,
+                    name: row.index_name,
+                    primaryKey: !!row.is_primary_key,
+                    unique: !!row.is_unique,
+                    constraint: !!row.is_unique_constraint,
+                    columns: [],
+                    rows: []
+                };
+                indexesById.set(row.index_id, entry);
+                indexOrder.push(entry);
+            }
+            entry.rows.push(row);
+            if (Number(row.key_ordinal) > 0 && row.column_name) entry.columns.push(row.column_name);
+        }
+        const primaryKeyEntry = indexOrder.find(index => index.primaryKey) || null;
+        // How each one is made: what an ALTER COLUMN has to drop is created again as it was.
+        const withDefinition = (index, entry) => {
+            const definition = readIndexDefinition(entry.rows[0], entry.rows);
+            return definition ? { ...index, definition } : index;
+        };
+        const primaryKey = primaryKeyEntry ? withDefinition({ name: primaryKeyEntry.name, columns: primaryKeyEntry.columns }, primaryKeyEntry) : null;
+        const indexes = indexOrder
+            .filter(index => !index.primaryKey && index.name && index.rows.some(row => row.column_name))
+            .map(index => withDefinition({ name: index.name, unique: index.unique, columns: index.columns, isConstraint: index.constraint }, index));
+        return { primaryKey, indexes };
+    }
+
+    async _readDesignStatistics(database, objectId) {
+        const statisticsRows = await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_STATISTICS_SQL, { objectId });
+        return grouped(statisticsRows.recordset, row => row.statistics_name, row => ({
+            name: row.statistics_name, columns: [], filter: row.filter_definition || null, noRecompute: !!row.no_recompute
+        }), (entry, row) => entry.columns.push(row.column_name));
+    }
+
+    // What a small account may not see: the table opens without it, and the server still refuses,
+    // in the transaction of the script, what stands in the way.
+    async _readOrNone(database, sql, objectId) {
+        try {
+            return (await this._connectionManager.executeQueryInDatabase(database, sql, { objectId })).recordset || [];
+        } catch {
+            return [];
+        }
+    }
+
+    // The script changes a structure: the triggers of the database, and of the server, run with it.
+    async _withTriggerNotes(database, built) {
+        if (!this._ddlTriggers || this._ddlTriggers.database !== database) {
+            const read = Promise.all([readDdlTriggers(this._connectionManager, database), readServerTriggers(this._connectionManager, database)]);
+            this._ddlTriggers = { database, list: read.then(lists => lists.flat()) };
+        }
+        const notes = scriptNotes(await this._ddlTriggers.list, built.script);
+        return notes.length ? { ...built, script: built.script.replace('\n\nBEGIN TRY', () => `\n${notes.join('\n')}\n\nBEGIN TRY`) } : built;
+    }
+
+    // The history of a table with SYSTEM_VERSIONING, or null.
+    async _readTemporal(database, objectId) {
+        const row = ((await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_TEMPORAL_SQL, { objectId })).recordset || [])[0];
+        if (!row || !row.history_name) return null;
+        let table = {};
+        try { table = JSON.parse(row.table_json || '{}'); } catch { /* no retention */ }
+        return {
+            schema: row.history_schema, name: row.history_name,
+            retention: table.history_retention_period > 0 ? `${table.history_retention_period} ${table.history_retention_period_unit_desc}` : null,
+            indexes: (await this._readDesignIndexes(database, row.history_id)).indexes
+        };
+    }
+
+    // The views and functions bound to the table, with what a view loses when its binding goes.
+    async _readBoundModules(database, objectId) {
+        let bound;
+        try {
+            bound = readBoundModules((await this._connectionManager.executeQueryInDatabase(database, TABLE_DESIGN_BOUND_SQL, { objectId })).recordset);
+        } catch {
+            // The dependencies are not for every account. The table opens without them, and the
+            // server still refuses, in the transaction of the script, what a bound view prevents.
+            return [];
+        }
+        for (const entry of bound) {
+            if (entry.type !== 'V') continue;
+            entry.indexes = (await this._readDesignIndexes(database, entry.id)).indexes;
+            entry.statistics = await this._readDesignStatistics(database, entry.id);
+        }
+        return bound;
     }
 
     async handleDesignerLoad(database, schema, name, requestId) {
         this._designer = null;
+        this._ddlTriggers = null;
         try {
             const original = await this._readTableDesign(database, schema, name);
             this._designer = { database, schema: original.schema, name: original.name, original };
@@ -673,7 +748,7 @@ class DataBrowserHandlers {
 
     async handleDesignerScript(database, mode, design, requestId) {
         try {
-            const built = this._buildDesigner(database, mode, design);
+            const built = await this._withTriggerNotes(database, this._buildDesigner(database, mode, design));
             this._post({
                 command: 'dataBrowserDesignerPreview',
                 requestId, database, mode,
@@ -690,7 +765,7 @@ class DataBrowserHandlers {
 
     async handleDesignerOpenQuery(database, mode, design, requestId) {
         try {
-            const built = this._buildDesigner(database, mode, design);
+            const built = await this._withTriggerNotes(database, this._buildDesigner(database, mode, design));
             this._post({
                 command: 'scriptGenerated',
                 objectName: `${built.schema}.${built.name}`,

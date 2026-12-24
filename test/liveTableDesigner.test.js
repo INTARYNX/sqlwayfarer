@@ -120,6 +120,65 @@ EXEC sp_addextendedproperty 'MS_Description', N'The key', 'SCHEMA', 'dbo', 'TABL
 		assert.strictEqual(await picture('dbo.K'), before);
 	});
 
+	test('the views and functions bound to a column are what they were after it changed', async () => {
+		await run(`CREATE TABLE dbo.Bills (Id int NOT NULL PRIMARY KEY, Amount decimal(10,2) NOT NULL CONSTRAINT CK_Amount CHECK (Amount > 0), Note varchar(10) NULL);
+CREATE INDEX IX_Bills ON dbo.Bills (Id) INCLUDE (Amount);
+INSERT dbo.Bills VALUES (1, 12.5, 'a'), (2, 7, 'b');
+GO
+-- CREATE VIEW dbo.Wrong WITH SCHEMABINDING AS
+CREATE VIEW dbo.vOldName WITH /* it's */ VIEW_METADATA, SCHEMABINDING AS SELECT Id, Amount, Note, 'WITH SCHEMABINDING' AS T FROM dbo.Bills;
+GO
+EXEC sp_rename 'dbo.vOldName', 'vBills';
+GO
+SET ARITHABORT ON;
+CREATE UNIQUE CLUSTERED INDEX CX_vBills ON dbo.vBills (Id) WITH (FILLFACTOR = 70);
+CREATE INDEX IX_vBills ON dbo.vBills (Amount DESC) INCLUDE (Note);
+CREATE STATISTICS ST_vBills ON dbo.vBills (Note, Amount);
+EXEC sp_addextendedproperty 'MS_Description', N'The index', 'SCHEMA', 'dbo', 'VIEW', 'vBills', 'INDEX', 'CX_vBills';
+EXEC sp_addextendedproperty 'MS_Description', N'The view', 'SCHEMA', 'dbo', 'VIEW', 'vBills';
+GRANT SELECT ON dbo.vBills TO public; GRANT UPDATE ON dbo.vBills (Amount) TO public;
+GO
+CREATE TRIGGER dbo.trBills ON dbo.vBills INSTEAD OF DELETE AS SELECT 1 AS x;
+GO
+CREATE VIEW dbo.vTop WITH SCHEMABINDING AS SELECT Id, Amount FROM dbo.vBills;
+GO
+SET QUOTED_IDENTIFIER OFF; SET ANSI_NULLS OFF;
+GO
+CREATE FUNCTION dbo.fTotal (@note varchar(10)) RETURNS decimal(20,4) WITH SCHEMABINDING AS BEGIN RETURN (SELECT SUM(Amount) FROM dbo.Bills WHERE Note = @note OR Note = "it's") END;
+GO
+SET QUOTED_IDENTIFIER ON; SET ANSI_NULLS ON;
+GO
+CREATE VIEW dbo.vNotes WITH SCHEMABINDING AS SELECT Note FROM dbo.Bills;`);
+		const facts = async () => JSON.stringify([
+			await picture('dbo.vBills'), await picture('dbo.Bills'),
+			await query("SELECT OBJECT_NAME(m.object_id) AS n, OBJECTPROPERTY(m.object_id, 'IsSchemaBound') AS b, m.uses_ansi_nulls, m.uses_quoted_identifier FROM sys.sql_modules m WHERE OBJECT_NAME(m.object_id) IN ('vBills', 'vTop', 'fTotal', 'vNotes', 'trBills') ORDER BY 1"),
+			await query("SELECT permission_name, minor_id FROM sys.database_permissions WHERE major_id = OBJECT_ID('dbo.vBills') ORDER BY 1, 2"),
+			await query("SELECT class, minor_id, CAST(value AS nvarchar(50)) AS v FROM sys.extended_properties WHERE major_id = OBJECT_ID('dbo.vBills') AND class = 1 ORDER BY 1, 2"),
+			await query("SELECT name FROM sys.stats WHERE object_id = OBJECT_ID('dbo.vBills') AND auto_created = 0 ORDER BY 1")
+		]);
+		const before = await facts();
+		const script = await alter('Bills', { Amount: { args: '12,4' } });
+		await run(script);
+		assert.strictEqual(await facts(), before, script);
+		assert.ok(!script.includes('vNotes'), 'a view that does not read the column is left alone');
+		const [amount] = await query("SELECT precision, scale FROM sys.columns WHERE object_id = OBJECT_ID('dbo.vTop') AND name = 'Amount'");
+		assert.deepStrictEqual([amount.precision, amount.scale], [12, 4], 'the views show the new type');
+		// A longer varchar and a mask are refused by the server as well.
+		await run(await alter('Bills', { Note: { args: '40' } }));
+		assert.strictEqual(await facts(), before);
+		await assert.rejects(() => alter('Bills', { Note: { name: 'Remark' } }), /bound to the renamed column \[Note\]/);
+		await run('CREATE TABLE dbo.UsesF (N varchar(10), CONSTRAINT CK_UsesF CHECK (dbo.fTotal(N) > 0));');
+		await assert.rejects(() => alter('Bills', { Amount: { args: '14,4' } }), /CK_UsesF is bound to it.*Drop it first/);
+	});
+
+	test('a name with a bracket, a space and a keyword in it stays whole', async () => {
+		await run('CREATE TABLE dbo.[Order ]] Items] ([Id] int NOT NULL PRIMARY KEY, [Select From]]End] decimal(10,2) NOT NULL CONSTRAINT [CK_We]]ird] CHECK ([Select From]]End] >= 0));');
+		const script = await alter('Order ] Items', { 'Select From]End': { args: '14,4' } });
+		assert.ok(script.includes('DROP CONSTRAINT [CK_We]]ird]') && script.includes('ALTER COLUMN [Select From]]End] decimal(14,4)') && script.includes('CHECK ([Select From]]End]>=(0))'), script);
+		await run(script);
+		assert.match(await alter('Order ] Items', { 'Select From]End': { args: '16,4' } }), /decimal\(16,4\)/);
+	});
+
 	test('a sparse or masked column stays so', async () => {
 		await run('CREATE TABLE dbo.S (Id int NOT NULL PRIMARY KEY, S int SPARSE NULL, M varchar(20) MASKED WITH (FUNCTION = \'default()\') NULL)');
 		await run(await alter('S', { S: { type: 'bigint' }, M: { args: '50' } }));

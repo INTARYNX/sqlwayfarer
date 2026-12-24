@@ -479,7 +479,7 @@ class TableDesigner {
             <td class="db-des-center"><button type="button" class="db-icon-btn db-des-more"><i class="codicon codicon-chevron-${column.open ? 'down' : 'right'}"></i></button></td>
             <td><input type="text" class="db-des-input db-des-name" placeholder="Column name" spellcheck="false" autocomplete="off"></td>
             <td><select class="db-des-input db-des-type">${types.map(type => `<option value="${designerHtml(type)}"${designerSame(type, current) ? ' selected' : ''}>${designerHtml(type)}</option>`).join('')}</select></td>
-            <td><input type="text" class="db-des-input db-des-args" spellcheck="false" autocomplete="off" title="Length, precision/scale, or max"></td>
+            <td><input type="text" class="db-des-input db-des-args" spellcheck="false" autocomplete="off" title="Length, precision/scale, or max. For xml: the schema collection, such as dbo.Orders"></td>
             <td class="db-des-center"><input type="checkbox" class="db-des-null"></td>
             <td class="db-des-center"><input type="checkbox" class="db-des-pk"></td>
             <td class="db-des-center"><input type="checkbox" class="db-des-identity"></td>
@@ -498,7 +498,7 @@ class TableDesigner {
             type.disabled = locked || (existing && column.computed);
             type.title = locked ? 'The type of an identity column cannot change.' : column.computed ? 'The type is the one of the expression.' : 'Data type';
             args.disabled = locked || column.computed;
-            args.placeholder = column.computed ? '—' : DESIGNER_TYPE_DEFAULTS[String(column.type || '').toLowerCase()] || '—';
+            args.placeholder = column.computed ? '—' : designerSame(column.type, 'xml') ? 'schema collection' : DESIGNER_TYPE_DEFAULTS[String(column.type || '').toLowerCase()] || '—';
             nulls.checked = !!column.nullable;
             nulls.disabled = column.identity || isKey || (column.computed && (existing || !column.persisted));
             nulls.title = 'Allow NULL';

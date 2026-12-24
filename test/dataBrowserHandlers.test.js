@@ -41,6 +41,10 @@ function harness(options = {}) {
 		}
 		if (text.includes('FROM sys.check_constraints cc')) return { recordset: options.checks || [] };
 		if (text.includes('AS computed_definition')) return { recordset: options.designColumns || [] };
+		if (text.includes('AS history_id')) return { recordset: [] };
+		if (text.includes('FROM sys.triggers t')) return { recordset: options.ddlTriggers || [] };
+		if (text.includes('FROM sys.server_triggers t')) return { recordset: [] };
+		if (text.includes('AS bound_to')) return { recordset: options.bound || [] };
 		if (text.includes('AS reference_name')) return { recordset: options.references || [] };
 		if (text.includes('AS statistics_name')) return { recordset: options.statistics || [] };
 		if (text.includes('AS table_description')) return { recordset: options.description ? [{ table_description: options.description }] : [] };
@@ -489,7 +493,7 @@ suite('DataBrowserHandlers: table designer', () => {
 		assert.strictEqual(msg.name, 'NewT');
 		assert.strictEqual(msg.steps, 1);
 		assert.match(msg.script, /CREATE TABLE \[dbo\]\.\[NewT\] \(/);
-		assert.strictEqual(h.calls.length, 0, 'nothing is executed');
+		assert.deepStrictEqual(h.calls.filter(call => !/sys\.(server_)?triggers t/.test(call.sql)), [], 'nothing is executed, only the DDL triggers are read');
 	});
 
 	test('a validation error is reported on the designer action and nothing runs', async () => {
@@ -564,7 +568,7 @@ suite('DataBrowserHandlers: table designer', () => {
 		assert.match(generated.script, /CREATE TABLE \[dbo\]\.\[NewT\]/);
 		assert.strictEqual(h.posts[1].command, 'dataBrowserScriptOpened');
 		assert.strictEqual(h.posts[1].requestId, 6);
-		assert.strictEqual(h.calls.length, 0, 'nothing runs');
+		assert.deepStrictEqual(h.calls.filter(call => !/sys\.(server_)?triggers t/.test(call.sql)), [], 'nothing runs, only the DDL triggers are read');
 	});
 });
 
