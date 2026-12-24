@@ -516,6 +516,7 @@ class DataBrowserHandlers {
                 args: split.args,
                 typeText: collection ? `xml(${collection})` : alias || typeText,
                 ...(row.is_rowguidcol ? { rowGuid: true } : {}),
+                ...(row.is_ansi_padded === false && /^(?:var)?(?:char|binary)$/i.test(row.base_type || dataType) ? { ansiPadded: false } : {}),
                 ...(row.permissions_json ? { permissions: JSON.parse(row.permissions_json) } : {}),
                 ...(row.generated_always_type ? { generated: true } : {}),
                 baseType: String(row.base_type || dataType).toLowerCase(),

@@ -2,6 +2,7 @@
 
 const { bracketIdentifier, escapeLiteral } = require('./sqlIdentifier');
 const { nameParts } = require('./synonyms');
+const { typeChangeRisk, RISK } = require('./schemaDiff');
 const { modulesInTheWay, alterModuleSql, cannotUnbind, moduleKind } = require('./boundModules');
 
 // === Table Designer: the SQL of a new or altered table ======================
@@ -1053,7 +1054,8 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         const gone = dropped.find(item => expressionReferencesColumn(text, item.name));
         if (gone) throw new Error(`Computed column [${column.original.name}] uses the dropped column [${gone.name}]: change its expression, or remove it too.`);
         if (mentions(text, renamedFrom)) column.expression = unwrapDefault(renameInExpression(text, columnName));
-        column.changed = column.changed || mentions(text, [...altered, ...renamedFrom]);
+        // The server does not rename a computed column (Msg 4928): it is made again under its new name.
+        column.changed = column.changed || column.renameNeeded || mentions(text, [...altered, ...renamedFrom]);
     }
     const remade = desired.filter(column => column.computed && column.original && column.changed);
     const remadeNames = remade.map(column => column.original.name);
@@ -1135,6 +1137,14 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
         for (const ix of untouched.filter(item => [3, 4].includes(item.definition.type))) {
             if (!primaryKey || primaryKey.definition.type !== 1) throw new Error(`Index [${ix.name}] (${String(ix.definition.kind || '').toLowerCase()}) needs a clustered primary key: drop it too.`);
             mustRemake(ix);
+            blockedIndexes.push(ix);
+            comesBack.push({ ...ix, rename: columnName });
+        }
+    }
+    // The server renames no column of the clustered key while one of them stands on it (Msg 5074).
+    if (!keyRemade && beforeKey && beforeKey.definition.type === 1 && beforeKey.definition.keys.some(key => renamedFrom.some(from => same(from, key.name)))) {
+        for (const ix of untouched.filter(item => [3, 4].includes(item.definition.type))) {
+            if (!canRemake(ix)) throw new Error(`Index [${ix.name}] (${String(ix.definition.kind || '').toLowerCase()}) stands on the primary key, whose column is renamed: drop it first, and create it again after.`);
             blockedIndexes.push(ix);
             comesBack.push({ ...ix, rename: columnName });
         }
@@ -1230,6 +1240,16 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     const notes = [...new Set(blockedPolicies.filter(item => desired.some(column => column.alterNeeded && column.canonicalType !== column.original.canonicalType && mentions(item.predicate, [column.original.name])))
         .map(item => `The function of the security policy ${item.policy_schema}.${item.policy_name} keeps the type of its parameters: a longer value may be cut there. Check ${unwrapDefault(item.predicate)}`))];
 
+    // What the script loses, at the top of it: the server does it without a word.
+    for (const column of dropped) if (!column.computed) notes.push(`DATA LOST: what the column ${q(column.name)} holds goes with it.`);
+    for (const column of desired) {
+        if (!column.alterNeeded || !column.original || column.computed) continue;
+        const [from, to] = [column.original.canonicalType, column.canonicalType];
+        const base = String(to).replace(/\(.*$/, '').toLowerCase();
+        if (from !== to && COLUMN_TYPES.includes(base) && typeChangeRisk(from, to) === RISK.DESTRUCTIVE) notes.push(`DATA AT RISK: ${q(column.name)} goes from ${from} to ${to}: a value that does not fit is rounded, cut or refused.`);
+        if (column.original.ansiPadded === false) notes.push(`${q(column.name)} was made with ANSI_PADDING OFF, and the server turns it ON when it changes a column: the blanks and the zeros at the end of a value are kept from now on.`);
+    }
+
     // === What the server does not do, said before.
     if (original.changeTracking && beforeKey && keyRemade) throw new Error(`${schema}.${name} has CHANGE_TRACKING, which stands on its primary key: turn it off first (what it tracked is then lost).`);
     for (const ix of [beforeKey, ...keptIndexes]) {
@@ -1266,14 +1286,17 @@ function buildAlterTableScript(original, design, { database = '', now = new Date
     }
 
     //    Renames, ordered so a name is free before it is taken.
-    const pending = desired.filter(column => column.renameNeeded && !remade.includes(column)).map(column => ({ from: column.original.name, to: column.name }));
+    const pending = desired.filter(column => column.renameNeeded && !remade.includes(column)).map(column => ({ from: column.original.name, to: column.name, rowGuid: !!column.original.rowGuid }));
     const taken = new Set((original.columns || []).map(column => column.name.toLowerCase()));
     for (const column of [...dropped, ...remade.map(item => item.original)]) taken.delete(column.name.toLowerCase());
     while (pending.length > 0) {
         const index = pending.findIndex(rename => !taken.has(rename.to.toLowerCase()) || same(rename.from, rename.to));
         if (index === -1) throw new Error('Column renames swap names: rename one column through a temporary name instead.');
         const [rename] = pending.splice(index, 1);
+        // Nor the ROWGUIDCOL one, as long as it is.
+        if (rename.rowGuid) statements.push(`ALTER TABLE ${label} ALTER COLUMN ${q(rename.from)} DROP ROWGUIDCOL;`);
         statements.push(`EXEC sp_rename N'${escapeLiteral(`${label}.${q(rename.from)}`)}', N'${escapeLiteral(rename.to)}', N'COLUMN';`);
+        if (rename.rowGuid) statements.push(`EXEC(N'${escapeLiteral(`ALTER TABLE ${label} ALTER COLUMN ${q(rename.to)} ADD ROWGUIDCOL;`)}');`);
         toHistory(`EXEC sp_rename N'${escapeLiteral(`${history}.${q(rename.from)}`)}', N'${escapeLiteral(rename.to)}', N'COLUMN';`);
         taken.delete(rename.from.toLowerCase());
         taken.add(rename.to.toLowerCase());
@@ -1388,7 +1411,7 @@ const TABLE_DESIGN_COLUMNS_SQL = `
             WHERE ep.class = 1 AND ep.major_id = c.object_id AND ep.minor_id = c.column_id FOR JSON PATH) AS properties_json,
            dc.name AS default_name, dc.definition AS default_definition,
            CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS sysname) THEN c.collation_name END AS own_collation,
-           t.is_user_defined, SCHEMA_NAME(t.schema_id) AS type_schema, c.is_rowguidcol,
+           t.is_user_defined, SCHEMA_NAME(t.schema_id) AS type_schema, c.is_rowguidcol, c.is_ansi_padded,
            CASE WHEN c.is_computed = 1 THEN (SELECT dp.state_desc AS state, dp.permission_name AS permission, USER_NAME(dp.grantee_principal_id) AS grantee FROM sys.database_permissions dp
             WHERE dp.class = 1 AND dp.major_id = c.object_id AND dp.minor_id = c.column_id FOR JSON PATH) END AS permissions_json,
            c.is_xml_document, c.generated_always_type,

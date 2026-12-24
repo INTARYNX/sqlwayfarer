@@ -265,6 +265,7 @@ suite('tableDesigner: ALTER TABLE', () => {
 			'-- SQL Wayfarer: alter table dbo.Items',
 			'-- Database: Demo   Generated: 2026-12-18 10:00:00 UTC',
 			'-- 12 statement(s)',
+			'-- DATA LOST: what the column [Legacy] holds goes with it.',
 			'',
 			'BEGIN TRY',
 			'    BEGIN TRANSACTION;',
@@ -497,10 +498,13 @@ suite('tableDesigner: ALTER TABLE', () => {
 		assert.throws(() => buildAlterTableScript(computedOriginal, design({
 			columns: computedColumns.map(c => c.name === 'Total' ? { ...c, type: 'decimal', args: '10,2' } : c)
 		})), /computed column: its type is the one of its expression/);
+		// The server renames no computed column: it is made again.
+		computedOriginal.columns[1].computedDefinition = '([A]*(2))';
 		const renamed = buildAlterTableScript(computedOriginal, design({
 			columns: computedColumns.map(c => c.name === 'Total' ? { ...c, name: 'Renamed' } : c)
 		}), { now: NOW });
-		assert.match(renamed.script, /sp_rename N'\[dbo\]\.\[Items\]\.\[Total\]', N'Renamed'/);
+		assert.match(renamed.script, /DROP COLUMN \[Total\];[\s\S]*ADD \[Renamed\] AS \(\[A\]\*\(2\)\)/);
+		assert.ok(!/sp_rename|DATA LOST/.test(renamed.script), renamed.script);
 	});
 
 	test('refuses invalid indexes and foreign keys', () => {

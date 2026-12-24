@@ -76,6 +76,23 @@ suite('live SQL Server: the table designer', function () {
 		return posts[0].script;
 	};
 
+	test('what a script loses is said at its top, and what cannot be renamed is made again', async () => {
+		await run(`SET ANSI_PADDING OFF;
+			CREATE TABLE dbo.Renames (Id int NOT NULL CONSTRAINT PK_Renames PRIMARY KEY, Guid uniqueidentifier ROWGUIDCOL NOT NULL DEFAULT NEWID(), Old varchar(10) NULL, Price decimal(10,4) NULL, Doc xml NULL, Twice AS Id * 2);
+			SET ANSI_PADDING ON;
+			INSERT dbo.Renames (Id, Old, Price) VALUES (1, 'a', 1.2345);
+			GO
+			CREATE PRIMARY XML INDEX XI_Renames ON dbo.Renames (Doc);
+			CREATE INDEX IX_Twice ON dbo.Renames (Twice);`);
+		const script = await alter('Renames', { Id: { name: 'Number' }, Guid: { name: 'RowId' }, Twice: { name: 'Double' }, Old: { type: 'varchar', args: '20' }, Price: { args: '10,2' } });
+		assert.match(script, /DATA AT RISK: \[Price\] goes from decimal\(10,\s?4\) to decimal\(10,\s?2\)/);
+		assert.match(script, /\[Old\] was made with ANSI_PADDING OFF/);
+		assert.ok(!/DATA AT RISK: \[Old\]|DATA LOST/.test(script), script.slice(0, 900));
+		await run(script);
+		assert.deepStrictEqual((await query("SELECT name, is_rowguidcol, is_computed FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Renames') ORDER BY name")).map(row => `${row.name}${row.is_rowguidcol ? ' guid' : ''}${row.is_computed ? ' computed' : ''}`), ['Doc', 'Double computed', 'Number', 'Old', 'Price', 'RowId guid']);
+		assert.deepStrictEqual((await query("SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Renames') ORDER BY name")).map(row => row.name), ['IX_Twice', 'PK_Renames', 'XI_Renames']);
+	});
+
 	test('a column that changes gives its indexes and keys back as they were', async () => {
 		await run(`CREATE TABLE dbo.Parent (Id int NOT NULL PRIMARY KEY);
 GO
