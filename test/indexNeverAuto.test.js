@@ -132,7 +132,7 @@ suite('IndexHandlers: status, load and build', () => {
 			getIndex: async (db, progress) => { progress({ progress: 50, current: 1, total: 2, message: 'half' }); return index; }
 		});
 		await handlers.handleGetIndex('AppDb');
-		assert.deepStrictEqual(posts.map(p => p.command), ['indexingStarted', 'indexingProgress', 'indexResult']);
+		assert.deepStrictEqual(posts.map(p => p.command), ['indexingStarted', 'indexingProgress', 'indexResult', 'indexStatus']);
 		assert.strictEqual(posts[0].forced, false);
 		assert.strictEqual(posts[1].progress, 50);
 		assert.strictEqual(posts[2].indexData, index);

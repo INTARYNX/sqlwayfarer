@@ -18,7 +18,6 @@ const TSqlParser = require('./generated/TSqlParser');
 const OpsVisitor = require('./OpsVisitor');
 const ColumnLineageVisitor = require('./ColumnLineageVisitor');
 const JoinGraphVisitor = require('./JoinGraphVisitor');
-const RiskVisitor = require('./RiskVisitor');
 const { readableGraph } = require('./graphSyntax');
 const { readableTargets } = require('./functionTarget');
 
@@ -253,25 +252,6 @@ class BabelfishSqlParser {
             return found;
         } catch (err) {
             console.warn(`[BabelfishSqlParser] Failed to list the statements: ${err.message.substring(0, 150)}`);
-            return null;
-        }
-    }
-
-    /**
-     * Detects the UPDATE/DELETE statements without a WHERE clause.
-     * @param {string} sqlDefinition
-     * @returns {Array<{type: string, table: string|null}>|null} null when the parsing is impossible or disabled
-     */
-    analyzeRisks(sqlDefinition) {
-        if (!sqlDefinition || !this._enabled) return null;
-
-        try {
-            const { tree } = this._parseTree(sqlDefinition);
-            const visitor = new RiskVisitor();
-            visitor.visit(tree);
-            return visitor.risks;
-        } catch (err) {
-            console.warn(`[BabelfishSqlParser] Failed to analyze risks: ${err.message.substring(0, 150)}`);
             return null;
         }
     }

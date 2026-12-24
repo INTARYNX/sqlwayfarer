@@ -275,7 +275,7 @@ suite('DetailsTabManager (the Comments tab)', () => {
 				currentDatabase: 'Sales'
 			},
 			window: {
-				explorerManager: { _getQualifiedName: () => 'sales.Orders' },
+				explorerManager: { _detailsDatabase: () => global.appState.currentDatabase, _getQualifiedName: () => 'sales.Orders' },
 				commentsManager: { loadCommentsForObject: (db, name) => asked.push(name) },
 				codeViewManager: { loadCodeForObject: () => {} }
 			}

@@ -26,8 +26,6 @@ suite('Legacy syntax read by the analysis', () => {
 		assert.deepStrictEqual(analyze('DELETE FROM dbo.fw(@p) WHERE k = 2').writeOps, { 'dbo.fw': ['delete'] });
 		assert.deepStrictEqual(analyze('INSERT INTO dbo.fw(1) (a, b) VALUES (1, 2)').columns, { 'dbo.fw': 'a,b' });
 		assert.deepStrictEqual(analyze('MERGE dbo.fw(1) t USING dbo.S s ON t.a = s.a WHEN MATCHED THEN UPDATE SET t.b = s.b;').writeOps, { 'dbo.fw': ['update'] });
-		assert.deepStrictEqual(parser.analyzeRisks('DELETE FROM dbo.fw(@p) WHERE k = 2'), []);
-		assert.deepStrictEqual(parser.analyzeRisks('DELETE FROM dbo.fw(@p)').map(risk => risk.table), ['dbo.fw']);
 	});
 
 	test('the arguments are the only thing taken out, at the same length', () => {

@@ -142,6 +142,9 @@ class SqlWayfarerPanel {
         this._schemaRouter = new ConnectionRouter(this._connectionManager);
         this._databaseService = new DatabaseService(this._schemaRouter);
         this._targetDatabaseService = new DatabaseService(this._connectionManager);
+        // The statements of a definition, for the Proof tab (one module at a time).
+        const statementParser = new BabelfishSqlParser();
+        statementParser.setEnabled(true);
         this._indexService = new IndexService(this._schemaRouter, this._databaseService, {
             // The extension's own storage folder: VS Code removes it when the
             // extension is uninstalled (the old ~/.vscode path stayed forever).
@@ -178,9 +181,7 @@ class SqlWayfarerPanel {
         this._db = new DatabaseHandlers(post, this._databaseService, this._dependencyService, this._indexService, getDb);
         this._comments = new CommentsHandlers(post, this._commentsService);
         this._idx = new IndexHandlers(post, this._indexService, this._dependencyService, getDb);
-        const riskParser = new BabelfishSqlParser();
-        riskParser.setEnabled(true);
-        this._query = new QueryHandlers(post, this._connectionManager, context.globalState, new QueryRiskAnalyzer(riskParser), getConnectionIdentity, () => this._isProduction(), context.workspaceState, () => readSessionOptions(vscode.workspace.getConfiguration('sqlwayfarer.query')));
+        this._query = new QueryHandlers(post, this._connectionManager, context.globalState, new QueryRiskAnalyzer(), getConnectionIdentity, () => this._isProduction(), context.workspaceState, () => readSessionOptions(vscode.workspace.getConfiguration('sqlwayfarer.query')));
         this._queryFiles = new QueryFileHandlers(post, context.globalState, getConnectionIdentity, context.workspaceState, path.join(context.globalStorageUri.fsPath, 'drafts'));
         this._export = new ExportHandlers(post, this._dataDictionaryService);
         this._script = new ScriptHandlers(post, new ScriptGeneratorService(this._schemaRouter, this._databaseService));
@@ -271,7 +272,7 @@ class SqlWayfarerPanel {
         this._snippets = new SnippetHandlers(post, context.globalState, broadcast);
         // The footprint, checked by a run: on the connection the object is read from.
         this._proof = new ProofHandlers(post, {
-            proof: new ExecutionProof(this._schemaRouter, riskParser),
+            proof: new ExecutionProof(this._schemaRouter, statementParser),
             scriptGenerator: new ScriptGeneratorService(this._schemaRouter, this._databaseService),
             confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
             getServerName: () => this._schemaRouter.getServerName(),

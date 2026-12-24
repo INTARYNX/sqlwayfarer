@@ -64,47 +64,9 @@ function stripCommentsAndStrings(sql, keepStrings = false) {
     return result;
 }
 
-// Best-effort: finds the statement's real leading DML verb, skipping a
-// leading WITH-CTE block (if any) by tracking paren depth. Same tradeoff as
-// the rest of this fallback path - not a real parser, just enough to catch
-// the common "WITH cte AS (...) UPDATE/DELETE ..." shape.
-//
-// A statement can also be wrapped in BEGIN...END, in a TRY...CATCH or in an
-// ELSE branch: the verb is not always at the very beginning either.
-//
-// Returns the verb and the text that follows it, or null.
-function leadingDml(statement) {
-    let text = statement.replace(/^\s+/, '');
-    // The keywords that open a block or a branch come before the verb.
-    let match;
-    while ((match = text.match(/^(?:begin|end|else|then|try|catch|do)\b\s*/i))) {
-        text = text.slice(match[0].length);
-    }
-    const direct = text.match(/^(update|delete)\b/i);
-    if (direct) return { verb: direct[1].toLowerCase(), body: text.slice(direct[0].length) };
-    if (!/^(?:with|if|while)\b/i.test(text)) return null;
+const { dmlStatements } = require('./dmlScan');
 
-    let depth = 0;
-    for (let i = 0; i < text.length; i++) {
-        const ch = text[i];
-        if (ch === '(') depth++;
-        else if (ch === ')') depth = Math.max(0, depth - 1);
-        else if (depth === 0) {
-            const m = text.slice(i).match(/^(update|delete)\b/i);
-            if (m) return { verb: m[1].toLowerCase(), body: text.slice(i + m[0].length) };
-        }
-    }
-    return null;
-}
-
-// The target of an UPDATE / DELETE, to tell a temporary table or a table
-// variable (nothing to lose) from a real table. The text is what follows the
-// verb.
-function dmlTarget(body) {
-    const m = body.match(/^\s*(?:top\s*(?:\(\s*\d+\s*\)|\d+)\s*(?:percent\s+)?)?(?:from\s+)?([^\s(;]+)/i);
-    return m ? m[1] : null;
-}
-
+// A temporary table or a table variable: nothing to lose.
 const isScratchTarget = name => !!name && /^[#@]/.test(name.replace(/^\[/, ''));
 
 // Whether the word at `index` is a statement verb and not a name (a column
@@ -228,8 +190,7 @@ const ALWAYS_TRUE_WHERE = new RegExp(`\\bwhere\\s+\\(*\\s*(\\d+)\\s*=\\s*\\1\\s*
 
 // Flags destructive statements in a query before execution:
 // - UPDATE / DELETE without WHERE, or with a WHERE that is always true
-//   (via the T-SQL parser; regex heuristic as fallback). A temporary table or
-//   a table variable is not flagged.
+//   (see dmlScan.js). A temporary table or a table variable is not flagged.
 // - TRUNCATE TABLE, DROP <object>, ALTER TABLE ... DROP/ALTER COLUMN, MERGE ...
 //   THEN DELETE, ALTER DATABASE ... SET SINGLE_USER/OFFLINE/EMERGENCY and
 //   xp_cmdshell (regex: keywords are unambiguous)
@@ -238,10 +199,6 @@ const ALWAYS_TRUE_WHERE = new RegExp(`\\bwhere\\s+\\(*\\s*(\\d+)\\s*=\\s*\\1\\s*
 //   changes data or schema, whatever its WHERE
 // Returns human-readable risk descriptions; an empty array means "safe to run".
 class QueryRiskAnalyzer {
-    constructor(sqlParser = null) {
-        this._sqlParser = sqlParser;
-    }
-
     analyze(sql, { production = false } = {}) {
         const risks = this._analyze(sql, 0);
         if (production) {
@@ -256,40 +213,10 @@ class QueryRiskAnalyzer {
         const risks = [];
         const cleaned = stripCommentsAndStrings(sql);
 
-        // The parser only has a say on UPDATE and DELETE, and it takes from a tenth of a
-        // second to several (it runs in the host, before the query): no need for a SELECT.
-        const mayWrite = /\b(?:update|delete)\b/i.test(cleaned);
-        const parsed = this._sqlParser && mayWrite ? this._sqlParser.analyzeRisks(sql) : null;
-        if (parsed) {
-            // The parser gives no table for a table variable: count, per verb, the
-            // statements the text shows aimed at a temporary table or a variable.
-            const scratch = { UPDATE: 0, DELETE: 0 };
-            for (const statement of cleaned.split(/;|^\s*GO\s*$/im)) {
-                const dml = leadingDml(statement);
-                if (dml && !/\bwhere\b/i.test(dml.body) && isScratchTarget(dmlTarget(dml.body))) scratch[dml.verb.toUpperCase()]++;
-            }
-            for (const risk of parsed) {
-                if (isScratchTarget(risk.table)) continue;
-                if (!risk.table && scratch[risk.type] > 0) { scratch[risk.type]--; continue; }
-                risks.push(risk.table
-                    ? `${risk.type} without WHERE on ${risk.table}`
-                    : `${risk.type} without WHERE`);
-            }
-        } else {
-            // Parser unavailable or SQL unparseable: coarse per-statement heuristic.
-            for (const statement of cleaned.split(/;|^\s*GO\s*$/im)) {
-                const dml = leadingDml(statement);
-                if (dml && !/\bwhere\b/i.test(dml.body) && !isScratchTarget(dmlTarget(dml.body))) {
-                    risks.push(`${dml.verb.toUpperCase()} without WHERE`);
-                }
-            }
-        }
-
-        for (const statement of cleaned.split(/;|^\s*GO\s*$/im)) {
-            const dml = leadingDml(statement);
-            if (dml && ALWAYS_TRUE_WHERE.test(dml.body) && !isScratchTarget(dmlTarget(dml.body))) {
-                risks.push(`${dml.verb.toUpperCase()} with an always-true WHERE`);
-            }
+        for (const { verb, body, where, table } of dmlStatements(cleaned)) {
+            if (isScratchTarget(table)) continue;
+            if (!where) risks.push(table ? `${verb} without WHERE on ${table}` : `${verb} without WHERE`);
+            else if (ALWAYS_TRUE_WHERE.test(body)) risks.push(`${verb} with an always-true WHERE`);
         }
 
         for (const truncate of cleaned.match(/\btruncate\s+table\s+[^\s;]+/gi) || []) {

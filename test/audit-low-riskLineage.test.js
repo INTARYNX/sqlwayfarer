@@ -47,29 +47,6 @@ suite('QueryRiskAnalyzer: a constraint dropped by an ALTER TABLE', () => {
 	});
 });
 
-suite('RiskVisitor: the table the alias of the target stands for', () => {
-	test('an UPDATE through an alias names the table, not the alias', function () {
-		this.timeout(10000);
-		const risks = makeParser().analyzeRisks("UPDATE t SET Name = 'x' FROM dbo.Task AS t");
-		assert.strictEqual(risks.length, 1);
-		assert.strictEqual(risks[0].type, 'UPDATE');
-		assert.strictEqual(risks[0].table, 'dbo.Task');
-	});
-
-	test('a DELETE through an alias names the table, not the alias', function () {
-		this.timeout(10000);
-		const risks = makeParser().analyzeRisks('DELETE t FROM dbo.Task AS t');
-		assert.strictEqual(risks.length, 1);
-		assert.strictEqual(risks[0].table, 'dbo.Task');
-	});
-
-	test('a target that already is a table name is left alone', function () {
-		this.timeout(10000);
-		const risks = makeParser().analyzeRisks("UPDATE dbo.Task SET Name = 'x'");
-		assert.strictEqual(risks[0].table, 'dbo.Task');
-	});
-});
-
 suite('JoinGraphVisitor: a table joined to itself', () => {
 	test('the self-join produces an edge', function () {
 		this.timeout(10000);
