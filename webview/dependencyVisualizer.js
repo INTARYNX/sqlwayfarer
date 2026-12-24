@@ -173,7 +173,11 @@ class DependencyVisualizer {
         return entry.dependency_type || fallback;
     }
 
-    generateDotSource(objectName, dependencies) {
+    generateDotSource(rawName, dependencies) {
+        // The names come with dbo (what it depends on) or without (what refers to it, the title): one
+        // way only, or an object that is on both sides is drawn twice.
+        const full = name => (String(name || '').includes('.') ? name : `dbo.${name}`);
+        const objectName = full(rawName);
         let dot = 'digraph Dependencies {\n';
         dot += '  rankdir=LR;\n';
         dot += '  bgcolor="transparent";\n';  // NEW: Transparent background
@@ -191,7 +195,7 @@ class DependencyVisualizer {
             dependencies.dependsOn && dependencies.dependsOn.length > 0) {
 
             dependencies.dependsOn.forEach(dep => {
-                const depName = dep.referenced_object;
+                const depName = full(dep.referenced_object);
                 if (!addedNodes.has(depName)) {
                     // A node living in another database keeps a distinct look
                     // (dashed border) so it reads as "not in this database".
@@ -214,7 +218,7 @@ class DependencyVisualizer {
             dependencies.referencedBy && dependencies.referencedBy.length > 0) {
 
             dependencies.referencedBy.forEach(ref => {
-                const refName = ref.referencing_object;
+                const refName = ref.ddl ? ref.referencing_object : full(ref.referencing_object);
                 if (!addedNodes.has(refName)) {
                     const color = this.getNodeColorDark(ref.referencing_object_type);  // NEW: Dark mode colors
                     dot += `  "${refName}" [fillcolor="${color}", fontcolor="white", label="${refName}\\n(${ref.referencing_object_type})"];\n`;

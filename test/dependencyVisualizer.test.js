@@ -25,6 +25,15 @@ suite('DependencyVisualizer.edgeLabel', () => {
 });
 
 suite('DependencyVisualizer.generateDotSource', () => {
+	test('an object is drawn once, with its schema, on whichever side it is', () => {
+		const dot = DependencyVisualizer.prototype.generateDotSource.call({ currentMode: 'both', getNodeColorDark: () => '#000' }, 'Orders', {
+			dependsOn: [{ referenced_object: 'dbo.uspA', referenced_object_type: 'Procedure' }, { referenced_object: 'dbo.Orders', referenced_object_type: 'Table' }],
+			referencedBy: [{ referencing_object: 'uspA', referencing_object_type: 'Procedure' }, { referencing_object: 'Sales.uspB', referencing_object_type: 'Procedure' }, { referencing_object: 'ddlAudit', referencing_object_type: 'DDL trigger', ddl: true }]
+		});
+		const nodes = dot.split('\n').filter(line => line.includes('[fillcolor=')).map(line => /"([^"]+)"/.exec(line)[1]);
+		assert.deepStrictEqual(nodes, ['dbo.Orders', 'dbo.uspA', 'Sales.uspB', 'ddlAudit']);
+	});
+
 	test('a "depends on" edge carries the operations, not the dependency type', () => {
 		const found = edges({
 			dependsOn: [{ referenced_object: 'dbo.Inventory', referenced_object_type: 'Table', dependency_type: 'REFERENCE', operations: ['UPDATE'] }],
