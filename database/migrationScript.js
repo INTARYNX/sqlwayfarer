@@ -165,6 +165,13 @@ function indexOptions({ options }) {
 
 const keyClause = (key, kind) => `${key.systemNamed ? '' : `CONSTRAINT ${q(key.name)} `}${kind} ${key.clustered ? 'CLUSTERED' : 'NONCLUSTERED'} (${columnList(key.columns)})${indexOptions(key)}`;
 
+// What makes an index, a check and a foreign key, once it is known that they are to be made (see also tableScript.js).
+const indexCreate = (target, ix) => `CREATE ${ix.unique ? 'UNIQUE ' : ''}${ix.clustered ? 'CLUSTERED' : 'NONCLUSTERED'} INDEX ${q(ix.name)} ON ${target} (${columnList(ix.columns)})`
+    + `${ix.included.length > 0 ? ` INCLUDE (${plainList(ix.included)})` : ''}${ix.filter ? ` WHERE ${ix.filter}` : ''}${indexOptions(ix)};`;
+const addConstraint = item => `WITH ${item.disabled || item.untrusted ? 'NOCHECK' : 'CHECK'} ADD ${item.systemNamed ? '' : `CONSTRAINT ${q(item.name)} `}`;
+const checkClause = check => `${addConstraint(check)}CHECK ${check.notForReplication ? 'NOT FOR REPLICATION ' : ''}${check.definition}`;
+const foreignKeyClause = fk => `${addConstraint(fk)}FOREIGN KEY (${plainList(fk.columns)}) REFERENCES ${tableName(fk.refSchema, fk.refTable)} (${plainList(fk.refColumns)})${referentialClause(fk)}${fk.notForReplication ? ' NOT FOR REPLICATION' : ''}`;
+
 // Whether the index a condition finds is already the wanted one: then it is not dropped and built again.
 const sameIndex = (alias, ix) => `${alias}.type = ${ix.clustered ? 1 : 2} AND ${alias}.ignore_dup_key = ${ix.options && ix.options.ignoreDupKey ? 1 : 0}`
     + ` AND ${keyColumnsMatch(alias, ix.columns)}`
@@ -303,10 +310,8 @@ const sql = {
     dropUnique: (schema, name, u) => batch(dropFound(schema, name, 'sys.indexes', 'i', 'object_id', uniqueMatch(u))),
 
     addIndex(schema, name, ix) {
-        const include = ix.included.length > 0 ? ` INCLUDE (${plainList(ix.included)})` : '';
-        const filter = ix.filter ? ` WHERE ${ix.filter}` : '';
         const create = guarded(`NOT EXISTS (SELECT 1 FROM sys.indexes i WHERE i.object_id = ${objectId(schema, name)} AND i.name = ${N(ix.name)})`,
-            `CREATE ${ix.unique ? 'UNIQUE ' : ''}${ix.clustered ? 'CLUSTERED' : 'NONCLUSTERED'} INDEX ${q(ix.name)} ON ${tableName(schema, name)} (${columnList(ix.columns)})${include}${filter}${indexOptions(ix)};`);
+            indexCreate(tableName(schema, name), ix));
         return ix.disabled
             ? [batch(create), batch(guarded(`EXISTS (SELECT 1 FROM sys.indexes i WHERE i.object_id = ${objectId(schema, name)} AND i.name = ${N(ix.name)} AND i.is_disabled = 0)`, `ALTER INDEX ${q(ix.name)} ON ${tableName(schema, name)} DISABLE;`))]
             : batch(create);
@@ -315,14 +320,14 @@ const sql = {
 
     addCheck(schema, name, ck) {
         const create = batch(guarded(`NOT EXISTS (SELECT 1 FROM sys.check_constraints cc WHERE cc.parent_object_id = ${objectId(schema, name)} AND ${checkMatch(ck)})`,
-            `ALTER TABLE ${tableName(schema, name)} WITH ${ck.disabled || ck.untrusted ? 'NOCHECK' : 'CHECK'} ADD ${ck.systemNamed ? '' : `CONSTRAINT ${q(ck.name)} `}CHECK ${ck.notForReplication ? 'NOT FOR REPLICATION ' : ''}${ck.definition};`));
+            `ALTER TABLE ${tableName(schema, name)} ${checkClause(ck)};`));
         return ck.disabled ? [create, batch(actOnFound(schema, name, 'sys.check_constraints', 'cc', 'parent_object_id', `cc.is_disabled = 0 AND ${checkMatch(ck)}`, 'NOCHECK CONSTRAINT'))] : create;
     },
     dropCheck: (schema, name, ck) => batch(dropFound(schema, name, 'sys.check_constraints', 'cc', 'parent_object_id', checkMatch(ck))),
 
     addForeignKey(schema, name, fk) {
         const create = batch(guarded(`NOT EXISTS (SELECT 1 FROM sys.foreign_keys fk WHERE fk.parent_object_id = ${objectId(schema, name)} AND ${foreignKeyMatch(fk)})`,
-            `ALTER TABLE ${tableName(schema, name)} WITH ${fk.disabled || fk.untrusted ? 'NOCHECK' : 'CHECK'} ADD ${fk.systemNamed ? '' : `CONSTRAINT ${q(fk.name)} `}FOREIGN KEY (${plainList(fk.columns)}) REFERENCES ${tableName(fk.refSchema, fk.refTable)} (${plainList(fk.refColumns)})${referentialClause(fk)}${fk.notForReplication ? ' NOT FOR REPLICATION' : ''};`));
+            `ALTER TABLE ${tableName(schema, name)} ${foreignKeyClause(fk)};`));
         return fk.disabled ? [create, batch(actOnFound(schema, name, 'sys.foreign_keys', 'fk', 'parent_object_id', `fk.is_disabled = 0 AND ${foreignKeyMatch(fk)}`, 'NOCHECK CONSTRAINT'))] : create;
     },
     dropForeignKey: (schema, name, fk) => batch(dropFound(schema, name, 'sys.foreign_keys', 'fk', 'parent_object_id', foreignKeyMatch(fk))),
@@ -1069,4 +1074,7 @@ function tableSteps(change, add, { warnings, noteTypes, late, indexPhase, replac
     }
 }
 
-module.exports = { buildMigrationScript, changeId, supportsCreateOrAlter, withHeader, orderModules, typeMatches };
+module.exports = {
+    buildMigrationScript, changeId, supportsCreateOrAlter, withHeader, orderModules, typeMatches,
+    columnDefinition, keyClause, indexCreate, checkClause, foreignKeyClause
+};

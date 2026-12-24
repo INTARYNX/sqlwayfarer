@@ -4,6 +4,9 @@ const parseObjectName = require('./parseObjectName');
 const DataDictionaryService = require('./DataDictionaryService');
 const { bracketIdentifier } = require('./sqlIdentifier');
 const { moduleScript } = require('./sqlHeader');
+const { parameterDefaults } = require('./parameterDefaults');
+const { readTableModel } = require('./schemaCatalog');
+const { buildTableScript } = require('./tableScript');
 
 const DROP_KEYWORD = { Table: 'TABLE', View: 'VIEW', Procedure: 'PROCEDURE', Function: 'FUNCTION' };
 
@@ -11,7 +14,7 @@ const DROP_KEYWORD = { Table: 'TABLE', View: 'VIEW', Procedure: 'PROCEDURE', Fun
 // SELECT / INSERT / UPDATE / DELETE / CREATE for tables, SELECT / CREATE for views,
 // EXEC / CREATE for procedures, SELECT / CREATE for functions; DROP and CREATE
 // for the code objects, to change them (it works on every version of SQL Server).
-// Table DDL is rebuilt from metadata; code objects reuse OBJECT_DEFINITION.
+// Table DDL is rebuilt from metadata (tableScript.js); code objects reuse OBJECT_DEFINITION.
 class ScriptGeneratorService {
     constructor(connectionManager, databaseService) {
         this._connectionManager = connectionManager;
@@ -30,20 +33,26 @@ class ScriptGeneratorService {
             case 'View:select':
             case 'Table:insert':
             case 'Table:update':
-            case 'Table:delete':
-            case 'Table:create': {
+            case 'Table:delete': {
                 const details = await this._databaseService.getTableDetails(database, objectName);
                 switch (scriptType) {
                     case 'select': return ScriptGeneratorService.buildSelect(bracketed, details.columns);
                     case 'insert': return ScriptGeneratorService.buildInsert(bracketed, details.columns);
                     case 'update': return ScriptGeneratorService.buildUpdate(bracketed, details.columns, details.indexes);
-                    case 'delete': return ScriptGeneratorService.buildDelete(bracketed, details.columns, details.indexes);
-                    default:       return ScriptGeneratorService.buildCreateTable(bracketed, details);
+                    default:       return ScriptGeneratorService.buildDelete(bracketed, details.columns, details.indexes);
                 }
+            }
+            case 'Table:create': {
+                const table = await readTableModel(this._connectionManager, database, schema, name);
+                if (!table) throw new Error(`The columns of ${objectName} could not be read: it was dropped, or this account is not shown it.`);
+                return buildTableScript(table);
             }
             case 'Procedure:exec': {
                 const params = await this._getParameters(database, schema, name);
-                return ScriptGeneratorService.buildExec(bracketed, params);
+                // An encrypted procedure has no text to read the defaults in: they are left out, not refused.
+                const module = await this._databaseService.getObjectModule(database, `${schema}.${name}`).catch(() => null);
+                const defaults = parameterDefaults(module && module.definition);
+                return ScriptGeneratorService.buildExec(bracketed, params.map(p => ({ ...p, default_text: defaults[p.name.toLowerCase()] })));
             }
             case 'Function:select': {
                 const params = await this._getParameters(database, schema, name);
@@ -89,9 +98,10 @@ class ScriptGeneratorService {
 
     async _getParameters(database, schema, name) {
         const result = await this._connectionManager.executeQueryInDatabase(database, `
-            SELECT p.name, TYPE_NAME(p.user_type_id) AS data_type,
-                   p.max_length, p.precision, p.scale, p.is_output
+            SELECT p.name, ty.name AS data_type, ty.is_user_defined, ty.is_table_type, SCHEMA_NAME(ty.schema_id) AS type_schema,
+                   TYPE_NAME(ty.system_type_id) AS base_type, p.max_length, p.precision, p.scale, p.is_output
             FROM sys.parameters p
+            JOIN sys.types ty ON ty.user_type_id = p.user_type_id
             WHERE p.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@name)) AND p.parameter_id > 0
             ORDER BY p.parameter_id
         `, { schema, name });
@@ -127,6 +137,7 @@ class ScriptGeneratorService {
     // Type label from a sys.parameters row (max_length in bytes) - same
     // byte-based rules as the data dictionary, so reuse its formatter.
     static formatParamType(param) {
+        if (param.is_user_defined) return `${bracketIdentifier(param.type_schema)}.${bracketIdentifier(param.data_type)}`;
         return DataDictionaryService.formatDataType(param.data_type, param.max_length, param.precision, param.scale);
     }
 
@@ -145,6 +156,17 @@ class ScriptGeneratorService {
         return '0';
     }
 
+    // The value of an argument of EXEC, where the grammar only takes a constant: no GETDATE(), no NEWID().
+    static constantFor(dataType, now = new Date()) {
+        const t = (dataType || '').toLowerCase();
+        const pad = n => String(n).padStart(2, '0');
+        // yyyymmdd is read the same way in every language.
+        if (['datetime', 'datetime2', 'smalldatetime', 'date', 'datetimeoffset'].includes(t)) return `'${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}'`;
+        if (t === 'uniqueidentifier') return "'00000000-0000-0000-0000-000000000000'";
+        if (['geography', 'geometry', 'hierarchyid', 'cursor'].includes(t)) return 'NULL';
+        return ScriptGeneratorService.placeholderFor(dataType, false);
+    }
+
     // Columns that cannot receive a value in INSERT/UPDATE
     static isWritable(col) {
         const t = (col.DATA_TYPE || '').toLowerCase();
@@ -161,12 +183,13 @@ class ScriptGeneratorService {
         if (writable.length === 0) return `-- ${bracketed} has no insertable column.`;
 
         const names = writable.map(c => `    ${ScriptGeneratorService.bracket(c.COLUMN_NAME)}`).join(',\n');
-        const values = writable.map(c => {
+        const values = writable.map((c, i) => {
             const nullable = c.IS_NULLABLE === 'YES';
             const placeholder = ScriptGeneratorService.placeholderFor(c.DATA_TYPE, nullable);
             const type = ScriptGeneratorService.formatColumnType(c);
-            return `    ${placeholder} -- ${c.COLUMN_NAME} ${type}${nullable ? '' : ' NOT NULL'}`;
-        }).join(',\n');
+            // The comma goes before the comment, which would take it in.
+            return `    ${placeholder}${i < writable.length - 1 ? ',' : ''} -- ${c.COLUMN_NAME} ${type}${nullable ? '' : ' NOT NULL'}`;
+        }).join('\n');
 
         return `INSERT INTO ${bracketed} (\n${names}\n) VALUES (\n${values}\n);`;
     }
@@ -193,10 +216,9 @@ class ScriptGeneratorService {
     // WHERE on the primary key so the template is safe to run once filled in
     static _whereKey(columns, indexes) {
         const pk = (indexes || []).find(ix => ix.is_primary_key);
-        if (pk && pk.columns) {
+        if (pk && pk.columnNames && pk.columnNames.length) {
             const byName = new Map(columns.map(c => [c.COLUMN_NAME, c]));
-            return 'WHERE ' + pk.columns.split(',').map(raw => {
-                const colName = raw.trim();
+            return 'WHERE ' + pk.columnNames.map(colName => {
                 const col = byName.get(colName);
                 const placeholder = ScriptGeneratorService.placeholderFor(col ? col.DATA_TYPE : null, false);
                 return `${ScriptGeneratorService.bracket(colName)} = ${placeholder}`;
@@ -205,84 +227,15 @@ class ScriptGeneratorService {
         return 'WHERE /* no primary key - write your own condition */;';
     }
 
-    static buildCreateTable(bracketed, details) {
-        const lines = [];
-
-        for (const c of details.columns) {
-            if (c.IS_COMPUTED) {
-                lines.push(`    ${ScriptGeneratorService.bracket(c.COLUMN_NAME)} AS ${c.COMPUTED_DEFINITION || '/* computed */'}`);
-                continue;
-            }
-            let line = `    ${ScriptGeneratorService.bracket(c.COLUMN_NAME)} ${ScriptGeneratorService.formatColumnType(c)}`;
-            if (c.IS_IDENTITY) line += ` IDENTITY(${c.IDENTITY_SEED ?? 1},${c.IDENTITY_INCREMENT ?? 1})`;
-            line += c.IS_NULLABLE === 'YES' ? ' NULL' : ' NOT NULL';
-            if (c.COLUMN_DEFAULT) line += ` DEFAULT ${c.COLUMN_DEFAULT}`;
-            lines.push(line);
-        }
-
-        const pk = (details.indexes || []).find(ix => ix.is_primary_key);
-        if (pk) {
-            const cols = pk.columns.split(',').map(c => ScriptGeneratorService.bracket(c.trim())).join(', ');
-            lines.push(`    CONSTRAINT ${ScriptGeneratorService.bracket(pk.index_name)} PRIMARY KEY ${pk.type_desc} (${cols})`);
-        }
-
-        const statements = [`CREATE TABLE ${bracketed} (\n${lines.join(',\n')}\n);`];
-
-        for (const ix of details.indexes || []) {
-            if (ix.is_primary_key) continue;
-            const cols = ix.columns.split(',').map(c => ScriptGeneratorService.bracket(c.trim())).join(', ');
-            // INCLUDE-d columns are tracked separately from key columns (see
-            // DatabaseService.getTableDetails) - folding them into the key list
-            // would silently change the index's uniqueness, key order and storage.
-            const includeClause = ix.included_columns
-                ? ` INCLUDE (${ix.included_columns.split(',').map(c => ScriptGeneratorService.bracket(c.trim())).join(', ')})`
-                : '';
-            if (ix.is_unique_constraint) {
-                statements.push(`ALTER TABLE ${bracketed} ADD CONSTRAINT ${ScriptGeneratorService.bracket(ix.index_name)} UNIQUE ${ix.type_desc} (${cols});`);
-            } else {
-                const unique = ix.is_unique ? 'UNIQUE ' : '';
-                const filter = ix.has_filter && ix.filter_definition ? ` WHERE ${ix.filter_definition}` : '';
-                statements.push(`CREATE ${unique}${ix.type_desc} INDEX ${ScriptGeneratorService.bracket(ix.index_name)} ON ${bracketed} (${cols})${includeClause}${filter};`);
-            }
-        }
-
-        // sys.check_constraints.definition already comes parenthesized
-        // (e.g. "([Price]>(0))"), so it is used as-is after CHECK.
-        for (const ck of details.checkConstraints || []) {
-            statements.push(`ALTER TABLE ${bracketed} ADD CONSTRAINT ${ScriptGeneratorService.bracket(ck.check_name)} CHECK ${ck.definition};`);
-        }
-
-        // FK rows are per-column: group them to emit one constraint each
-        const fks = new Map();
-        for (const fk of details.foreignKeys || []) {
-            if (!fks.has(fk.fk_name)) {
-                fks.set(fk.fk_name, { referenced_table: fk.referenced_table, columns: [], refColumns: [], onDelete: fk.delete_referential_action_desc, onUpdate: fk.update_referential_action_desc });
-            }
-            const entry = fks.get(fk.fk_name);
-            entry.columns.push(fk.column_name);
-            entry.refColumns.push(fk.referenced_column);
-        }
-        for (const [fkName, fk] of fks) {
-            const cols = fk.columns.map(c => ScriptGeneratorService.bracket(c)).join(', ');
-            const refCols = fk.refColumns.map(c => ScriptGeneratorService.bracket(c)).join(', ');
-            const refTable = fk.referenced_table.split('.').map(p => ScriptGeneratorService.bracket(p)).join('.');
-            let stmt = `ALTER TABLE ${bracketed} ADD CONSTRAINT ${ScriptGeneratorService.bracket(fkName)} FOREIGN KEY (${cols}) REFERENCES ${refTable} (${refCols})`;
-            if (fk.onDelete && fk.onDelete !== 'NO_ACTION') stmt += ` ON DELETE ${fk.onDelete.replace(/_/g, ' ')}`;
-            if (fk.onUpdate && fk.onUpdate !== 'NO_ACTION') stmt += ` ON UPDATE ${fk.onUpdate.replace(/_/g, ' ')}`;
-            statements.push(stmt + ';');
-        }
-
-        return statements.join('\nGO\n\n');
-    }
-
-    static buildExec(bracketed, params) {
+    static buildExec(bracketed, params, now = new Date()) {
         const outputs = params.filter(p => p.is_output);
+        const tables = params.filter(p => p.is_table_type);
         const lines = [];
 
-        for (const p of outputs) {
+        for (const p of [...tables, ...outputs]) {
             lines.push(`DECLARE ${p.name} ${ScriptGeneratorService.formatParamType(p)};`);
         }
-        if (outputs.length > 0) lines.push('');
+        if (tables.length > 0 || outputs.length > 0) lines.push('');
 
         if (params.length === 0) {
             lines.push(`EXEC ${bracketed};`);
@@ -290,10 +243,11 @@ class ScriptGeneratorService {
             lines.push(`EXEC ${bracketed}`);
             params.forEach((p, i) => {
                 const last = i === params.length - 1;
-                const value = p.is_output
-                    ? `${p.name} OUTPUT`
-                    : ScriptGeneratorService.placeholderFor(p.data_type, false);
-                lines.push(`    ${p.name} = ${value}${last ? ';' : ','} -- ${ScriptGeneratorService.formatParamType(p)}`);
+                let value = p.default_text || ScriptGeneratorService.constantFor(p.base_type || p.data_type, now);
+                if (p.is_table_type) value = p.name;
+                else if (p.is_output) value = `${p.name} OUTPUT`;
+                const note = p.default_text ? ', optional: this is its default' : '';
+                lines.push(`    ${p.name} = ${value}${last ? ';' : ','} -- ${ScriptGeneratorService.formatParamType(p)}${p.is_output ? '' : note}`);
             });
         }
 
@@ -308,7 +262,7 @@ class ScriptGeneratorService {
     static buildFunctionSelect(bracketed, params, isScalar) {
         const args = params
             .filter(p => !p.is_output)
-            .map(p => `${ScriptGeneratorService.placeholderFor(p.data_type, false)} /* ${p.name} ${ScriptGeneratorService.formatParamType(p)} */`)
+            .map(p => `${p.is_table_type ? 'DEFAULT' : ScriptGeneratorService.placeholderFor(p.base_type || p.data_type, false)} /* ${p.name} ${ScriptGeneratorService.formatParamType(p)} */`)
             .join(', ');
 
         return isScalar

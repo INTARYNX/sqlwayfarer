@@ -278,7 +278,7 @@ class ExplorerDetailsMethods {
 
         const lower = text => String(text).trim().toLowerCase();
         const primary = (indexes || []).find(index => index.is_primary_key);
-        const inKey = new Set(primary ? String(primary.columns || '').split(',').map(name => lower(name.replace(/\s+(ASC|DESC)\s*$/i, ''))) : []);
+        const inKey = new Set(primary ? (primary.columnNames || String(primary.columns || '').split(',').map(name => name.replace(/\s+(ASC|DESC)\s*$/i, ''))).map(lower) : []);
         const targets = new Map((foreignKeys || []).map(fk => [lower(fk.column_name), `${fk.referenced_table}.${fk.referenced_column}`]));
         const extraOf = col => {
             if (col.IS_COMPUTED) return col.COMPUTED_DEFINITION ? `computed: ${col.COMPUTED_DEFINITION}` : 'computed';
@@ -487,7 +487,7 @@ class ExplorerDetailsMethods {
 
                 html += `<tr>
                   <td><strong>${this.escapeHtml(idx.index_name)}</strong></td>
-                  <td><code>${this.escapeHtml(idx.columns)}</code></td>
+                  <td><code>${this.escapeHtml(idx.columns)}</code>${idx.included_columns ? `<br><small>INCLUDE <code>${this.escapeHtml(idx.included_columns)}</code></small>` : ''}</td>
                   <td>${badges}</td>
                   ${hasDetails ? `<td><small>${details.join('<br>')}</small></td>` : ''}
               </tr>`;

@@ -363,6 +363,21 @@ class DatabaseService {
         }));
     }
 
+    // One row per column of an index, in the order of the key, to one row per index. Put together here
+    // and not with STRING_AGG, which a database at the compatibility level 100 has not.
+    static groupIndexColumns(rows) {
+        const indexes = new Map();
+        for (const { column_name: column, is_included_column: included, is_descending_key: descending, ...index } of rows) {
+            if (!indexes.has(index.index_name)) indexes.set(index.index_name, { ...index, columnNames: [], columns: [], included_columns: [] });
+            const entry = indexes.get(index.index_name);
+            // A columnstore marks all its columns as included.
+            if (included && !/COLUMNSTORE/.test(index.type_desc)) { entry.included_columns.push(column); continue; }
+            entry.columnNames.push(column);
+            entry.columns.push(descending ? `${column} DESC` : column);
+        }
+        return [...indexes.values()].map(index => ({ ...index, columns: index.columns.join(', '), included_columns: index.included_columns.join(', ') || null }));
+    }
+
     async getTableDetails(database, tableName) {
         if (!this._connectionManager.isConnected()) throw new Error('No active connection');
 
@@ -383,8 +398,8 @@ class DatabaseService {
                 c.DATETIME_PRECISION,
                 CASE WHEN ic.column_id IS NOT NULL THEN 1 ELSE 0 END as IS_IDENTITY,
                 CASE WHEN cc.column_id IS NOT NULL THEN 1 ELSE 0 END as IS_COMPUTED,
-                TRY_CONVERT(bigint, ic.seed_value) as IDENTITY_SEED,
-                TRY_CONVERT(bigint, ic.increment_value) as IDENTITY_INCREMENT,
+                CONVERT(varchar(40), ic.seed_value) as IDENTITY_SEED,
+                CONVERT(varchar(40), ic.increment_value) as IDENTITY_INCREMENT,
                 cc.definition as COMPUTED_DEFINITION
             FROM INFORMATION_SCHEMA.COLUMNS c
             LEFT JOIN sys.identity_columns ic
@@ -402,15 +417,9 @@ class DatabaseService {
                 i.is_unique,
                 i.is_primary_key,
                 i.is_unique_constraint,
-                -- Both STRING_AGGs must share the same ORDER BY - SQL Server
-                -- rejects "mutually incompatible orderings" for two ordered
-                -- aggregates in the same scope. index_column_id works for both:
-                -- verified live that it matches key_ordinal's order for key
-                -- columns, then continues in INCLUDE-clause order for the rest.
-                STRING_AGG(CASE WHEN ic.is_included_column = 0 THEN c.name END, ', ')
-                    WITHIN GROUP (ORDER BY ic.index_column_id) as columns,
-                STRING_AGG(CASE WHEN ic.is_included_column = 1 THEN c.name END, ', ')
-                    WITHIN GROUP (ORDER BY ic.index_column_id) as included_columns,
+                ic.is_included_column,
+                ic.is_descending_key,
+                c.name as column_name,
                 i.fill_factor,
                 i.has_filter,
                 i.filter_definition
@@ -419,9 +428,11 @@ class DatabaseService {
             JOIN sys.columns c ON ic.object_id = c.object_id AND ic.column_id = c.column_id
             WHERE i.object_id = ${objectIdExpr}
             AND i.type > 0  -- exclude heaps
-            GROUP BY i.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_unique_constraint,
-                    i.fill_factor, i.has_filter, i.filter_definition
-            ORDER BY i.is_primary_key DESC, i.is_unique DESC, i.name
+            -- The column of a partition scheme that is not in the key has the ordinal 0; those of
+            -- a columnstore, XML or spatial index have it too, and are what the index is on.
+            AND (ic.key_ordinal > 0 OR ic.is_included_column = 1 OR i.type NOT IN (1, 2))
+            -- The order of the key is key_ordinal: index_column_id is the one the columns were given in.
+            ORDER BY i.is_primary_key DESC, i.is_unique DESC, i.name, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id
         `, { schema, objectName });
 
         const fkResult = await this._connectionManager.executeQueryInDatabase(database, `
@@ -452,7 +463,7 @@ class DatabaseService {
         return {
             tableName, qualifiedName: qualifiedTableName, schema, objectName,
             columns: columnsResult.recordset,
-            indexes: indexesResult.recordset,
+            indexes: DatabaseService.groupIndexColumns(indexesResult.recordset),
             foreignKeys: fkResult.recordset,
             checkConstraints: checksResult.recordset
         };

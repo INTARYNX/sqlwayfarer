@@ -21,7 +21,7 @@ const employeeColumns = [
 
 const pkIndex = {
 	index_name: 'PK_Employee', type_desc: 'CLUSTERED', is_unique: true,
-	is_primary_key: true, is_unique_constraint: false, columns: 'Id',
+	is_primary_key: true, is_unique_constraint: false, columns: 'Id', columnNames: ['Id'],
 	fill_factor: 0, has_filter: false, filter_definition: null
 };
 
@@ -39,7 +39,7 @@ suite('ScriptGeneratorService builders', () => {
 		assert.ok(!sql.includes('[Id]'), 'identity column excluded');
 		assert.ok(!sql.includes('[FullName]'), 'computed column excluded');
 		assert.ok(sql.includes('[Name]'));
-		assert.ok(sql.includes("N'' -- Name nvarchar(50) NOT NULL"));
+		assert.ok(sql.includes("N'', -- Name nvarchar(50) NOT NULL"));
 		assert.ok(sql.includes('NULL -- HireDate datetime'));
 	});
 
@@ -70,70 +70,6 @@ suite('ScriptGeneratorService builders', () => {
 		assert.ok(sql.includes('WHERE /* no primary key'));
 	});
 
-	test('CREATE TABLE renders identity, nullability, computed column and PK', () => {
-		const details = { columns: employeeColumns, indexes: [pkIndex], foreignKeys: [] };
-		const sql = ScriptGeneratorService.buildCreateTable('[dbo].[Employee]', details);
-		assert.ok(sql.includes('[Id] int IDENTITY(1,1) NOT NULL'));
-		assert.ok(sql.includes('[Name] nvarchar(50) NOT NULL'));
-		assert.ok(sql.includes('[HireDate] datetime NULL'));
-		assert.ok(sql.includes("[FullName] AS ([Name]+' ')"));
-		assert.ok(sql.includes('CONSTRAINT [PK_Employee] PRIMARY KEY CLUSTERED ([Id])'));
-	});
-
-	test('CREATE TABLE emits secondary indexes and grouped multi-column FKs', () => {
-		const details = {
-			columns: employeeColumns,
-			indexes: [pkIndex, {
-				index_name: 'IX_Name', type_desc: 'NONCLUSTERED', is_unique: true,
-				is_primary_key: false, is_unique_constraint: false, columns: 'Name',
-				fill_factor: 0, has_filter: true, filter_definition: '([Name] IS NOT NULL)'
-			}],
-			foreignKeys: [
-				{ fk_name: 'FK_Emp_Dept', column_name: 'DeptId', referenced_table: 'dbo.Dept', referenced_column: 'Id', delete_referential_action_desc: 'CASCADE', update_referential_action_desc: 'NO_ACTION' },
-				{ fk_name: 'FK_Emp_Dept', column_name: 'DeptRegion', referenced_table: 'dbo.Dept', referenced_column: 'Region', delete_referential_action_desc: 'CASCADE', update_referential_action_desc: 'NO_ACTION' }
-			]
-		};
-		const sql = ScriptGeneratorService.buildCreateTable('[dbo].[Employee]', details);
-		assert.ok(sql.includes('CREATE UNIQUE NONCLUSTERED INDEX [IX_Name] ON [dbo].[Employee] ([Name]) WHERE ([Name] IS NOT NULL);'));
-		assert.ok(sql.includes('FOREIGN KEY ([DeptId], [DeptRegion]) REFERENCES [dbo].[Dept] ([Id], [Region]) ON DELETE CASCADE;'));
-		assert.strictEqual((sql.match(/FK_Emp_Dept/g) || []).length, 1, 'multi-column FK emitted once');
-	});
-
-	// Regression for F16: DatabaseService.getTableDetails separates key columns
-	// from INCLUDE-d columns (STRING_AGG filtered on is_included_column) - an
-	// INCLUDE-d column must render in its own clause, never folded into the key
-	// column list where it would silently change uniqueness/key order/storage.
-	test('CREATE TABLE puts INCLUDE-d columns in their own clause, not the key list', () => {
-		const details = {
-			columns: employeeColumns,
-			indexes: [pkIndex, {
-				index_name: 'IX_Dept_Include', type_desc: 'NONCLUSTERED', is_unique: false,
-				is_primary_key: false, is_unique_constraint: false,
-				columns: 'Name', included_columns: 'HireDate',
-				fill_factor: 0, has_filter: false, filter_definition: null
-			}],
-			foreignKeys: []
-		};
-		const sql = ScriptGeneratorService.buildCreateTable('[dbo].[Employee]', details);
-		assert.ok(sql.includes('CREATE NONCLUSTERED INDEX [IX_Dept_Include] ON [dbo].[Employee] ([Name]) INCLUDE ([HireDate]);'));
-		assert.ok(!sql.includes('([HireDate], [Name])'), 'the included column must never be sorted into the key list');
-	});
-
-	test('CREATE TABLE emits CHECK constraints as-is (sys.check_constraints.definition is already parenthesized)', () => {
-		const details = {
-			columns: employeeColumns, indexes: [pkIndex], foreignKeys: [],
-			checkConstraints: [{ check_name: 'CK_Employee_HireDate', definition: '([HireDate]>=\'2000-01-01\')' }]
-		};
-		const sql = ScriptGeneratorService.buildCreateTable('[dbo].[Employee]', details);
-		assert.ok(sql.includes("ALTER TABLE [dbo].[Employee] ADD CONSTRAINT [CK_Employee_HireDate] CHECK ([HireDate]>='2000-01-01');"));
-	});
-
-	test('CREATE TABLE with no checkConstraints at all (older callers) adds none', () => {
-		const details = { columns: employeeColumns, indexes: [pkIndex], foreignKeys: [] };
-		const sql = ScriptGeneratorService.buildCreateTable('[dbo].[Employee]', details);
-		assert.ok(!sql.includes('CHECK'));
-	});
-
 	test('EXEC declares OUTPUT parameters and selects them back', () => {
 		const sql = ScriptGeneratorService.buildExec('[dbo].[uspHire]', [
 			{ name: '@Name', data_type: 'nvarchar', max_length: 100, precision: 0, scale: 0, is_output: false },
@@ -143,6 +79,26 @@ suite('ScriptGeneratorService builders', () => {
 		assert.ok(sql.includes("@Name = N'', -- nvarchar(50)"));
 		assert.ok(sql.includes('@NewId = @NewId OUTPUT; -- int'));
 		assert.ok(sql.includes('SELECT @NewId AS [NewId];'));
+	});
+
+	test('INSERT: the commas are before the comments, so that the server reads them', () => {
+		const sql = ScriptGeneratorService.buildInsert('[dbo].[Employee]', employeeColumns);
+		assert.ok(sql.includes("N'', -- Name nvarchar(50) NOT NULL\n    NULL -- HireDate datetime\n);"), sql);
+	});
+
+	test('EXEC only has constants, and the default of a parameter where the code has one', () => {
+		const param = (name, data_type, more) => ({ name, data_type, max_length: 16, precision: 0, scale: 0, is_output: false, ...more });
+		const sql = ScriptGeneratorService.buildExec('[dbo].[p]', [
+			param('@id', 'uniqueidentifier'), param('@day', 'datetime'), param('@qty', 'int', { default_text: '1' }),
+			param('@code', 'Code', { is_user_defined: true, type_schema: 'dbo', base_type: 'varchar' }),
+			param('@rows', 'Lines', { is_user_defined: true, is_table_type: true, type_schema: 'dbo' })
+		], new Date(2026, 11, 4));
+		assert.ok(sql.includes("@id = '00000000-0000-0000-0000-000000000000', -- uniqueidentifier"), sql);
+		assert.ok(sql.includes("@day = '20261204', -- datetime"), sql);
+		assert.ok(sql.includes('@qty = 1, -- int, optional: this is its default'), sql);
+		assert.ok(sql.includes("@code = '', -- [dbo].[Code]"), sql);
+		assert.ok(sql.includes('DECLARE @rows [dbo].[Lines];') && sql.includes('@rows = @rows;'), sql);
+		assert.ok(!/GETDATE|NEWID/.test(sql));
 	});
 
 	test('EXEC without parameters is a single line', () => {

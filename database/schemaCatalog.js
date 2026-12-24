@@ -547,4 +547,45 @@ async function readSchemaModel(connectionManager, database) {
     }
 }
 
-module.exports = { FORMAT_VERSION, readSchemaModel, buildModel, formatColumnType, majorVersion, versionedSequences, versionedSpecialTables };
+// === One table alone ===
+// The same model for one table, whatever its kind, with what a CREATE TABLE written from it
+// would not have (extra). null when the table is not there, or not shown to this account.
+
+const TABLE_EXTRA_QUERY = `
+SELECT 'index' AS kind, i.name, CAST(NULL AS nvarchar(300)) AS object FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE @only AND i.type NOT IN (0, 1, 2)
+UNION ALL SELECT 'trigger', tr.name, NULL FROM sys.triggers tr JOIN sys.tables t ON t.object_id = tr.parent_id WHERE @only
+UNION ALL SELECT 'partitioned', NULL, NULL FROM sys.tables t WHERE @only AND EXISTS (SELECT 1 FROM sys.partitions p WHERE p.object_id = t.object_id AND p.index_id IN (0, 1) AND p.partition_number > 1)
+UNION ALL SELECT 'description', NULL, NULL FROM sys.extended_properties ep JOIN sys.tables t ON t.object_id = ep.major_id WHERE @only AND ep.class = 1 AND ep.name = 'MS_Description'
+UNION ALL SELECT 'default', c.name, QUOTENAME(s.name) + '.' + QUOTENAME(d.name) FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id
+    JOIN sys.objects d ON d.object_id = c.default_object_id AND d.parent_object_id = 0 JOIN sys.schemas s ON s.schema_id = d.schema_id WHERE @only
+UNION ALL SELECT 'rule', c.name, QUOTENAME(s.name) + '.' + QUOTENAME(r.name) FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id
+    JOIN sys.objects r ON r.object_id = c.rule_object_id JOIN sys.schemas s ON s.schema_id = r.schema_id WHERE @only`;
+
+async function readTableModel(connectionManager, database, schema, name) {
+    const only = "t.object_id = OBJECT_ID(QUOTENAME(@schema) + '.' + QUOTENAME(@name))";
+    const ask = async text => (await connectionManager.executeQueryInDatabase(database, text, { schema, name })).recordsets;
+    const [info, columns, indexes, foreignKeys, checks, extra] = await ask([
+        INFO_QUERY, ...[COLUMNS_QUERY, INDEXES_QUERY, FOREIGN_KEYS_QUERY, CHECKS_QUERY].map(text => text.replace('t.is_ms_shipped = 0', only)),
+        TABLE_EXTRA_QUERY.replace(/@only/g, only)
+    ].join(';\n'));
+    const table = Object.values(buildTables(columns, indexes, foreignKeys, checks, info[0].collation))[0];
+    if (!table) return null;
+
+    const major = majorVersion(info[0].version);
+    const special = versionedSpecialTables(major);
+    const masked = major >= 13 ? `SELECT 'masked' AS kind, s.name AS schema_name, c.name AS table_name FROM sys.masked_columns c JOIN sys.tables t ON t.object_id = c.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id WHERE c.is_masked = 1 AND ${only}` : '';
+    const rows = special ? (await ask([special.replace(/ WHERE /g, ` WHERE ${only} AND `), masked].filter(Boolean).join('\nUNION ALL ')))[0] : [];
+    const names = kind => extra.filter(r => r.kind === kind).map(r => r.name);
+    table.extra = {
+        special: rows.filter(r => r.kind !== 'masked').map(r => r.kind),
+        masked: rows.filter(r => r.kind === 'masked').map(r => r.table_name),
+        otherIndexes: names('index'),
+        triggers: names('trigger'),
+        partitioned: names('partitioned').length > 0,
+        descriptions: names('description').length,
+        bound: extra.filter(r => r.kind === 'default' || r.kind === 'rule').map(r => ({ kind: r.kind, column: r.name, object: r.object }))
+    };
+    return table;
+}
+
+module.exports = { FORMAT_VERSION, readSchemaModel, readTableModel, buildModel, formatColumnType, majorVersion, versionedSequences, versionedSpecialTables };
