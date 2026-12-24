@@ -22,6 +22,14 @@ suite('formatSqlScript', () => {
 		assert.ok(out.includes('-- one') && out.includes('/* block */'));
 	});
 
+	test('a comment of several lines keeps its shape, moved as a whole, and is stable', () => {
+		const source = 'CREATE PROC a AS\nBEGIN\n    /* Title\n         - list\nGO\n       end */\n    SELECT 1\nEND';
+		const out = formatSqlScript(source);
+		assert.ok(out.includes('\n/* Title\n     - list\nGO\n   end */\n'), out);
+		assert.strictEqual(formatSqlScript(out), out);
+		assert.ok(formatSqlScript("select '/* a\n   b', 2").includes("'/* a\n   b'"));
+	});
+
 	test('T-SQL specifics: variables, temp tables, CTE, OUTPUT', () => {
 		const out = formatSqlScript('declare @id int=1; with c as (select 1 as x) insert #t (a) output inserted.a select x from c where x=@id');
 		assert.ok(out.includes('@id') && out.includes('#t') && /output/i.test(out));
