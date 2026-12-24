@@ -179,7 +179,7 @@ suite('schemaCatalog: tables that are not rebuilt', () => {
 });
 
 suite('schemaCatalog.readSchemaModel', () => {
-	const EMPTY = [[{ version: '16.0.1', collation: 'C' }], [], [], [], [], [], [], [], [], [], []];
+	const EMPTY = [[{ version: '16.0.1', collation: 'C' }], [], [], [], [], [], [], [], [], [], [], []];
 	function connection(answers, log) {
 		let release = 0;
 		return {
@@ -222,7 +222,7 @@ suite('schemaCatalog.readSchemaModel', () => {
 
 	test('the sequences and special tables of a recent server are read in a second batch, notCompared keeps the rest', async () => {
 		const log = [];
-		const main = EMPTY.map((x, i) => (i === 10 ? [{ kind: 'partitionedTables', n: 1 }] : x));
+		const main = EMPTY.map((x, i) => (i === 11 ? [{ kind: 'partitionedTables', n: 1 }] : x));
 		main[7] = [{ schema_name: 'dbo', synonym_name: 'syn', base_object_name: 'dbo.T' }];
 		main[8] = [
 			{ schema_name: 'dbo', type_name: 'Code', is_table_type: false, is_nullable: false, base_type: 'varchar', max_length: 10, precision: 0, scale: 0 },

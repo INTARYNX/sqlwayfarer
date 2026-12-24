@@ -385,3 +385,67 @@ suite('migrationScript: synonyms, sequences and user-defined types', () => {
 		assert.ok(at(dropped, 'DROP COLUMN [id]') < at(dropped, 'DROP TYPE [dbo].[Code]'), 'the column goes before the type');
 	});
 });
+
+suite('migrationScript: what stands in the way goes, and comes back', () => {
+	const ix = (name, columns, extra) => Object.assign({ name, unique: false, clustered: false, columns: columns.map(c => ({ name: c, desc: false })), included: [], filter: null, disabled: false }, extra);
+	const check = (name, definition, extra) => Object.assign({ name, systemNamed: false, definition, disabled: false }, extra);
+	const inOrder = (result, ...texts) => {
+		const found = texts.map(t => at(result, t));
+		assert.ok(found.every(i => i > -1), `${texts[found.indexOf(-1)]} is missing in\n${result.script}`);
+		assert.deepStrictEqual([...found].sort((a, b) => a - b), found, result.script);
+	};
+
+	test('the foreign keys between two tables that go are dropped before them', () => {
+		const result = script({ tables: [table('A', { primaryKey: pk('PK_A', ['id']) }), table('B', { foreignKeys: [fk('FK_B', ['id'], 'A', ['id'])] })] }, {}, { allowDestructive: true });
+		inOrder(result, "fk.name = N'FK_B'", 'DROP TABLE [dbo].[A]');
+	});
+
+	test('a foreign key of a table that was not picked goes with the key it relies on, and comes back', () => {
+		const child = table('B', { foreignKeys: [fk('FK_B', ['id'], 'A', ['id'])] });
+		const reference = { tables: [table('A', { primaryKey: pk('PK_1', ['id']) }), child] };
+		const result = script(reference, { tables: [table('A', { primaryKey: pk('PK_2', ['id']) }), child] });
+		inOrder(result, "fk.name = N'FK_B'", "kc.type = 'PK'", 'CONSTRAINT [PK_2]', 'ADD CONSTRAINT [FK_B] FOREIGN KEY');
+	});
+
+	test('a function that a table calls is there before it; a check waits for the one that reads the table', () => {
+		const fn = (name, body) => mod('function', name, `CREATE FUNCTION dbo.${name}(@x int) RETURNS int AS BEGIN ${body} END`, { code: 'FN' });
+		const result = script({}, {
+			tables: [table('T', { columns: [column('id'), column('b', { computed: { definition: '([dbo].[f]([id]))', persisted: false } })], checks: [check('CK', '([dbo].[g]([id])>(0))')] })],
+			modules: [fn('f', 'RETURN 1'), fn('g', 'RETURN (SELECT COUNT(*) FROM dbo.T)'), mod('procedure', 'p', 'CREATE PROC p AS SELECT dbo.f(1)')]
+		});
+		inOrder(result, 'FUNCTION dbo.f', 'CREATE TABLE [dbo].[T]', 'FUNCTION dbo.g', 'ADD CONSTRAINT [CK]', 'CREATE OR ALTER PROC p');
+	});
+
+	test('a view bound to the column loses its binding for the time of the change, and its indexes come back', () => {
+		const view = mod('view', 'v', 'CREATE VIEW dbo.v WITH SCHEMABINDING AS SELECT id FROM dbo.T', { schemaBound: true, indexes: [ix('IXV', ['id'], { clustered: true, unique: true })] });
+		const result = script({ tables: [table('T')], modules: [view] }, { tables: [table('T', { columns: [column('id', { type: 'bigint' })] })], modules: [view] });
+		inOrder(result, 'ALTER VIEW [dbo].[v]   AS SELECT id', 'ALTER COLUMN [id] bigint', 'ALTER VIEW [dbo].[v] WITH SCHEMABINDING', 'CREATE UNIQUE CLUSTERED INDEX [IXV] ON [dbo].[v]');
+	});
+
+	test('the code between quotes keeps its lines as they are', () => {
+		const view = mod('view', 'v', "CREATE VIEW dbo.v WITH SCHEMABINDING AS SELECT id, 'a\nb' AS t FROM dbo.T", { schemaBound: true });
+		const result = script({ tables: [table('T')], modules: [view] }, { tables: [table('T', { columns: [column('id', { type: 'bigint' })] })], modules: [view] });
+		assert.strictEqual(result.script.split("''a\nb''").length, 3, result.script);
+	});
+
+	test('a table that becomes a view: only with the destructive changes, and in this order', () => {
+		const from = { tables: [table('X')] };
+		const to = { modules: [mod('view', 'X', 'CREATE VIEW dbo.X AS SELECT 1 a')] };
+		const refused = script(from, to);
+		assert.strictEqual(refused.steps, 0);
+		assert.ok(refused.skipped.some(s => s.reason.includes('The table dbo.X has its name')));
+		inOrder(script(from, to, { allowDestructive: true }), 'DROP TABLE [dbo].[X]', 'VIEW dbo.X');
+	});
+
+	test('a disabled constraint comes back disabled, and one that was never checked is not checked', () => {
+		const result = script({ tables: [table('T')] }, { tables: [table('T', { checks: [check('CK1', '([id]>(0))', { disabled: true }), check('CK2', '([id]>(1))', { untrusted: true })] })] });
+		inOrder(result, 'WITH NOCHECK ADD CONSTRAINT [CK1]', "NOCHECK CONSTRAINT ' + QUOTENAME(@n)");
+		assert.ok(result.script.includes('WITH NOCHECK ADD CONSTRAINT [CK2]'));
+	});
+
+	test('a table type is replaced under the procedures that use it', () => {
+		const type = columns => ({ userTypes: [{ schema: 'dbo', name: 'Ids', kind: 'table', columns }] });
+		const result = script(type([{ name: 'id', type: 'int', nullable: false }]), type([{ name: 'id', type: 'bigint', nullable: false }]));
+		inOrder(result, "EXEC sys.sp_rename N'[dbo].[Ids]', N'Ids_replaced', N'USERDATATYPE'", 'CREATE TYPE [dbo].[Ids] AS TABLE', 'EXEC sys.sp_refreshsqlmodule @module', 'DROP TYPE [dbo].[Ids_replaced]');
+	});
+});

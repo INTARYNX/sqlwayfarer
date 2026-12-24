@@ -11,7 +11,7 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 // What the model holds: schemas; user-defined types (alias and table types);
 // tables with their columns (type, nullability, identity, computed, default,
 // collation), primary key, unique constraints, indexes (rowstore, INCLUDE,
-// filter), foreign keys and check constraints; views, procedures, functions
+// filter, options), foreign keys and check constraints; views (with their indexes), procedures, functions
 // and DML triggers with their definition; synonyms; sequences (on servers
 // that have them).
 // What it does not hold is counted in notCompared, so a comparison never says
@@ -34,7 +34,7 @@ SELECT s.name AS schema_name, t.name AS table_name, c.column_id, c.name AS colum
        c.max_length, c.precision, c.scale, c.is_nullable,
        c.is_identity, CAST(ic.seed_value AS varchar(40)) AS seed, CAST(ic.increment_value AS varchar(40)) AS increment,
        c.is_computed, cc.definition AS computed_definition, cc.is_persisted,
-       c.collation_name,
+       c.collation_name, c.is_sparse, c.is_rowguidcol, ic.is_not_for_replication AS identity_nfr,
        dc.name AS default_name, dc.definition AS default_definition, dc.is_system_named AS default_system_named
 FROM sys.tables t
 JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -48,21 +48,22 @@ WHERE t.is_ms_shipped = 0
 ORDER BY s.name, t.name, c.column_id`;
 
 const INDEXES_QUERY = `
-SELECT s.name AS schema_name, t.name AS table_name, i.index_id, i.name AS index_name, i.type_desc,
+SELECT s.name AS schema_name, t.name AS table_name, RTRIM(t.type) AS parent_type, i.index_id, i.name AS index_name, i.type_desc,
        i.is_unique, i.is_primary_key, i.is_unique_constraint, i.has_filter, i.filter_definition, i.is_disabled,
+       i.ignore_dup_key, i.fill_factor, i.is_padded, i.allow_row_locks, i.allow_page_locks,
        kc.is_system_named AS constraint_system_named,
        ic.key_ordinal, ic.is_descending_key, ic.is_included_column, c.name AS column_name
-FROM sys.tables t
+FROM sys.objects t
 JOIN sys.schemas s ON s.schema_id = t.schema_id
 JOIN sys.indexes i ON i.object_id = t.object_id
 LEFT JOIN sys.key_constraints kc ON kc.parent_object_id = i.object_id AND kc.unique_index_id = i.index_id
 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-WHERE t.is_ms_shipped = 0 AND i.type > 0
+WHERE t.is_ms_shipped = 0 AND t.type IN ('U', 'V') AND i.type > 0
 ORDER BY s.name, t.name, i.index_id, ic.is_included_column, ic.key_ordinal, ic.index_column_id`;
 
 const FOREIGN_KEYS_QUERY = `
-SELECT s.name AS schema_name, t.name AS table_name, fk.name AS fk_name, fk.is_system_named, fk.is_disabled,
+SELECT s.name AS schema_name, t.name AS table_name, fk.name AS fk_name, fk.is_system_named, fk.is_disabled, fk.is_not_trusted, fk.is_not_for_replication,
        fk.delete_referential_action_desc AS on_delete, fk.update_referential_action_desc AS on_update,
        rs.name AS ref_schema, rt.name AS ref_table, pc.name AS column_name, rc.name AS ref_column
 FROM sys.foreign_keys fk
@@ -78,7 +79,7 @@ ORDER BY s.name, t.name, fk.name, fkc.constraint_column_id`;
 
 const CHECKS_QUERY = `
 SELECT s.name AS schema_name, t.name AS table_name, cc.name AS check_name, cc.definition,
-       cc.is_system_named, cc.is_disabled
+       cc.is_system_named, cc.is_disabled, cc.is_not_trusted, cc.is_not_for_replication
 FROM sys.check_constraints cc
 JOIN sys.tables t ON t.object_id = cc.parent_object_id
 JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -87,7 +88,7 @@ ORDER BY s.name, t.name, cc.name`;
 
 const MODULES_QUERY = `
 SELECT s.name AS schema_name, o.name AS object_name, o.type AS type_code,
-       m.definition, m.uses_ansi_nulls, m.uses_quoted_identifier,
+       m.definition, m.uses_ansi_nulls, m.uses_quoted_identifier, m.is_schema_bound,
        ps.name AS parent_schema, po.name AS parent_name, tr.is_disabled
 FROM sys.objects o
 JOIN sys.schemas s ON s.schema_id = o.schema_id
@@ -130,20 +131,49 @@ ORDER BY s.name, t.name`;
 const TABLE_TYPE_COLUMNS_QUERY = `
 SELECT s.name AS schema_name, tt.name AS table_type_name, c.column_id, c.name AS column_name,
        ty.name AS column_type, ty.is_user_defined, ts.name AS type_schema,
-       c.max_length, c.precision, c.scale, c.is_nullable
+       c.max_length, c.precision, c.scale, c.is_nullable, c.collation_name,
+       ic.is_identity, CAST(ic.seed_value AS varchar(40)) AS seed, CAST(ic.increment_value AS varchar(40)) AS increment,
+       cc.definition AS computed_definition, cc.is_persisted, dc.definition AS default_definition
 FROM sys.table_types tt
 JOIN sys.schemas s ON s.schema_id = tt.schema_id
 JOIN sys.columns c ON c.object_id = tt.type_table_object_id
 JOIN sys.types ty ON ty.user_type_id = c.user_type_id
 JOIN sys.schemas ts ON ts.schema_id = ty.schema_id
+LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
+LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
+LEFT JOIN sys.default_constraints dc ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
 ORDER BY s.name, tt.name, c.column_id`;
+
+// The keys, the indexes and the checks of the table types: a row by column of a key or index, or by check.
+const TABLE_TYPE_PARTS_QUERY = `
+SELECT s.name AS schema_name, tt.name AS table_type_name, i.index_id AS part_id, i.name AS index_name, i.type_desc,
+       i.is_unique, i.is_primary_key, i.is_unique_constraint, i.ignore_dup_key,
+       ic.key_ordinal, ic.is_descending_key, c.name AS column_name, CAST(NULL AS nvarchar(max)) AS check_definition
+FROM sys.table_types tt
+JOIN sys.schemas s ON s.schema_id = tt.schema_id
+JOIN sys.indexes i ON i.object_id = tt.type_table_object_id AND i.type IN (1, 2)
+JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.key_ordinal > 0
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+UNION ALL
+SELECT s.name, tt.name, cc.object_id, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cc.definition
+FROM sys.table_types tt
+JOIN sys.schemas s ON s.schema_id = tt.schema_id
+JOIN sys.check_constraints cc ON cc.parent_object_id = tt.type_table_object_id
+ORDER BY 1, 2, 3, 10`;
 
 // What the model does not hold, counted.
 const NOT_COMPARED_QUERY = `
 SELECT 'clrObjects' AS kind, COUNT(*) AS n FROM sys.objects WHERE type IN ('PC', 'FS', 'FT', 'AF', 'TA') AND is_ms_shipped = 0
 UNION ALL SELECT 'ddlTriggers', COUNT(*) FROM sys.triggers WHERE parent_class = 0
 UNION ALL SELECT 'otherIndexes', COUNT(*) FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE t.is_ms_shipped = 0 AND i.type NOT IN (0, 1, 2)
-UNION ALL SELECT 'partitionedTables', COUNT(DISTINCT p.object_id) FROM sys.partitions p JOIN sys.tables t ON t.object_id = p.object_id WHERE t.is_ms_shipped = 0 AND p.index_id IN (0, 1) AND p.partition_number > 1`;
+UNION ALL SELECT 'partitionedTables', COUNT(DISTINCT p.object_id) FROM sys.partitions p JOIN sys.tables t ON t.object_id = p.object_id WHERE t.is_ms_shipped = 0 AND p.index_id IN (0, 1) AND p.partition_number > 1
+UNION ALL SELECT 'permissions', COUNT(*) FROM sys.database_permissions WHERE class IN (1, 3, 6) AND major_id > 0
+UNION ALL SELECT 'descriptions', COUNT(*) FROM sys.extended_properties WHERE class IN (1, 2, 3, 6, 7) AND name = 'MS_Description'
+UNION ALL SELECT 'userStatistics', COUNT(*) FROM sys.stats st JOIN sys.objects o ON o.object_id = st.object_id WHERE o.is_ms_shipped = 0 AND o.type IN ('U', 'V') AND st.user_created = 1
+UNION ALL SELECT 'boundDefaults', (SELECT COUNT(*) FROM sys.columns c JOIN sys.tables t ON t.object_id = c.object_id WHERE c.rule_object_id <> 0)
+    + (SELECT COUNT(*) FROM sys.columns c JOIN sys.objects d ON d.object_id = c.default_object_id WHERE d.parent_object_id = 0)
+UNION ALL SELECT 'numberedProcedures', COUNT(*) FROM sys.numbered_procedures
+UNION ALL SELECT 'securityPolicies', COUNT(*) FROM sys.objects WHERE type = 'SP'`;
 
 // What only exists from a given version is asked only where it exists, so the
 // reader works on the old servers as well.
@@ -162,6 +192,11 @@ function versionedSpecialTables(major) {
     if (major >= 13) parts.push(`SELECT 'temporalTables', s.name, t.name ${from} t.temporal_type <> 0`);
     if (major >= 14) parts.push(`SELECT 'graphTables', s.name, t.name ${from} (t.is_node = 1 OR t.is_edge = 1)`);
     return parts.join('\nUNION ALL ');
+}
+
+// What the model does not hold, on the servers that have it.
+function versionedCounts(major) {
+    return major >= 13 ? "SELECT 'maskedColumns' AS kind, COUNT(*) AS n FROM sys.masked_columns WHERE is_masked = 1" : '';
 }
 
 const MODULE_TYPES = { V: 'view', P: 'procedure', FN: 'function', IF: 'function', TF: 'function', TR: 'trigger' };
@@ -201,6 +236,50 @@ function groupBy(rows, keyOf) {
     return groups;
 }
 
+// What is not the default of an index, for the script that creates it.
+function indexOptions(row) {
+    const options = {};
+    if (flag(row.ignore_dup_key)) options.ignoreDupKey = true;
+    if (Number(row.fill_factor) > 0 && Number(row.fill_factor) < 100) options.fillFactor = Number(row.fill_factor);
+    if (flag(row.is_padded)) options.padIndex = true;
+    if (row.allow_row_locks === false) options.noRowLocks = true;
+    if (row.allow_page_locks === false) options.noPageLocks = true;
+    return Object.keys(options).length > 0 ? { options } : {};
+}
+
+// The rowstore indexes, whose rows come one per column: each as a key (primary, unique) and as an index.
+function readIndexes(rows) {
+    const found = [];
+    for (const group of groupBy(rows, r => `${tableKey(r.schema_name, r.table_name)}\u0000${r.index_id}`).values()) {
+        const row = group[0];
+        if (!ROWSTORE_INDEX_TYPES.has(row.type_desc)) continue;
+        // The column of a partition scheme that is not in the key comes with ordinal 0.
+        const columns = group.filter(r => !flag(r.is_included_column) && r.key_ordinal !== 0).map(r => ({ name: r.column_name, desc: flag(r.is_descending_key) }));
+        const clustered = row.type_desc === 'CLUSTERED';
+        found.push({
+            row,
+            key: { name: row.index_name, systemNamed: flag(row.constraint_system_named), clustered, columns, ...indexOptions(row) },
+            index: {
+                name: row.index_name,
+                unique: flag(row.is_unique),
+                clustered,
+                columns,
+                included: group.filter(r => flag(r.is_included_column)).map(r => r.column_name),
+                filter: flag(row.has_filter) ? row.filter_definition : null,
+                disabled: flag(row.is_disabled),
+                ...indexOptions(row)
+            }
+        });
+    }
+    return found;
+}
+
+// How a constraint was left: enabled on rows that were never checked, or not for replication.
+const constraintExtras = row => ({
+    ...(flag(row.is_not_trusted) && !flag(row.is_disabled) ? { untrusted: true } : {}),
+    ...(flag(row.is_not_for_replication) ? { notForReplication: true } : {})
+});
+
 function buildTables(columns, indexes, foreignKeys, checks, databaseCollation) {
     const tables = {};
     const table = (schema, name) => {
@@ -214,39 +293,24 @@ function buildTables(columns, indexes, foreignKeys, checks, databaseCollation) {
             name: row.column_name,
             type: formatColumnType(row),
             nullable: flag(row.is_nullable),
-            identity: flag(row.is_identity) ? { seed: String(row.seed), increment: String(row.increment) } : null,
+            identity: flag(row.is_identity) ? { seed: String(row.seed), increment: String(row.increment), ...(flag(row.identity_nfr) ? { notForReplication: true } : {}) } : null,
             computed: flag(row.is_computed) ? { definition: row.computed_definition, persisted: flag(row.is_persisted) } : null,
             default: row.default_name ? { name: row.default_name, definition: row.default_definition, systemNamed: flag(row.default_system_named) } : null,
             // Only when it is not the one of the database: the same table in two databases
             // of another collation is not a difference of the table.
             collation: row.collation_name && row.collation_name !== databaseCollation ? row.collation_name : null
         };
+        // The settings nearly no column has are only in the model of the ones that do.
+        if (flag(row.is_sparse)) column.sparse = true;
+        if (flag(row.is_rowguidcol)) column.rowguid = true;
         table(row.schema_name, row.table_name).columns.push(column);
     }
 
-    // The rows of an index come one per column.
-    const byIndex = groupBy(indexes, r => `${tableKey(r.schema_name, r.table_name)}\u0000${r.index_id}`);
-    for (const rows of byIndex.values()) {
-        const first = rows[0];
-        if (!ROWSTORE_INDEX_TYPES.has(first.type_desc)) continue;
-        const target = table(first.schema_name, first.table_name);
-        const keys = rows.filter(r => !flag(r.is_included_column)).map(r => ({ name: r.column_name, desc: flag(r.is_descending_key) }));
-        const clustered = first.type_desc === 'CLUSTERED';
-        if (flag(first.is_primary_key)) {
-            target.primaryKey = { name: first.index_name, systemNamed: flag(first.constraint_system_named), clustered, columns: keys };
-        } else if (flag(first.is_unique_constraint)) {
-            target.uniques.push({ name: first.index_name, systemNamed: flag(first.constraint_system_named), clustered, columns: keys });
-        } else {
-            target.indexes.push({
-                name: first.index_name,
-                unique: flag(first.is_unique),
-                clustered,
-                columns: keys,
-                included: rows.filter(r => flag(r.is_included_column)).map(r => r.column_name),
-                filter: flag(first.has_filter) ? first.filter_definition : null,
-                disabled: flag(first.is_disabled)
-            });
-        }
+    for (const { row, key, index } of readIndexes(indexes.filter(r => r.parent_type !== 'V'))) {
+        const target = table(row.schema_name, row.table_name);
+        if (flag(row.is_primary_key)) target.primaryKey = key;
+        else if (flag(row.is_unique_constraint)) target.uniques.push(key);
+        else target.indexes.push(index);
     }
 
     const byForeignKey = groupBy(foreignKeys, r => `${tableKey(r.schema_name, r.table_name)}\u0000${r.fk_name}`);
@@ -261,7 +325,8 @@ function buildTables(columns, indexes, foreignKeys, checks, databaseCollation) {
             refColumns: rows.map(r => r.ref_column),
             onDelete: first.on_delete,
             onUpdate: first.on_update,
-            disabled: flag(first.is_disabled)
+            disabled: flag(first.is_disabled),
+            ...constraintExtras(first)
         });
     }
 
@@ -270,7 +335,8 @@ function buildTables(columns, indexes, foreignKeys, checks, databaseCollation) {
             name: row.check_name,
             systemNamed: flag(row.is_system_named),
             definition: row.definition,
-            disabled: flag(row.is_disabled)
+            disabled: flag(row.is_disabled),
+            ...constraintExtras(row)
         });
     }
 
@@ -284,7 +350,7 @@ function buildTables(columns, indexes, foreignKeys, checks, databaseCollation) {
     return Object.fromEntries(Object.entries(tables).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function buildModules(rows) {
+function buildModules(rows, indexes) {
     const modules = {};
     for (const row of rows) {
         const type = MODULE_TYPES[String(row.type_code).trim()];
@@ -298,11 +364,18 @@ function buildModules(rows) {
             ansiNulls: flag(row.uses_ansi_nulls),
             quotedIdentifier: flag(row.uses_quoted_identifier)
         };
+        if (type === 'function') module.code = String(row.type_code).trim();
+        if (flag(row.is_schema_bound)) module.schemaBound = true;
         if (type === 'trigger') {
             module.parent = row.parent_name ? tableKey(row.parent_schema, row.parent_name) : null;
             module.disabled = flag(row.is_disabled);
         }
         modules[tableKey(row.schema_name, row.object_name)] = module;
+    }
+    // The indexes of the views: the server drops them when the view is altered.
+    for (const { row, index } of readIndexes(indexes.filter(r => r.parent_type === 'V'))) {
+        const view = modules[tableKey(row.schema_name, row.table_name)];
+        if (view) (view.indexes = view.indexes || []).push(index);
     }
     return Object.fromEntries(Object.entries(modules).sort(([a], [b]) => a.localeCompare(b)));
 }
@@ -344,7 +417,7 @@ function buildSequences(rows) {
     return Object.fromEntries(Object.entries(sequences).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function buildUserTypes(rows, tableColumns) {
+function buildUserTypes(rows, tableColumns, tableParts) {
     const types = {};
     for (const row of rows || []) {
         const key = tableKey(row.schema_name, row.type_name);
@@ -371,7 +444,7 @@ function buildUserTypes(rows, tableColumns) {
         if (!types[key]) {
             types[key] = { schema: row.schema_name, name: row.table_type_name, kind: 'table', columns: [] };
         }
-        types[key].columns.push({
+        const column = {
             name: row.column_name,
             type: formatColumnType({
                 type_name: row.column_type,
@@ -382,7 +455,24 @@ function buildUserTypes(rows, tableColumns) {
                 scale: row.scale
             }),
             nullable: flag(row.is_nullable)
-        });
+        };
+        if (row.computed_definition) column.computed = { definition: row.computed_definition, persisted: flag(row.is_persisted) };
+        if (flag(row.is_identity)) column.identity = { seed: String(row.seed), increment: String(row.increment) };
+        if (row.default_definition) column.default = row.default_definition;
+        types[key].columns.push(column);
+    }
+    for (const group of groupBy(tableParts || [], r => `${tableKey(r.schema_name, r.table_type_name)}\u0000${r.part_id}`).values()) {
+        const row = group[0];
+        const type = types[tableKey(row.schema_name, row.table_type_name)];
+        if (!type) continue;
+        if (row.check_definition) { (type.checks = type.checks || []).push(row.check_definition); continue; }
+        const key = {
+            name: row.index_name, clustered: row.type_desc === 'CLUSTERED', columns: group.map(r => ({ name: r.column_name, desc: flag(r.is_descending_key) })),
+            ...(flag(row.ignore_dup_key) ? { ignoreDupKey: true } : {})
+        };
+        if (flag(row.is_primary_key)) type.primaryKey = key;
+        else if (flag(row.is_unique_constraint)) (type.uniques = type.uniques || []).push(key);
+        else (type.indexes = type.indexes || []).push({ ...key, unique: flag(row.is_unique) });
     }
     return Object.fromEntries(Object.entries(types).sort(([a], [b]) => a.localeCompare(b)));
 }
@@ -395,7 +485,7 @@ function buildNotCompared(rows) {
 
 // The model, from the answers of the queries above (in that order); special
 // are the tables left out (see versionedSpecialTables), as { kind, schema_name, table_name }.
-function buildModel(database, info, schemas, columns, indexes, foreignKeys, checks, modules, notCompared, special = [], synonyms = [], sequences = [], userTypes = [], tableTypeColumns = []) {
+function buildModel(database, info, schemas, columns, indexes, foreignKeys, checks, modules, notCompared, special = [], synonyms = [], sequences = [], userTypes = [], tableTypeColumns = [], tableTypeParts = []) {
     if (special.length > 0) {
         const left = new Set(special.map(r => tableKey(r.schema_name, r.table_name)));
         const own = row => left.has(tableKey(row.schema_name, row.table_name));
@@ -415,10 +505,10 @@ function buildModel(database, info, schemas, columns, indexes, foreignKeys, chec
         collation: info.collation,
         schemas: schemas.map(r => r.name).sort((a, b) => a.localeCompare(b)),
         tables: buildTables(columns, indexes, foreignKeys, checks, info.collation),
-        modules: buildModules(modules),
+        modules: buildModules(modules, indexes),
         synonyms: buildSynonyms(synonyms),
         sequences: buildSequences(sequences),
-        userTypes: buildUserTypes(userTypes, tableTypeColumns),
+        userTypes: buildUserTypes(userTypes, tableTypeColumns, tableTypeParts),
         notCompared: buildNotCompared(notCompared)
     };
 }
@@ -437,16 +527,17 @@ async function readSchemaModel(connectionManager, database) {
         const run = async text => (await conn.createRequest().batch(text)).recordsets;
         const sets = await run(`USE ${bracketIdentifier(database)};\n${[
             INFO_QUERY, SCHEMAS_QUERY, COLUMNS_QUERY, INDEXES_QUERY, FOREIGN_KEYS_QUERY, CHECKS_QUERY, MODULES_QUERY,
-            SYNONYMS_QUERY, USER_TYPES_QUERY, TABLE_TYPE_COLUMNS_QUERY, NOT_COMPARED_QUERY
+            SYNONYMS_QUERY, USER_TYPES_QUERY, TABLE_TYPE_COLUMNS_QUERY, TABLE_TYPE_PARTS_QUERY, NOT_COMPARED_QUERY
         ].join(';\n')}`);
-        const [info, schemas, columns, indexes, foreignKeys, checks, modules, synonyms, userTypes, tableTypeColumns, notCompared] = sets;
+        const [info, schemas, columns, indexes, foreignKeys, checks, modules, synonyms, userTypes, tableTypeColumns, tableTypeParts, notCompared = []] = sets;
 
         const major = majorVersion(info[0].version);
-        const wanted = [versionedSequences(major), versionedSpecialTables(major)];
+        const wanted = [versionedSequences(major), versionedSpecialTables(major), versionedCounts(major)];
         const answers = wanted.some(Boolean) ? await run(wanted.filter(Boolean).join(';\n')) : [];
         const sequences = wanted[0] ? answers.shift() : [];
         const special = wanted[1] ? answers.shift() : [];
-        return buildModel(database, info[0], schemas, columns, indexes, foreignKeys, checks, modules, notCompared, special, synonyms, sequences, userTypes, tableTypeColumns);
+        const counted = (wanted[2] && answers.shift()) || [];
+        return buildModel(database, info[0], schemas, columns, indexes, foreignKeys, checks, modules, notCompared.concat(counted), special, synonyms, sequences, userTypes, tableTypeColumns, tableTypeParts);
     } finally {
         try { await conn.createRequest().batch('USE [master]'); } catch { /* the connection is gone, or USE is not allowed there */ }
         conn.release();

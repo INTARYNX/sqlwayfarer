@@ -101,7 +101,7 @@ suite('live SQL Server: schema catalog', function () {
 
 	test('the pooled connection is not left in the database', async () => {
 		await readSchemaModel(manager, DB);
-		const rows = (await manager.executeQuery('SELECT COUNT(*) AS n FROM sys.dm_exec_sessions WHERE database_id = DB_ID(@name)', { name: DB })).recordset;
+		const rows = (await manager.executeQuery('SELECT COUNT(*) AS n FROM sys.dm_exec_sessions WHERE is_user_process = 1 AND database_id = DB_ID(@name)', { name: DB })).recordset;
 		assert.strictEqual(rows[0].n, 0);
 	});
 });

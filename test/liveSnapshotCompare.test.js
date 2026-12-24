@@ -96,7 +96,7 @@ suite('live SQL Server: snapshots and the comparison', function () {
 		]);
 		const customer = diff.changes.find(c => c.name === 'Sales.Customer');
 		assert.deepStrictEqual(customer.ops.filter(o => o.op === 'dropIndex').map(o => o.index.name), ['IX_Customer_name', 'UX_Customer_email']);
-		assert.deepStrictEqual(ops('Sales.Order'), ['alterColumn:caution:total', 'addCheck:caution']);
+		assert.deepStrictEqual(ops('Sales.Order'), ['alterColumn:safe:total', 'addCheck:caution']);
 		assert.deepStrictEqual(diff.changes.find(c => c.name === 'Sales.usp_AddCustomer').ops[0].what, ['definition']);
 		assert.ok(diff.summary.risks.destructive >= 2);
 	});

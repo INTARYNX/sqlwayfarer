@@ -309,8 +309,8 @@ class CompareManager {
             case 'dropTable': return { sign: '−', text: 'table', note: '' };
             case 'createModule': return { sign: '+', text: 'definition', note: '' };
             case 'dropModule': return { sign: '−', text: 'definition', note: '' };
-            case 'recreate': return { sign: '~', text: 'moved to another table: dropped and created again', note: '' };
-            case 'alter': return { sign: '~', text: op.what.map(w => (w === 'definition' ? 'definition' : w === 'options' ? 'SET options' : w === 'disabled' ? 'enabled or disabled' : w)).join(', '), note: '' };
+            case 'recreate': return { sign: '~', text: op.what.includes('kind') ? 'scalar or table-valued: dropped and created again' : 'moved to another table: dropped and created again', note: '' };
+            case 'alter': return { sign: '~', text: op.what.map(w => (w === 'definition' ? 'definition' : w === 'options' ? 'SET options' : w === 'disabled' ? 'enabled or disabled' : w === 'kind' ? 'scalar or table-valued' : w)).join(', '), note: '' };
             default: return { sign: '~', text: op.op, note: '' };
         }
     }
@@ -328,8 +328,8 @@ class CompareManager {
     }
 
     static notComparedText(counts) {
-        const labels = { synonyms: 'synonym', sequences: 'sequence', userTypes: 'user type', clrObjects: 'CLR object', ddlTriggers: 'DDL trigger', otherIndexes: 'columnstore/XML/hash index', partitionedTables: 'partitioned table', temporalTables: 'temporal table', memoryOptimizedTables: 'memory-optimized table' };
-        return Object.entries(counts || {}).map(([kind, n]) => `${n} ${labels[kind] || kind}${n > 1 ? 's' : ''}`).join(', ');
+        const labels = { synonyms: 'synonym', sequences: 'sequence', userTypes: 'user type', clrObjects: 'CLR object', ddlTriggers: 'DDL trigger', otherIndexes: 'columnstore/XML/hash index', partitionedTables: 'partitioned table', temporalTables: 'temporal table', memoryOptimizedTables: 'memory-optimized table', fileTables: 'file table', graphTables: 'graph table', maskedColumns: 'column mask', permissions: 'permission', descriptions: 'description', userStatistics: 'user-created statistic', boundDefaults: 'bound default or rule', numberedProcedures: 'numbered procedure', securityPolicies: 'security policy' };
+        return Object.entries(counts || {}).map(([kind, n]) => `${n} ${n > 1 ? (labels[kind] || kind).replace(/y$/, 'ie').replace(/x$/, 'xe') + 's' : labels[kind] || kind}`).join(', ');
     }
 
     // === Sources and the comparison =========================================

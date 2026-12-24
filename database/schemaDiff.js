@@ -20,10 +20,16 @@ const RISK = { SAFE: 'safe', CAUTION: 'caution', DESTRUCTIVE: 'destructive', MAN
 const SEVERITY = [RISK.SAFE, RISK.CAUTION, RISK.DESTRUCTIVE, RISK.MANUAL];
 
 const worst = (...risks) => risks.reduce((a, b) => (SEVERITY.indexOf(b) > SEVERITY.indexOf(a) ? b : a), RISK.SAFE);
-const lower = text => String(text).toLowerCase();
+
+// Client and CLIENT are one object, except in a database whose collation tells them apart.
+let foldsCase = true;
+const lower = text => (foldsCase ? String(text).toLowerCase() : String(text));
+const isCaseSensitive = collation => /_(CS|BIN2?)(_|$)/i.test(String(collation || ''));
 
 // An expression (a default, a check, a computed column, an index filter) as
-// it is compared: no blanks and no case, except inside string literals.
+// it is compared: no blanks and no case, except inside string literals, and without the
+// parentheses the server adds around a constant or a whole expression (it writes 0 as (0) or ((0))
+// depending on how the column was made).
 function normalizeExpression(text) {
     if (text === null || text === undefined) return null;
     let out = '';
@@ -39,9 +45,34 @@ function normalizeExpression(text) {
             inLiteral = true;
             out += ch;
         } else if (!/\s/.test(ch)) {
-            out += ch.toLowerCase();
+            out += lower(ch);
         }
     }
+    return withoutSpareParentheses(out);
+}
+
+// Whether the first parenthesis closes at the very end: (a)+(b) does not.
+function wrapped(text) {
+    if (text[0] !== '(' || text[text.length - 1] !== ')') return false;
+    let depth = 0;
+    let inLiteral = false;
+    for (let i = 0; i < text.length; i++) {
+        if (text[i] === "'") inLiteral = !inLiteral;
+        else if (inLiteral) continue;
+        else if (text[i] === '(') depth++;
+        else if (text[i] === ')' && --depth === 0) return i === text.length - 1;
+    }
+    return false;
+}
+
+function withoutSpareParentheses(text) {
+    // Outside the literals only: a constant in parentheses, unless it is the argument of a function.
+    let out = text;
+    for (let before = null; before !== out;) {
+        before = out;
+        out = out.split(/('(?:[^']|'')*')/).map((part, i) => (i % 2 ? part : part.replace(/(^|[^\w\])"])\(([-+]?\d+(?:\.\d*)?)\)/g, '$1$2'))).join('');
+    }
+    while (wrapped(out)) out = out.slice(1, -1);
     return out;
 }
 
@@ -240,6 +271,9 @@ function diffColumn(reference, current, models) {
         // A column that becomes computed loses what it held; the other ways are a rebuild of the column.
         risk = worst(risk, !reference.computed && current.computed ? RISK.DESTRUCTIVE : RISK.CAUTION);
     }
+    for (const setting of ['sparse', 'rowguid']) {
+        if (Boolean(reference[setting]) !== Boolean(current[setting])) changes.push(setting);
+    }
     if (changes.length > 0) ops.push({ op: 'alterColumn', name: current.name, from: reference, to: current, changes, risk });
 
     const refDefault = reference.default;
@@ -255,8 +289,11 @@ function diffColumn(reference, current, models) {
     return ops;
 }
 
-const sameKey = (a, b) => a.clustered === b.clustered && columnList(a.columns) === columnList(b.columns);
+const sameKey = (a, b) => a.clustered === b.clustered && columnList(a.columns) === columnList(b.columns) && ignoresDuplicates(a) === ignoresDuplicates(b);
 const keySignature = key => `${key.clustered ? 'c' : 'n'}:${columnList(key.columns)}`;
+
+const ignoresDuplicates = item => Boolean(item.options && item.options.ignoreDupKey);
+const indexSignature = ix => [ix.unique, ix.clustered, columnList(ix.columns), [...ix.included].map(lower).sort().join(','), normalizeExpression(ix.filter), ix.disabled, ignoresDuplicates(ix)].join('|');
 
 function diffTable(reference, current, models) {
     const ops = [];
@@ -285,7 +322,6 @@ function diffTable(reference, current, models) {
         if (!sameKey(before, after)) ops.push({ op: 'alterUnique', from: before, to: after, risk: RISK.CAUTION });
     }
 
-    const indexSignature = ix => [ix.unique, ix.clustered, columnList(ix.columns), [...ix.included].map(lower).sort().join(','), normalizeExpression(ix.filter), ix.disabled].join('|');
     const indexes = pair(reference.indexes, current.indexes, ix => lower(ix.name));
     for (const index of indexes.removed) ops.push({ op: 'dropIndex', index, risk: RISK.SAFE });
     for (const index of indexes.added) ops.push({ op: 'addIndex', index, risk: index.unique ? RISK.CAUTION : RISK.SAFE });
@@ -324,17 +360,18 @@ function ownDefinition(module) {
     return withCurrentName(module.definition, { schema: module.schema, name: module.name, parentSchema, parentName: parentName.join('.') || null });
 }
 
+// Two ways to write the name (p, dbo.p, [dbo].[p]) are the same code.
 function sameCode(reference, current) {
     if (normalizeDefinition(reference.definition) === normalizeDefinition(current.definition)) return true;
-    const own = [ownDefinition(reference), ownDefinition(current)];
-    if (own[0] === reference.definition && own[1] === current.definition) return false;
-    // One of them was renamed: only the way the name is written can differ.
-    const named = [own[0], own[1]].map(text => {
+    const [before, after] = [reference, current].map(module => {
+        const text = ownDefinition(module);
         const found = parseModuleName(text);
-        return found ? `${text.slice(0, found.name.start)}?${text.slice(found.name.end)}` : text;
+        return normalizeDefinition(found ? `${text.slice(0, found.name.start)}?${text.slice(found.name.end)}` : text);
     });
-    return normalizeDefinition(named[0]) === normalizeDefinition(named[1]);
+    return before === after;
 }
+
+const viewIndexes = module => (module.indexes || []).map(ix => `${lower(ix.name)}=${indexSignature(ix)}`).sort().join('\n');
 
 // What differs in a module that exists on both sides; undefined when the
 // definition cannot be read on one side (encrypted, or not enough rights).
@@ -351,6 +388,9 @@ function diffModule(reference, current, skipped, name) {
         if (reference.disabled !== current.disabled) what.push('disabled');
         if (lower(reference.parent || '') !== lower(current.parent || '')) { what.push('parent'); recreate = true; }
     }
+    // A scalar function cannot be altered into one that returns a table: it is another object.
+    if (reference.code && current.code && reference.code !== current.code) { what.push('kind'); recreate = true; }
+    if (viewIndexes(reference) !== viewIndexes(current)) what.push('indexes');
     return what.length === 0 ? [] : [{ op: recreate ? 'recreate' : 'alter', what, risk: recreate ? RISK.CAUTION : RISK.SAFE }];
 }
 
@@ -366,10 +406,27 @@ const synonymSignature = synonym => normalizeSynonymTarget(synonym.baseObject);
 const sequenceSignature = seq => [seq.type, seq.start, seq.increment, seq.min, seq.max, seq.cycling, seq.cached, seq.cacheSize].join('|');
 
 function userTypeSignature(type) {
-    if (type.kind === 'table') {
-        return `table|${(type.columns || []).map(c => `${lower(c.name)}:${lower(c.type)}:${c.nullable ? 'null' : 'notnull'}`).join('|')}`;
+    if (type.kind !== 'table') return `alias|${lower(type.type)}|${type.nullable ? 'null' : 'notnull'}`;
+    const key = k => `${k.clustered}:${Boolean(k.unique)}:${columnList(k.columns)}:${Boolean(k.ignoreDupKey)}`;
+    const column = c => [lower(c.name), lower(c.type), c.nullable ? 'null' : 'notnull', c.identity ? `${c.identity.seed},${c.identity.increment}` : '',
+        c.computed ? `${normalizeExpression(c.computed.definition)}:${c.computed.persisted}` : '', normalizeExpression(c.default) || ''].join(':');
+    return ['table', (type.columns || []).map(column).join('|'), type.primaryKey ? key(type.primaryKey) : '',
+        (type.uniques || []).map(key).sort().join('|'), (type.indexes || []).map(key).sort().join('|'), (type.checks || []).map(normalizeExpression).sort().join('|')].join('\n');
+}
+
+// The columns that use a user-defined type: SQL Server refuses to drop a type
+// that is still in use, so the change has to say which columns hold it. The
+// script leaves the columns it drops out of the way itself.
+function columnsUsingType(model, schema, name) {
+    const target = lower(`${schema}.${name}`);
+    const out = [];
+    for (const table of Object.values((model && model.tables) || {})) {
+        for (const column of table.columns || []) {
+            if (lower(String(column.type || '').replace(/[[\]]/g, '')) !== target) continue;
+            out.push(`${table.schema}.${table.name}.${column.name}`);
+        }
     }
-    return `alias|${lower(type.type)}|${type.nullable ? 'null' : 'notnull'}`;
+    return out;
 }
 
 // === The whole comparison ===
@@ -377,6 +434,15 @@ function userTypeSignature(type) {
 const KIND_ORDER = ['schema', 'table', 'view', 'function', 'procedure', 'trigger', 'sequence', 'synonym', 'userType'];
 
 function diffModels(reference, current) {
+    foldsCase = !isCaseSensitive(reference.collation) && !isCaseSensitive(current.collation);
+    try {
+        return compareModels(reference, current);
+    } finally {
+        foldsCase = true;
+    }
+}
+
+function compareModels(reference, current) {
     const changes = [];
     const skipped = [];
 
@@ -423,21 +489,6 @@ function diffModels(reference, current) {
     }
 
     const typeKey = type => `${lower(`${type.schema}.${type.name}`)}|${type.kind}`;
-
-// The columns that use a user-defined type: SQL Server refuses to drop a type
-// that is still in use, so the change has to say which columns hold it. The
-// script leaves the columns it drops out of the way itself.
-function columnsUsingType(model, schema, name) {
-    const target = lower(`${schema}.${name}`);
-    const out = [];
-    for (const table of Object.values((model && model.tables) || {})) {
-        for (const column of table.columns || []) {
-            if (lower(String(column.type || '').replace(/[[\]]/g, '')) !== target) continue;
-            out.push(`${table.schema}.${table.name}.${column.name}`);
-        }
-    }
-    return out;
-}
     const userTypes = pair(Object.values(reference.userTypes || {}), Object.values(current.userTypes || {}), typeKey);
     for (const type of userTypes.removed) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'removed', reference: type, usedBy: columnsUsingType(reference, type.schema, type.name), ops: [{ op: 'dropUserType', userType: type, risk: RISK.CAUTION }] });
     for (const type of userTypes.added) changes.push({ kind: 'userType', name: `${type.schema}.${type.name}`, status: 'added', current: type, ops: [{ op: 'createUserType', userType: type, risk: RISK.SAFE }] });
@@ -454,13 +505,17 @@ function columnsUsingType(model, schema, name) {
         summary[change.status]++;
         for (const op of change.ops) summary.risks[op.risk]++;
     }
-    return {
+    const diff = {
         identical: changes.length === 0,
         changes,
         summary,
         skipped,
         notCompared: { reference: reference.notCompared || {}, current: current.notCompared || {} }
     };
+    // The script needs what did not change as well (what points to a table that changes). It stays on
+    // this side: a property that is not listed does not go to the page.
+    Object.defineProperty(diff, 'models', { value: { reference, current }, enumerable: false });
+    return diff;
 }
 
 module.exports = { diffModels, ownDefinition, normalizeExpression, typeChangeRisk, parseType, RISK };

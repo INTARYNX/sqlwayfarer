@@ -298,10 +298,33 @@ suite('schemaDiff: synonyms, sequences and user-defined types', () => {
 
 suite('schemaDiff.normalizeExpression', () => {
 	test('blanks and case are ignored outside string literals, kept inside', () => {
-		assert.strictEqual(normalizeExpression('( UPPER( [Name] ) )'), '(upper([name]))');
-		assert.strictEqual(normalizeExpression("([a]='Hello  World')"), "([a]='Hello  World')");
-		assert.strictEqual(normalizeExpression("([a] = 'It''s  Ok')"), "([a]='It''s  Ok')");
+		assert.strictEqual(normalizeExpression('( UPPER( [Name] ) )'), 'upper([name])');
+		assert.strictEqual(normalizeExpression("([a]='Hello  World')"), "[a]='Hello  World'");
+		assert.strictEqual(normalizeExpression("([a] = 'It''s  Ok')"), "[a]='It''s  Ok'");
 		assert.notStrictEqual(normalizeExpression("([a]='X')"), normalizeExpression("([a]='x')"));
 		assert.strictEqual(normalizeExpression(null), null);
+	});
+});
+
+suite('schemaDiff: what is the same, and what is not', () => {
+	test('the parentheses the server adds are not a difference', () => {
+		for (const [a, b] of [['((0))', '(0)'], ['(0)', '0'], ["([a]=((1)))", '([a]=(1))'], ["('O')", "(('O'))"], ['((-1))', '(-1)']]) assert.strictEqual(normalizeExpression(a), normalizeExpression(b), `${a} ${b}`);
+		for (const [a, b] of [['(1)+(2)', '1)+(2'], ['abs(1)', 'abs1'], ["'(0)'", "'0'"], ['([a]+(1))*(2)', '[a]+(1)*(2)']]) assert.notStrictEqual(normalizeExpression(a), normalizeExpression(b), `${a} ${b}`);
+	});
+
+	test('in a case-sensitive database, names that differ by the case are other objects', () => {
+		const sensitive = tables => Object.assign(model({ tables }), { collation: 'French_CS_AS' });
+		const diff = diffModels(sensitive([table('Client')]), sensitive([table('Client'), table('CLIENT', { columns: [column('ID')] })]));
+		assert.deepStrictEqual(diff.changes.map(c => `${c.name}:${c.status}`), ['dbo.CLIENT:added']);
+		assert.deepStrictEqual(ops(diffModels(sensitive([table('T', { columns: [column('nom')] })]), sensitive([table('T', { columns: [column('NOM')] })])), 'dbo.T'), ['dropColumn:destructive', 'addColumn:caution']);
+		assert.strictEqual(diffModels(model({ tables: [table('Client')] }), model({ tables: [table('CLIENT')] })).identical, true);
+	});
+
+	test('the indexes of a view, and a function that becomes a table, are differences', () => {
+		const view = indexes => model({ modules: [mod('view', 'v', 'CREATE VIEW v AS SELECT 1 a', { indexes })] });
+		assert.deepStrictEqual(diffModels(view([ix('IX', ['a'], { clustered: true, unique: true })]), view([])).changes[0].ops[0].what, ['indexes']);
+		const fn = (code, text) => model({ modules: [mod('function', 'f', text, { code })] });
+		const op = diffModels(fn('FN', 'CREATE FUNCTION f() RETURNS int AS BEGIN RETURN 1 END'), fn('IF', 'CREATE FUNCTION f() RETURNS TABLE AS RETURN SELECT 1 a')).changes[0].ops[0];
+		assert.deepStrictEqual([op.op, op.what], ['recreate', ['definition', 'kind']]);
 	});
 });
