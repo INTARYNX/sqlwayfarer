@@ -21,6 +21,20 @@ suite('dataClassification: suggestions', () => {
 		assert.strictEqual(suggestClassification('OrderDate'), null);
 		assert.strictEqual(suggestClassification(null), null);
 	});
+
+	test('in other languages, between underscores, and with the type of the column', () => {
+		const type = (...args) => (suggestClassification(...args) || {}).informationType || null;
+		for (const [name, expected] of Object.entries({
+			CLI_NO_AVS: 'SSN', CLI_FAX: 'Phone', CLI_TEL_PROF: 'Phone', CliTelMobile: 'Phone', CLI_PRENOM: 'Name', CLI_NAISSANCE: 'Birth Date', CLI_DATE_NAISSANCE: 'Birth Date', CLI_ADRESSE: 'Address', CODE_POSTAL: 'Address',
+			UTI_MDP: 'Credential', MotDePasse: 'Credential', Prénom: 'Name', Nachname: 'Name', Geburtsdatum: 'Birth Date', Kennwort: 'Credential', FechaNacimiento: 'Birth Date',
+			Panier: null, Telecharge: null, Hotel: null, Description: null, Company: null, Pinceau: null, ART_NOM: null
+		})) assert.strictEqual(type(name), expected, name);
+		assert.strictEqual(type('CLI_NOM', 'T_CLIENT'), 'Name');
+		assert.strictEqual(type('ART_NOM', 'T_ARTICLE'), null);
+		assert.strictEqual(type('OptInEmail', 'Customers', 'bit'), null);
+		assert.strictEqual(type('EmailSentAt', 'Customers', 'datetime2'), null);
+		assert.strictEqual(type('BirthDate', 'Customers', 'date'), 'Birth Date');
+	});
 });
 
 suite('dataClassification: candidates and script', () => {

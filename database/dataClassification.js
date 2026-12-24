@@ -13,25 +13,41 @@ const INFORMATION_TYPES = ['Contact Info', 'Credential', 'Credit Card', 'Banking
 const RANKS = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 const NO_RANK = '(none)';
 
-// The order matters: a column that matches several rules takes the first one.
+// Read on the words of the name: "CLI_NoAVS" is "cli_no_avs", and [_] stands for a border. English,
+// French, German, Spanish and Italian words. The order matters: the first rule that matches is taken.
 const RULES = [
-    { pattern: /password|passwd|pwd|secret|token|api[_-]?key|pin\b/i, label: 'Highly Confidential', informationType: 'Credential' },
-    { pattern: /credit[_-]?card|card[_-]?number|\bpan\b|cc[_-]?num/i, label: 'Highly Confidential', informationType: 'Credit Card' },
-    { pattern: /\bssn\b|social[_-]?security|national[_-]?id|tax[_-]?id|\bnin\b/i, label: 'Highly Confidential', informationType: 'SSN' },
-    { pattern: /iban|bank[_-]?account|sort[_-]?code|routing[_-]?number|\bbic\b/i, label: 'Highly Confidential', informationType: 'Banking' },
-    { pattern: /passport|driver[_-]?licen[cs]e/i, label: 'Confidential', informationType: 'Other' },
-    { pattern: /e[-_]?mail|email[_-]?address/i, label: 'Confidential', informationType: 'Email' },
-    { pattern: /phone|mobile|telephone|\btel\b|\bfax\b|msisdn/i, label: 'Confidential', informationType: 'Phone' },
-    { pattern: /birth[_-]?date|date[_-]?of[_-]?birth|\bdob\b|birthday/i, label: 'Confidential', informationType: 'Birth Date' },
-    { pattern: /(^|_)(first|last|full|middle|sur|family|given)[_-]?name($|_)/i, label: 'Confidential', informationType: 'Name' },
-    { pattern: /address|street|postal[_-]?code|postcode|zip[_-]?code|\bzip\b/i, label: 'Confidential', informationType: 'Address' }
+    { pattern: /password|passwd|_pwd|pwd_|passwort|kennwort|mot_de_passe|motdepasse|_mdp_|contrasen|secret|token|api_?key|_pin_|code_pin/, label: 'Highly Confidential', informationType: 'Credential' },
+    { pattern: /credit_?card|card_?number|_pan_|_cc_?num|carte_?(?:de_)?(?:credit|bancaire)|(?:no|num|numero)_carte_|kreditkarte|tarjeta_credito/, label: 'Highly Confidential', informationType: 'Credit Card' },
+    { pattern: /_ssn_|social_?security|national_?id_|tax_?id_|_nin_|_avs_|_avs[0-9]|_ahv_|_nir_|_nss_|securite_?sociale|_secu_|steuernummer|codice_?fiscale|_dni_/, label: 'Highly Confidential', informationType: 'SSN' },
+    { pattern: /iban|bank_?account|sort_?code|routing_?number|_bic_|_swift_|_rib_|compte_?bancaire|bankkonto|kontonummer|cuenta_?bancaria/, label: 'Highly Confidential', informationType: 'Banking' },
+    { pattern: /passport|passeport|reisepass|pasaporte|driver_?licen[cs]e|permis_?(?:de_)?conduire/, label: 'Confidential', informationType: 'Other' },
+    { pattern: /e_?mail|courriel/, label: 'Confidential', informationType: 'Email' },
+    { pattern: /phone|mobile|telefon|_tel_|_tel[0-9]|_fax_|_fax[0-9]|msisdn|_gsm_|_natel_|_handy_/, label: 'Confidential', informationType: 'Phone' },
+    { pattern: /birth_?date|date_?of_?birth|_dob_|birth_?day|naissance|date_naiss|geburt|nacimiento|nascita/, label: 'Confidential', informationType: 'Birth Date', dates: true },
+    { pattern: /_(?:first|last|full|middle|sur|family|given)_?name_|prenom|vorname|nachname|nom_(?:famille|complet|jeune_fille|usage)_|apellido|cognome/, label: 'Confidential', informationType: 'Name' },
+    { pattern: /_(?:nom|name)_/, label: 'Confidential', informationType: 'Name', people: true },
+    { pattern: /address|adresse|direccion|indirizzo|street|strasse|_rue_|postal_?code|code_?postal|postcode|zip_?code|_zip_|_npa_|_plz_/, label: 'Confidential', informationType: 'Address' }
 ];
+// A column called "name" alone is a person's in the table of people.
+const PEOPLE = /_(?:client|clients|customer|customers|patient|patients|person|persons|people|personne|personnes|personnel|user|users|utilisateur|utilisateurs|employee|employees|employe|employes|contact|contacts|member|members|membre|membres|medecin|medecins|doctor|doctors|resident|residents|kunde|kunden|benutzer|mitarbeiter|cliente|clientes|empleado|empleados)_/;
+const NOT_DATA = new Set(['bit']);
+const DATES = /^(?:small)?date|^time/;
 
-// The suggestion for a column name, or null when it looks like business data.
-function suggestClassification(columnName) {
-    const name = String(columnName || '');
+// "CLI_TelProf" -> "_cli_tel_prof_"
+function words(name) {
+    return `_${String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/([\p{Ll}\d])(\p{Lu})/gu, '$1_$2').replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1_$2').toLowerCase().replace(/[^\p{L}\d]+/gu, '_')}_`.replace(/_+/g, '_');
+}
+
+// The suggestion for a column, or null when it looks like business data.
+function suggestClassification(columnName, tableName = '', dataType = '') {
+    const name = words(columnName);
+    if (NOT_DATA.has(dataType)) return null;
     for (const rule of RULES) {
-        if (rule.pattern.test(name)) return { label: rule.label, informationType: rule.informationType };
+        if (!rule.pattern.test(name)) continue;
+        if (rule.people && !PEOPLE.test(words(tableName))) continue;
+        // When something happened to an email is not an email.
+        if (DATES.test(dataType) && !rule.dates) continue;
+        return { label: rule.label, informationType: rule.informationType };
     }
     return null;
 }
@@ -79,7 +95,7 @@ function classificationCandidates(columns, classified) {
     const rows = [];
     const scripts = {};
     for (const column of columns || []) {
-        const suggestion = suggestClassification(column.column_name);
+        const suggestion = suggestClassification(column.column_name, column.table_name, column.data_type);
         if (!suggestion) continue;
         const path = columnPath(column.schema_name, column.table_name, column.column_name);
         if (done.has(path.toLowerCase())) continue;
