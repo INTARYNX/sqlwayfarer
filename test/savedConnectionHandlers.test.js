@@ -5,6 +5,7 @@ function fakeStorage(overrides = {}) {
 	return {
 		getSavedConnections: () => [{ name: 'Prod', server: 'srv' }],
 		getLastConnectionName: () => 'Prod',
+		getGroups: () => [{ path: 'Live', description: '' }],
 		saveConnection: async () => ({ success: true, message: 'saved' }),
 		deleteConnection: async () => ({ success: true, message: 'deleted' }),
 		...overrides
@@ -21,6 +22,7 @@ suite('SavedConnectionHandlers', () => {
 		assert.deepStrictEqual(posts.pop(), {
 			command: 'savedConnectionsLoaded',
 			connections: [{ name: 'Prod', server: 'srv' }],
+			groups: [{ path: 'Live', description: '' }],
 			lastConnection: 'Prod',
 			openConnections: ['Prod']
 		});

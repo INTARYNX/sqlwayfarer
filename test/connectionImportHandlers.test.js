@@ -10,8 +10,10 @@ function setup({ saved = [], answers = {}, manager = null } = {}) {
 	const posted = [];
 	const messages = { info: [], error: [] };
 	const saves = [];
+	const added = [];
 	const storage = {
 		getSavedConnections: () => saved,
+		addGroups: async groups => { added.push(...groups); },
 		saveConnections: async configs => {
 			for (const config of configs) saves.push(config);
 			return { saved: configs.filter(c => c.name !== 'FAIL').map(c => c.name), failed: configs.filter(c => c.name === 'FAIL').map(c => c.name) };
@@ -28,7 +30,7 @@ function setup({ saved = [], answers = {}, manager = null } = {}) {
 	};
 	let reloaded = 0;
 	const handlers = new ConnectionImportHandlers(m => posted.push(m), storage, { createManager: () => manager, ui, onImported: async () => { reloaded++; } });
-	return { handlers, posted, messages, saves, offered, reloaded: () => reloaded };
+	return { handlers, posted, messages, saves, added, offered, reloaded: () => reloaded };
 }
 
 const fakeManager = (rows, { fail } = {}) => {
@@ -90,7 +92,8 @@ suite('ConnectionImportHandlers: registered servers file', () => {
 		try {
 			const { handlers, posted } = setup({ answers: { source: 'file', file } });
 			await handlers.handleImportConnections();
-			assert.deepStrictEqual(posted[0], { command: 'connectionsImported', added: 1, overwritten: 0, failed: 0, skipped: 1 });
+			assert.deepStrictEqual(posted[0], { command: 'connectionsImported', added: 1, overwritten: 0, failed: 0, skipped: 1, reasons: [posted[0].reasons[0]] });
+			assert.ok(/^Pipe: /.test(posted[0].reasons[0]), posted[0].reasons[0]);
 		} finally { await fs.rm(dir, { recursive: true, force: true }); }
 	});
 
@@ -163,5 +166,50 @@ suite('ConnectionImportHandlers: Central Management Server', () => {
 		await handlers.handleImportConnections();
 		assert.ok(/No registered server/.test(messages.info[0]));
 		assert.deepStrictEqual(posted, []);
+	});
+});
+
+suite('ConnectionImportHandlers: CSV, groups and the Central Management Server as a target', () => {
+	let dir;
+	suiteSetup(async () => {
+		dir = await fs.mkdtemp(path.join(os.tmpdir(), 'sqlwf-csv-'));
+		await fs.writeFile(path.join(dir, 'servers.csv'), 'server;name;group;password\nerp,1444;ERP;Prod\\Europe;secret1\nweb;;;\nbad;Bad;;\n;Nobody;;\n'.replace('erp,1444', '"erp,1444"'));
+	});
+	suiteTeardown(() => fs.rm(dir, { recursive: true, force: true }));
+
+	test('the servers of a CSV go below the group of the menu, without their passwords', async () => {
+		const { handlers, posted, saves } = setup({ answers: { source: 'csv', file: path.join(dir, 'servers.csv') } });
+		await handlers.handleImportConnections({ group: 'Mine' });
+		assert.deepStrictEqual(saves.map(s => [s.name, s.server, s.port, s.group]), [['ERP', 'erp', '1444', 'Mine/Prod/Europe'], ['web', 'web', '', 'Mine'], ['Bad', 'bad', '', 'Mine']]);
+		assert.ok(!JSON.stringify([saves, posted]).includes('secret1'));
+		assert.deepStrictEqual(posted, [{ command: 'connectionsImported', added: 3, overwritten: 0, failed: 0, skipped: 1, reasons: ['Nobody: no server'], passwords: true }]);
+	});
+
+	test('an empty group of an SSMS file is kept', async () => {
+		const { handlers, added } = setup({ answers: { source: 'file', file: fixture } });
+		await handlers.handleImportConnections({ group: 'Mine' });
+		assert.ok(added.length > 0 && added.every(group => group.path.startsWith('Mine/')), JSON.stringify(added));
+	});
+
+	test('into a Central Management Server: nothing is saved here, what is there stays', async () => {
+		const ran = [];
+		const manager = {
+			connectWithSaved: async () => {},
+			executeQuery: async (sql, params) => {
+				if (/server_groups/.test(sql) && !params) return { recordset: [{ server_group_id: 1, parent_id: null, name: 'root', is_system_object: true }] };
+				if (/registered_servers/.test(sql) && !params) return { recordset: [{ server_id: 9, server_group_id: 1, name: 'WEB', server_name: 'web' }] };
+				if (/HAS_PERMS/.test(sql)) return { recordset: [{ can_write: 1 }] };
+				ran.push(params);
+				return { recordset: [{ id: 100 + ran.length }] };
+			},
+			dispose: async () => {}
+		};
+		const { handlers, posted, saves } = setup({ answers: { source: 'csv', file: path.join(dir, 'servers.csv') }, manager });
+		await handlers.handleImportConnections({ cms: 'CMS', groupId: 1 });
+		assert.deepStrictEqual(saves, []);
+		assert.deepStrictEqual(ran, [
+			{ name: 'Prod', description: '', parentId: 1 }, { name: 'Europe', description: '', parentId: 101 },
+			{ name: 'ERP', description: '', parentId: 102, server: 'erp,1444' }, { name: 'Bad', description: '', parentId: 1, server: 'bad' }]);
+		assert.deepStrictEqual([posted[0].added, posted[0].skipped], [2, 2]);
 	});
 });

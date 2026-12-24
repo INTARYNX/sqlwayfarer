@@ -97,6 +97,7 @@ suite('L10 - a failing action of the snippet sidebar is never silent', () => {
 			getConnection: () => null,
 			getSavedConnections: () => [],
 			getLastConnectionName: () => null,
+			getGroups: () => [],
 			onDidChange: () => ({ dispose() { } })
 		};
 		const provider = new SnippetSidebarProvider({ fsPath: repoRoot }, { globalState }, panelRegistry, connectionStorage);

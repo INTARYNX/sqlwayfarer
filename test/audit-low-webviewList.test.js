@@ -97,7 +97,7 @@ suite('ObjectsTabManager: a build that finished for another database', () => {
 
 // The Explorer is written in three files that share one global scope.
 function loadExplorer() {
-	const sources = ['explorerObjectList.js', 'explorerDetails.js', 'explorerManager.js']
+	const sources = ['popupMenu.js', 'explorerObjectList.js', 'explorerDetails.js', 'explorerManager.js']
 		.map(readWebview).join('\n');
 	return new Function('window', 'document', 'appState', 'vscode', 'swObjectIcon', 'swIcon', 'ObjectDrag',
 		sources + '\nreturn ExplorerManager;');
@@ -159,66 +159,6 @@ suite('Explorer: the order of the schema headers', () => {
 		const grouped = manager._groupObjectsBySchema(objects);
 
 		assert.deepStrictEqual(grouped.get('dbo').map(o => o.object_name), ['apple', 'Zebra']);
-	});
-});
-
-// ---- The connections of the sidebar --------------------------------------
-
-function makeSidebar(connections, collapsed) {
-	const source = readWebview('sidebarConnections.js');
-	const factory = new Function('document', 'vscode', source + '\nreturn SidebarConnections;');
-	const SidebarConnections = factory(makeDocument(), {
-		postMessage() {},
-		getState: () => ({}),
-		setState() {}
-	});
-	const sidebar = new SidebarConnections();
-	sidebar.connections = connections;
-	sidebar.collapsed = new Set(collapsed || []);
-	return sidebar;
-}
-
-// Two connections in two sub-groups: the group "Production" holds none of them.
-const SUB_GROUP_CONNECTIONS = [
-	{ name: 'Paris', server: 'paris-sql', authType: 'windows', group: 'Production/Europe' },
-	{ name: 'Boston', server: 'boston-sql', authType: 'windows', group: 'Production/America' }
-];
-
-suite('SidebarConnections: a group that holds no connection of its own', () => {
-	test('a folded group keeps its header, so it can be unfolded again', () => {
-		const sidebar = makeSidebar(SUB_GROUP_CONNECTIONS, ['Production']);
-
-		sidebar.renderList();
-
-		const html = sidebar.elements.list.innerHTML;
-		assert.ok(html.includes('data-group-toggle="Production"'),
-			'the parent group still has a header, it is the only way to unfold it');
-		assert.ok(!html.includes('data-group-toggle="Production/Europe"'),
-			'the sub-groups of a folded group stay hidden');
-		assert.ok(!html.includes('data-connection-name="Paris"'),
-			'the connections of a folded group stay hidden');
-	});
-
-	test('an unfolded group shows its sub-groups and their connections', () => {
-		const sidebar = makeSidebar(SUB_GROUP_CONNECTIONS, []);
-
-		sidebar.renderList();
-
-		const html = sidebar.elements.list.innerHTML;
-		assert.ok(html.includes('data-group-toggle="Production"'), 'the parent group has a header');
-		assert.ok(html.includes('data-group-toggle="Production/America"'), 'the sub-group has its header');
-		assert.ok(html.includes('data-connection-name="Paris"'), 'the connection is shown');
-	});
-
-	test('folding the group hides what is below it, the header stays', () => {
-		const sidebar = makeSidebar(SUB_GROUP_CONNECTIONS, []);
-
-		sidebar.toggleGroup('Production');
-
-		const html = sidebar.elements.list.innerHTML;
-		assert.ok(html.includes('data-group-toggle="Production"'), 'the header of the folded group stays');
-		assert.ok(html.includes('aria-expanded="false"'), 'the header says the group is folded');
-		assert.ok(!html.includes('data-connection-name="Paris"'), 'the connections below are hidden');
 	});
 });
 

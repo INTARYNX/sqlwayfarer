@@ -11,98 +11,134 @@
 <body>
     {{ICON_SPRITE}}
     <div class="sb-tabs" role="tablist">
-        <button class="sb-tab active" role="tab" data-sb-tab="connections">Connections</button>
+        <button class="sb-tab active" role="tab" data-sb-tab="connections">Registered Servers</button>
         <button class="sb-tab" role="tab" data-sb-tab="snippets">Snippets</button>
     </div>
 
-    <!-- Connections: one SQL Wayfarer tab is opened per connection. -->
+    <!-- The registered servers, as in SSMS: one SQL Wayfarer tab is opened per server. -->
     <section id="connectionsView" class="sb-view active" data-sb-view="connections">
         <div id="connectionListView" class="sb-list-view">
             <div class="sb-toolbar">
-                <input type="text" id="connectionFilter" class="sb-input sb-filter" placeholder="Filter connections…" aria-label="Filter connections">
-                <button id="importConnectionsBtn" class="sb-icon-btn" title="Import connections (Central Management Server, registered servers file)" aria-label="Import connections"><i class="codicon codicon-cloud-download"></i></button>
-                <button id="newConnectionBtn" class="sb-icon-btn" title="New connection" aria-label="New connection"><i class="codicon codicon-add"></i></button>
+                <button id="newConnectionBtn" class="sb-icon-btn" title="New server registration" aria-label="New server registration"><i class="codicon codicon-add"></i></button>
+                <button id="newGroupBtn" class="sb-icon-btn" title="New server group" aria-label="New server group"><i class="codicon codicon-new-folder"></i></button>
+                <button id="importConnectionsBtn" class="sb-icon-btn" title="Import servers (CSV, SSMS, Central Management Server)" aria-label="Import servers (CSV, SSMS, Central Management Server)"><i class="codicon codicon-cloud-download"></i></button>
+                <button id="exportConnectionsBtn" class="sb-icon-btn" title="Export the servers (CSV, SSMS)" aria-label="Export the servers (CSV, SSMS)"><i class="codicon codicon-export"></i></button>
+                <button id="collapseConnectionsBtn" class="sb-icon-btn" title="Collapse all" aria-label="Collapse all"><i class="codicon codicon-collapse-all"></i></button>
+                <input type="text" id="connectionFilter" class="sb-input sb-filter" placeholder="Filter servers…" aria-label="Filter servers">
             </div>
-            <div id="connectionsStatus" class="sb-status"></div>
+            <div id="connectionsStatus" class="sb-status" role="status"></div>
             <div id="connectionList" class="sb-list"></div>
+            <div id="connectionsEmpty" class="sb-empty" hidden>
+                <div>Register a server, or import those you have: a CSV file, SSMS, or a Central Management Server.</div>
+                <button id="emptyNewConnectionBtn" class="sb-btn primary">New server…</button>
+                <button id="emptyImportConnectionsBtn" class="sb-btn">Import…</button>
+            </div>
         </div>
 
         <div id="connectionFormView" class="sb-form-view" hidden>
             <div class="sb-form-header">
-                <button id="connectionFormBackBtn" class="sb-icon-btn" title="Back to the connections" aria-label="Back"><i class="codicon codicon-arrow-left"></i></button>
-                <span id="connectionFormTitle">New connection</span>
+                <button id="connectionFormBackBtn" class="sb-icon-btn" title="Back to the servers" aria-label="Back"><i class="codicon codicon-arrow-left"></i></button>
+                <span id="connectionFormTitle">New Server Registration</span>
             </div>
 
-            <div class="sb-field">
-                <label for="connectionNameInput">Name</label>
-                <input type="text" id="connectionNameInput" class="sb-input" placeholder="My SQL Server">
-            </div>
-            <div class="sb-field">
-                <label><input type="checkbox" id="useConnectionStringCheckbox"> Use a connection string</label>
-                <div class="sb-hint">Paste an ADO.NET / SSMS connection string (Server=…;Database=…;User Id=…). A password stays in VS Code's secret storage, not in the saved connection.</div>
+            <h3 class="sb-section">Connection</h3>
+            <div id="manualConnectionFields">
+                <div class="sb-field-row">
+                    <div class="sb-field">
+                        <label for="serverInput">Server name</label>
+                        <input type="text" id="serverInput" class="sb-input" placeholder="localhost" spellcheck="false">
+                    </div>
+                    <div class="sb-field narrow">
+                        <label for="portInput">Port</label>
+                        <input type="number" id="portInput" class="sb-input" placeholder="1433">
+                    </div>
+                </div>
+                <div class="sb-field">
+                    <label for="authTypeSelect">Authentication</label>
+                    <select id="authTypeSelect" class="sb-input">
+                        <option value="sql">SQL Server Authentication</option>
+                        <option value="windows">Windows Authentication</option>
+                        <option value="entra">Microsoft Entra ID</option>
+                    </select>
+                </div>
+                <p id="entraAuthHint" class="sb-hint" hidden>Signs in with the Microsoft account of VS Code. Nothing is stored; the connection is always encrypted.</p>
+                <p id="windowsAuthHint" class="sb-hint" hidden>Signs in as the Windows user running VS Code. Nothing is stored.</p>
+                <div id="sqlAuthFields">
+                    <div class="sb-field">
+                        <label for="usernameInput">Login <span title="A Windows account is typed as DOMAIN\user and sent with its password">(or DOMAIN\user)</span></label>
+                        <input type="text" id="usernameInput" class="sb-input" placeholder="sa" spellcheck="false">
+                    </div>
+                    <div class="sb-field">
+                        <label for="passwordInput">Password</label>
+                        <input type="password" id="passwordInput" class="sb-input" placeholder="Password" autocomplete="new-password">
+                    </div>
+                </div>
+                <div class="sb-field">
+                    <label for="databaseInput">Connect to database (optional)</label>
+                    <input type="text" id="databaseInput" class="sb-input" placeholder="master" spellcheck="false">
+                </div>
+                <div class="sb-checks">
+                    <label><input type="checkbox" id="encryptCheckbox"> Encrypt</label>
+                    <label><input type="checkbox" id="trustCertCheckbox" checked> Trust server certificate</label>
+                </div>
             </div>
             <div class="sb-field" id="connectionStringField" hidden>
                 <label for="connectionStringInput">Connection string</label>
                 <textarea id="connectionStringInput" class="sb-input" rows="4" placeholder="Server=localhost;Database=master;Integrated Security=True" spellcheck="false"></textarea>
+                <div class="sb-hint">As ADO.NET and SSMS write it. A password goes to VS Code's secret storage, not in the saved connection.</div>
             </div>
-            <div id="manualConnectionFields">
-            <div class="sb-field-row">
-                <div class="sb-field">
-                    <label for="serverInput">Server</label>
-                    <input type="text" id="serverInput" class="sb-input" placeholder="localhost">
-                </div>
-                <div class="sb-field narrow">
-                    <label for="portInput">Port</label>
-                    <input type="number" id="portInput" class="sb-input" placeholder="1433">
-                </div>
+            <div class="sb-checks">
+                <label><input type="checkbox" id="useConnectionStringCheckbox"> Use a connection string</label>
+            </div>
+
+            <h3 class="sb-section">Registered server</h3>
+            <div class="sb-field">
+                <label for="connectionNameInput">Registered server name</label>
+                <input type="text" id="connectionNameInput" class="sb-input" placeholder="My SQL Server" spellcheck="false">
             </div>
             <div class="sb-field">
-                <label for="groupInput">Group (optional)</label>
-                <input type="text" id="groupInput" class="sb-input" placeholder="Production/Europe">
+                <label for="connectionDescriptionInput">Description (optional)</label>
+                <input type="text" id="connectionDescriptionInput" class="sb-input">
+            </div>
+            <div class="sb-field" id="groupField">
+                <label for="groupInput">Server group (optional)</label>
+                <input type="text" id="groupInput" class="sb-input" list="groupChoices" placeholder="Production/Europe" spellcheck="false">
+                <datalist id="groupChoices"></datalist>
             </div>
             <div class="sb-field">
                 <label><input type="checkbox" id="productionCheckbox"> Production connection</label>
                 <div class="sb-hint">The tab shows a PRODUCTION banner, and every statement that changes data or schema asks for a confirmation.</div>
             </div>
-            <div class="sb-field">
-                <label for="databaseInput">Database (optional)</label>
-                <input type="text" id="databaseInput" class="sb-input" placeholder="master">
-            </div>
-            <div class="sb-field">
-                <label for="authTypeSelect">Authentication</label>
-                <select id="authTypeSelect" class="sb-input">
-                    <option value="sql">SQL login</option>
-                    <option value="windows">Windows (current user)</option>
-                    <option value="entra">Microsoft Entra ID</option>
-                </select>
-            </div>
 
-            <p id="entraAuthHint" class="sb-hint" hidden>Signs in with the Microsoft account of VS Code. Nothing is stored; the connection is always encrypted.</p>
-            <p id="windowsAuthHint" class="sb-hint" hidden>Signs in as the Windows user running VS Code. Nothing is stored.</p>
-
-            <div id="sqlAuthFields">
-                <div class="sb-field">
-                    <label for="usernameInput">Username <span title="A Windows account is typed as DOMAIN\user and sent with its password">(or DOMAIN\user)</span></label>
-                    <input type="text" id="usernameInput" class="sb-input" placeholder="sa">
-                </div>
-                <div class="sb-field">
-                    <label for="passwordInput">Password</label>
-                    <input type="password" id="passwordInput" class="sb-input" placeholder="Password" autocomplete="new-password">
-                </div>
-            </div>
-
-            <div class="sb-checks">
-                <label><input type="checkbox" id="encryptCheckbox"> Encrypt</label>
-                <label><input type="checkbox" id="trustCertCheckbox" checked> Trust server certificate</label>
-            </div>
-
-            </div>
-
-            <div id="connectionFormStatus" class="sb-status"></div>
+            <div id="connectionFormStatus" class="sb-status" role="status"></div>
             <div class="sb-actions">
                 <button id="testConnectionBtn" class="sb-btn leading">Test</button>
                 <button id="saveConnectionBtn" class="sb-btn">Save</button>
-                <button id="saveAndOpenConnectionBtn" class="sb-btn primary" title="Save the connection and open it in a tab">Save &amp; Open</button>
+                <button id="saveAndOpenConnectionBtn" class="sb-btn primary" title="Save the registration and open the server in a tab">Save &amp; Connect</button>
+            </div>
+        </div>
+
+        <!-- A server group, or an entry of a Central Management Server. -->
+        <div id="itemFormView" class="sb-form-view" hidden>
+            <div class="sb-form-header">
+                <button id="itemFormBackBtn" class="sb-icon-btn" title="Back to the servers" aria-label="Back"><i class="codicon codicon-arrow-left"></i></button>
+                <span id="itemFormTitle">New Server Group</span>
+            </div>
+            <div class="sb-field" id="itemServerField" hidden>
+                <label for="itemServerInput">Server name</label>
+                <input type="text" id="itemServerInput" class="sb-input" placeholder="host\instance or host,port" spellcheck="false">
+            </div>
+            <div class="sb-field">
+                <label for="itemNameInput">Name</label>
+                <input type="text" id="itemNameInput" class="sb-input" spellcheck="false">
+            </div>
+            <div class="sb-field">
+                <label for="itemDescriptionInput">Description (optional)</label>
+                <input type="text" id="itemDescriptionInput" class="sb-input">
+            </div>
+            <div id="itemFormStatus" class="sb-status" role="status"></div>
+            <div class="sb-actions">
+                <button id="saveItemBtn" class="sb-btn primary">Save</button>
             </div>
         </div>
     </section>
@@ -111,12 +147,23 @@
     <section id="snippetsView" class="sb-view" data-sb-view="snippets">
         <div id="snippetListView" class="sb-list-view">
             <div class="sb-toolbar">
-                <input type="text" id="snippetFilter" class="sb-input sb-filter" placeholder="Filter snippets…" aria-label="Filter snippets">
-                <button id="importSnippetsBtn" class="sb-icon-btn" title="Import SQL Prompt snippets (.sqlpromptsnippet files or a folder)" aria-label="Import SQL Prompt snippets"><i class="codicon codicon-cloud-download"></i></button>
                 <button id="newSnippetBtn" class="sb-icon-btn" title="New snippet" aria-label="New snippet"><i class="codicon codicon-add"></i></button>
+                <button id="newSnippetFolderBtn" class="sb-icon-btn" title="New folder" aria-label="New folder"><i class="codicon codicon-new-folder"></i></button>
+                <button id="importSnippetsBtn" class="sb-icon-btn" title="Import snippets (SSMS, SQL Prompt)" aria-label="Import snippets (SSMS, SQL Prompt)"><i class="codicon codicon-cloud-download"></i></button>
+                <button id="collapseSnippetsBtn" class="sb-icon-btn" title="Collapse all" aria-label="Collapse all"><i class="codicon codicon-collapse-all"></i></button>
+                <input type="text" id="snippetFilter" class="sb-input sb-filter" placeholder="Filter snippets…" aria-label="Filter snippets">
             </div>
-            <div id="snippetsStatus" class="sb-status"></div>
+            <div id="snippetsStatus" class="sb-status" role="status"></div>
             <div id="snippetManagerList" class="sb-list"></div>
+            <div id="snippetPreview" class="sb-preview" hidden>
+                <div class="sb-preview-head">
+                    <span id="snippetPreviewName" class="sb-preview-name"></span>
+                    <span id="snippetPreviewAbbr" class="sb-badge" title="Shortcut: type it in the editor to expand the snippet"></span>
+                    <button id="insertSnippetBtn" class="sb-btn primary" title="At the caret of the query of the last tab used">Insert</button>
+                </div>
+                <div id="snippetPreviewDescription" class="sb-hint"></div>
+                <pre id="snippetPreviewSql"></pre>
+            </div>
         </div>
 
         <div id="snippetFormView" class="sb-form-view" hidden>
@@ -129,8 +176,17 @@
                 <input type="text" id="snippetNameInput" class="sb-input" placeholder="e.g. Select top 100">
             </div>
             <div class="sb-field">
-                <label for="snippetAbbrInput">Abbreviation <small>(optional: type it in the editor to expand the snippet)</small></label>
+                <label for="snippetAbbrInput">Shortcut <small>(optional: type it in the editor to expand the snippet)</small></label>
                 <input type="text" id="snippetAbbrInput" class="sb-input" placeholder="e.g. sel100" spellcheck="false">
+            </div>
+            <div class="sb-field">
+                <label for="snippetDescriptionInput">Description (optional)</label>
+                <input type="text" id="snippetDescriptionInput" class="sb-input">
+            </div>
+            <div class="sb-field">
+                <label for="snippetFolderInput">Folder (optional)</label>
+                <input type="text" id="snippetFolderInput" class="sb-input" list="snippetFolderChoices" spellcheck="false">
+                <datalist id="snippetFolderChoices"></datalist>
             </div>
             <div class="sb-field grow">
                 <label for="snippetSqlInput">SQL <small>(<code>$CURSOR$</code> = caret, <code>$SELECTEDTEXT$</code> = the selection)</small></label>
@@ -146,6 +202,9 @@
     <div class="sb-build-info">Build: {{BUILD_TIME}}</div>
 
     <script src="{{BUILTIN_SNIPPETS_URI}}"></script>
+    <script src="{{GROUP_PATHS_URI}}"></script>
+    <script src="{{POPUP_MENU_URI}}"></script>
+    <script src="{{SIDEBAR_TREE_URI}}"></script>
     <script src="{{SNIPPET_MANAGER_URI}}"></script>
     <script src="{{SIDEBAR_CONNECTIONS_URI}}"></script>
     <script src="{{SIDEBAR_MAIN_URI}}"></script>

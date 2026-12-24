@@ -146,14 +146,16 @@ button, input, select, textarea {
 /* --- Toolbar: filter + add --------------------------------------------- */
 .sb-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 4px 0;
     margin-bottom: 8px;
 }
 
 .sb-filter {
-    flex: 1;
+    flex: 1 1 130px;
     min-width: 0;
+    margin-left: 4px;
 }
 
 .sb-input {
@@ -207,102 +209,132 @@ button, input, select, textarea {
     overflow-y: auto;
 }
 
-.sb-group-label {
-    padding: 8px 8px 4px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--vscode-descriptionForeground);
-}
+.sb-list.short { flex: 0 1 auto; }
 
-.sb-group-toggle {
+/* The tree of the servers and of the snippets, with the density of the one of SSMS. */
+.sb-tree-row,
+.sb-tree-note {
     display: flex;
     align-items: center;
     gap: 4px;
-    width: 100%;
-    margin-top: 6px;
-    padding: 4px 4px;
-    border: 0;
-    background: none;
-    font: inherit;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    text-align: left;
+    min-height: 22px;
+    padding: 0 4px 0 calc(var(--depth) * 14px + 2px);
+}
+
+.sb-tree-row {
     cursor: pointer;
-    color: var(--vscode-descriptionForeground);
+    user-select: none;
 }
 
-.sb-group-toggle:hover:not(:disabled) {
-    color: var(--vscode-foreground);
-}
-
-.sb-group-toggle:disabled {
-    cursor: default;
-}
-
-.sb-group-count {
-    margin-left: auto;
-    font-weight: 400;
-}
-
-.sb-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 5px 8px;
-    border-radius: 4px;
-}
-
-.sb-row.clickable {
-    cursor: pointer;
-}
-
-.sb-row:hover,
-.sb-row:focus-within {
+.sb-tree-row:hover {
     background: var(--vscode-list-hoverBackground);
 }
 
-.sb-row:focus-visible {
+.sb-tree-row.selected {
+    background: var(--vscode-list-inactiveSelectionBackground);
+    color: var(--vscode-list-inactiveSelectionForeground, inherit);
+}
+
+.sb-list:focus-within .sb-tree-row.selected {
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
+}
+
+.sb-tree-row:focus {
+    outline: none;
+}
+
+.sb-tree-row:focus-visible,
+.sb-tree-row.drop {
     outline: 1px solid var(--vscode-focusBorder);
     outline-offset: -1px;
 }
 
-.sb-row-icon {
-    flex: none;
-    opacity: 0.75;
+.sb-tree-row.drop {
+    background: var(--vscode-list-dropBackground, var(--vscode-list-hoverBackground));
 }
 
-.sb-row-main {
-    flex: 1;
+.sb-tree-note {
+    padding-left: calc(var(--depth) * 14px + 24px);
+    padding-block: 3px;
+    color: var(--vscode-descriptionForeground);
+}
+
+.sb-tree-note.error {
+    color: var(--vscode-errorForeground);
+    overflow-wrap: anywhere;
+}
+
+.sb-tree-chevron,
+.sb-tree-icon {
+    flex: none;
+}
+
+.sb-tree-chevron.leaf { visibility: hidden; }
+
+.sb-tree-icon[data-tint="folder"] { color: var(--vscode-charts-yellow); }
+.sb-tree-icon[data-tint="server"] { color: var(--vscode-charts-blue); }
+.sb-tree-icon[data-tint="snippet"] { color: var(--vscode-charts-purple); }
+
+/* On the selection, the icons take the colour of its text. */
+.sb-list:focus-within .sb-tree-row.selected .sb-tree-icon { color: inherit; }
+
+.sb-tree-name {
+    flex: 0 1 auto;
     min-width: 0;
 }
 
-.sb-row-name,
-.sb-row-sub {
+.sb-tree-name,
+.sb-tree-detail {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
 }
 
-.sb-row-sub {
+.sb-tree-count,
+.sb-tree-detail {
     font-size: 11px;
     color: var(--vscode-descriptionForeground);
 }
 
-.sb-row-flags {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
+.sb-list:focus-within .sb-tree-row.selected :is(.sb-tree-count, .sb-tree-detail) {
+    color: inherit;
 }
 
-.sb-row:hover .sb-row-flags,
-.sb-row:focus-within .sb-row-flags {
-    display: none;
+/* Gives way before the name does. */
+.sb-tree-detail {
+    flex: 1 1000 0;
+    min-width: 0;
+    margin-left: 2px;
 }
+
+.sb-tree-mark { opacity: 0.8; }
+.sb-tree-mark .codicon { font-size: 14px; }
+.sb-tree-row .sb-prod-badge,
+.sb-tree-row .sb-open-dot,
+.sb-tree-row .sb-badge { flex: none; }
+
+/* Under the mouse, or on the row of the keyboard. */
+.sb-tree-more {
+    display: none;
+    width: 20px;
+    height: 20px;
+    color: inherit;
+}
+
+.sb-tree-row:hover .sb-tree-more,
+.sb-tree-row.selected .sb-tree-more {
+    display: inline-flex;
+}
+
+.sb-tree-rename {
+    flex: 1;
+    min-width: 0;
+    height: 20px;
+    padding: 0 4px;
+}
+
+.sb-tree-rename ~ :is(.sb-tree-detail, .sb-tree-count) { display: none; }
 
 /* Marks a production connection. */
 .sb-prod-badge {
@@ -321,35 +353,6 @@ button, input, select, textarea {
     height: 8px;
     border-radius: 50%;
     background: var(--vscode-terminal-ansiGreen);
-}
-
-.sb-last-used {
-    opacity: 0.8;
-}
-
-/* Hidden until the row is hovered or has the keyboard focus. */
-.sb-row-actions {
-    display: none;
-    flex: none;
-}
-
-.sb-row:hover .sb-row-actions,
-.sb-row:focus-within .sb-row-actions {
-    display: flex;
-}
-
-.sb-row-actions .sb-icon-btn {
-    width: 22px;
-    height: 22px;
-}
-
-.sb-row-actions .codicon {
-    font-size: 14px;
-}
-
-.sb-row-actions .sw-icon {
-    width: 14px;
-    height: 14px;
 }
 
 .sb-empty {
@@ -535,4 +538,129 @@ textarea.sb-input {
 .sb-field label small {
     font-weight: 400;
     color: var(--vscode-descriptionForeground);
+}
+
+.sb-section {
+    margin: 4px 0 8px;
+    padding-bottom: 3px;
+    font-size: 12px;
+    font-weight: 600;
+    border-bottom: 1px solid var(--vscode-panel-border, var(--vscode-input-border));
+}
+
+/* --- The snippet that is selected --------------------------------------- */
+.sb-preview {
+    flex: none;
+    max-height: 45%;
+    display: flex;
+    flex-direction: column;
+    margin-top: 6px;
+    padding-top: 8px;
+    border-top: 1px solid var(--vscode-panel-border, var(--vscode-input-border));
+}
+
+.sb-preview[hidden] { display: none; }
+
+.sb-preview-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.sb-preview-name {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: 600;
+}
+
+.sb-preview-head .sb-btn { margin-left: auto; }
+.sb-preview .sb-badge { margin-left: 0; }
+.sb-preview .sb-hint:empty { display: none; }
+
+.sb-preview pre {
+    margin: 0;
+    padding: 6px 8px;
+    overflow: auto;
+    background: var(--vscode-textCodeBlock-background, var(--vscode-editor-background));
+    border-radius: 3px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: var(--vscode-editor-font-size, 12px);
+}
+
+/* --- Menus (webview/popupMenu.js, same look as in the tabs) -------------- */
+.script-menu {
+    position: fixed;
+    z-index: 1000;
+    display: flex;
+    flex-direction: column;
+    min-width: 170px;
+    background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+    color: var(--vscode-menu-foreground, var(--vscode-foreground));
+    border: 1px solid var(--vscode-menu-border, var(--vscode-input-border));
+    border-radius: 4px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    padding: 4px 0;
+    /* Safety net: a long list must scroll, not overflow the viewport */
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.script-menu-item {
+    background: transparent;
+    border: none;
+    color: inherit;
+    text-align: left;
+    padding: 5px 14px;
+    font-size: 12px;
+    cursor: pointer;
+    width: 100%;
+    margin: 0;
+}
+
+/* Opens another menu beside it. */
+.script-menu-item.has-submenu {
+    display: flex;
+    justify-content: space-between;
+    gap: 18px;
+}
+
+.script-menu-item.has-submenu::after {
+    content: '\25B8';
+}
+
+.script-menu-item.has-submenu[aria-expanded="true"] {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
+}
+
+.script-menu-separator {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--vscode-menu-separatorBackground, var(--vscode-input-border));
+}
+
+.script-menu-item:focus-visible {
+    outline: none;
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
+}
+
+.script-menu-item:hover {
+    background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-menu-selectionForeground, inherit);
+}
+
+/* The panel is narrow: a long name is cut, not the menu. */
+.script-menu {
+    max-width: calc(100vw - 16px);
+    box-sizing: border-box;
+}
+
+.script-menu-item {
+    flex: none;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
 }

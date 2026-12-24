@@ -23,8 +23,9 @@ const casesOf = (file, from = 0, to = undefined) => {
 	return new Set([...source.matchAll(/case '(\w+)'/g)].map(m => m[1]));
 };
 
+const SIDEBAR_HANDLERS = /SavedConnectionHandlers|ConnectionImportHandlers|RegisteredServerHandlers/;
 const panelWebviewFiles = list('webview').filter(f => !/sidebar|snippetManager/i.test(f));
-const sidebarWebviewFiles = ['webview/sidebarConnections.js', 'webview/sidebarMain.js', 'webview/snippetManager.js'];
+const sidebarWebviewFiles = ['webview/sidebarConnections.js', 'webview/sidebarMain.js', 'webview/sidebarTree.js', 'webview/snippetManager.js'];
 
 suite('messages from the panel page reach a handler', () => {
 	const handled = casesOf('panels/SqlWayfarerPanel.js', read('panels/SqlWayfarerPanel.js').indexOf('async _handleMessage'));
@@ -45,8 +46,8 @@ suite('messages from the panel page reach a handler', () => {
 
 suite('messages from the extension reach the page', () => {
 	test('every command the panel and its handlers post is handled by the page', () => {
-		// SavedConnectionHandlers and ConnectionImportHandlers talk to the sidebar (tested below).
-		const files = ['panels/SqlWayfarerPanel.js', ...list('panels/handlers').filter(f => !/SavedConnectionHandlers|ConnectionImportHandlers/.test(f))];
+		// Some handlers only talk to the sidebar (tested below).
+		const files = ['panels/SqlWayfarerPanel.js', ...list('panels/handlers').filter(f => !SIDEBAR_HANDLERS.test(f))];
 		const posted = new Map();
 		for (const file of files) {
 			// post({ command: 'x' ... }) / this._post({ ... }) / webview.postMessage({ ... })
@@ -57,7 +58,8 @@ suite('messages from the extension reach the page', () => {
 		const main = read('webview/main.js');
 		const handled = casesOf('webview/main.js', main.indexOf('switch (message.command)'));
 		// Handled by something other than main.js's switch.
-		const elsewhere = new Set();
+		// The folders of the snippets only show in the sidebar.
+		const elsewhere = new Set(['snippetFoldersLoaded', 'snippetError']);
 		for (const file of list('webview')) {
 			for (const m of read(file).matchAll(/message\.command === '(\w+)'|command === '(\w+)'/g)) elsewhere.add(m[1] || m[2]);
 		}
@@ -115,7 +117,13 @@ suite('messages of the sidebar', () => {
 	});
 
 	test('every command the provider posts is handled by the sidebar page', () => {
-		const posted = new Set([...read('panels/SnippetSidebarProvider.js').matchAll(/(?:post|postMessage)\(\{\s*command:\s*'(\w+)'/g)].map(m => m[1]));
+		const posted = new Set();
+		for (const file of ['panels/SnippetSidebarProvider.js', 'panels/handlers/SnippetHandlers.js', ...list('panels/handlers').filter(f => SIDEBAR_HANDLERS.test(f))]) {
+			for (const m of read(file).matchAll(/(?:post|_post|_broadcast|postMessage)\(\{\s*command:\s*'(\w+)'/g)) posted.add(m[1]);
+		}
+		// Asked by the Query tab.
+		posted.delete('snippetNamePrompted');
+		assert.ok(posted.has('cmsLoaded') && posted.has('snippetFoldersLoaded'));
 		const handled = new Set();
 		for (const file of sidebarWebviewFiles) for (const c of casesOf(file)) handled.add(c);
 		const unhandled = [...posted].filter(c => !handled.has(c));

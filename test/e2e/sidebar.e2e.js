@@ -11,152 +11,333 @@ suite('e2e: sidebar (connections, snippets) and panel basics', function () {
 	});
 	suiteTeardown(async () => { if (browser) await browser.close(); });
 
-	test('sidebar: connections list, forms, snippets tab', async () => {
-		const check = checker();
-
+	const sidebar = async () => {
 		const p = await openPage(browser, 'sidebar.html', 'panels/SnippetSidebarProvider.js', 'dark', { width: 300, height: 700 });
-		const errors = p.errors;
-		const last = () => sent(p).then(a => a[a.length - 1]);
-		const clear = () => p.evaluate(() => { window.__sent.length = 0; });
-		const names = () => p.locator('#connectionList .sb-row-name').allTextContents();
-		check((await sent(p)).some(m => m.command === 'loadConnections') && (await sent(p)).some(m => m.command === 'getSnippets'), 'sidebar asks for connections and snippets');
-		check(await p.locator('#connectionsView').isVisible() && !(await p.locator('#snippetsView').isVisible()), 'Connections tab is shown first');
+		return Object.assign(p, {
+			last: () => sent(p).then(a => a[a.length - 1] || {}),
+			clear: () => p.evaluate(() => { window.__sent.length = 0; }),
+			names: list => p.locator(`${list} .sb-tree-name`).allTextContents(),
+			row: key => p.locator(`[data-key="${key}"]`),
+			// The menu of a row, by a right click, then one of its items.
+			menu: async (key, ...labels) => {
+				await p.locator(`[data-key="${key}"]`).click({ button: 'right' });
+				for (const label of labels) await p.locator('.script-menu-item', { hasText: new RegExp(`^${label}$`) }).click();
+			}
+		});
+	};
+	const CONNECTIONS = [
+		{ name: 'Local', server: 'localhost', authType: 'windows' },
+		{ name: 'ERP <b>', server: 'erp-sql', port: 1433, database: 'db', authType: 'sql', username: 'sa', group: 'Production', production: true },
+		{ name: 'beta10', server: 'srv', group: 'Production/Europe' }, { name: 'beta2', server: 'special-srv', group: 'Production/Europe' },
+		{ name: 'CMS', server: 'cms-sql', authType: 'windows', isCms: true }];
+	const GROUPS = [{ path: 'Production', description: 'Careful' }, { path: 'Production/Europe', description: '' }, { path: 'Test', description: '' }];
+	const load = (p, extra) => post(p, { command: 'savedConnectionsLoaded', connections: CONNECTIONS, groups: GROUPS, lastConnection: 'Local', openConnections: ['Local'], ...extra });
+	const LIST = '#connectionList';
 
-		// -- connections list
-		const conns = [
-			{ name: 'Prod <b>', server: 'srv', port: 1433, database: 'db', authType: 'sql', username: 'sa' },
-			{ name: 'Dev', server: 'dev', authType: 'windows' },
-			{ name: 'Azure', server: 'x.database.windows.net', authType: 'entra', production: true },
-			{ name: 'zeta', server: 'srv' }, { name: 'beta10', server: 'srv' }, { name: 'beta2', server: 'special-srv' }];
-		await post(p, { command: 'savedConnectionsLoaded', connections: conns, lastConnection: 'Dev', openConnections: ['Dev'] });
-		check(JSON.stringify(await names()) === JSON.stringify(['Azure', 'beta2', 'beta10', 'Dev', 'Prod <b>', 'zeta']), 'sorted naturally, case-insensitively: ' + (await names()).join(','));
-		check(!(await p.locator('#connectionList').innerHTML()).includes('<b>'), 'names are escaped');
-		check(await p.locator('.sb-open-dot').count() === 1 && await p.locator('.sb-last-used').count() === 1, 'one open dot, one last-used mark');
-		check(await p.locator('[data-connection-name="Dev"] .codicon-account').count() === 1 && await p.locator('[data-connection-name="Azure"] .codicon-azure').count() === 1 && await p.locator('[data-connection-name="zeta"] .codicon-key').count() === 1, 'auth type icons');
-		check(await p.locator('.sb-prod-badge').count() === 1 && await p.locator('[data-connection-name="Azure"] .sb-prod-badge').count() === 1, 'only the production connection carries the PROD badge');
+	test('sidebar: the tree of the registered servers, with the mouse and the keyboard', async () => {
+		const check = checker();
+		const p = await sidebar();
+		check((await sent(p)).some(m => m.command === 'loadConnections') && (await sent(p)).some(m => m.command === 'getSnippets'), 'sidebar asks for connections and snippets');
+		check(await p.locator('#connectionsView').isVisible() && !(await p.locator('#snippetsView').isVisible()), 'the servers are shown first');
+		await load(p);
+		const all = ['Local Server Groups', 'Production', 'Europe', 'beta2', 'beta10', 'ERP <b>', 'Test', 'Local', 'Central Management Servers', 'CMS'];
+		check(JSON.stringify(await p.names(LIST)) === JSON.stringify(all), 'groups and servers, in order: ' + (await p.names(LIST)).join(','));
+		check(!(await p.locator(LIST).innerHTML()).includes('<b>'), 'names are escaped');
+		check(await p.locator('.sb-open-dot').count() === 1 && await p.locator('.sb-prod-badge').count() === 1, 'one open dot, one PROD badge');
 		await post(p, { command: 'openConnectionsChanged', names: [] });
 		check(await p.locator('.sb-open-dot').count() === 0, 'open dot cleared');
 
-		await clear();
-		await p.locator('[data-connection-name="Dev"] .sb-row-main').click();
-		check((await last()).command === 'connectToSaved' && (await last()).connectionName === 'Dev', 'clicking a row opens it');
-		await clear();
-		await p.locator('[data-connection-name="Dev"]').focus();
-		await p.keyboard.press('Enter');
-		check((await last()).command === 'connectToSaved', 'Enter on a focused row opens it');
-		await p.keyboard.press('Tab');
-		check(await p.locator('[data-connection-name="Dev"] [data-connection-action=connect]').isVisible(), 'row actions appear with the keyboard focus');
-		await clear();
-		await p.locator('[data-connection-name="Dev"] [data-connection-action=delete]').click();
-		check((await last()).command === 'deleteConnection' && (await last()).connectionName === 'Dev', 'delete asks the extension');
+		await p.clear();
+		await p.row('server:Local').click();
+		check((await sent(p)).length === 0 && (await p.row('server:Local').getAttribute('aria-selected')) === 'true', 'a click selects');
+		await p.row('server:Local').dblclick();
+		check((await p.last()).command === 'connectToSaved' && (await p.last()).connectionName === 'Local', 'a double click connects');
+		await p.menu('server:Local', 'New Query');
+		check((await p.last()).newQuery === true, 'New Query opens one');
 
+		// Keyboard: arrows, fold, menu, delete.
+		await p.fill('#connectionFilter', '');
+		await p.press('#connectionFilter', 'ArrowDown');
+		await p.keyboard.press('Home');
+		await p.keyboard.press('ArrowDown');
+		await p.keyboard.press('ArrowLeft');
+		check((await p.names(LIST)).length === 6 && (await p.row('group:Production').getAttribute('aria-expanded')) === 'false', 'the left arrow closes a group');
+		check(JSON.stringify((await p.evaluate(() => window.__state)).serverTree) === '["group:Production"]', 'what is closed is remembered');
+		check((await p.row('group:Production').textContent()).includes('(3)'), 'its count includes the groups below');
+		await p.keyboard.press('ArrowRight');
+		await p.keyboard.press('ArrowRight');
+		await p.keyboard.press('End');
+		check((await p.evaluate(() => document.activeElement.dataset.key)) === 'cms:CMS', 'End goes to the last row');
+		check(await p.locator(`${LIST} [tabindex="0"]`).count() === 1, 'one stop for the Tab key');
+		await p.keyboard.press('Shift+Tab');
+		check((await p.evaluate(() => document.activeElement.id)) === 'connectionFilter', 'and it can be left backwards');
+		await p.row('server:Local').click();
+		await p.keyboard.press('Shift+F10');
+		check(await p.locator('.script-menu').isVisible(), 'the keyboard opens the menu');
+		await p.keyboard.press('Escape');
+		check((await p.evaluate(() => document.activeElement.dataset.key)) === 'server:Local', 'Escape gives the focus back to the row');
+		await p.keyboard.press('Delete');
+		check((await p.last()).command === 'deleteConnection' && (await p.last()).connectionName === 'Local', 'Delete asks the extension');
+
+		// Filter.
 		await p.fill('#connectionFilter', 'SPECIAL');
-		check(JSON.stringify(await names()) === JSON.stringify(['beta2']), 'filter matches the server, any case');
-		await clear();
+		check((await p.names(LIST)).includes('beta2') && !(await p.names(LIST)).includes('beta10'), 'filter matches the server, any case');
+		await p.clear();
 		await p.press('#connectionFilter', 'Enter');
-		check((await last()).connectionName === 'beta2', 'Enter in the filter opens the first match');
+		check((await p.last()).connectionName === 'beta2', 'Enter in the filter opens the first match');
 		await p.fill('#connectionFilter', 'nomatch');
-		check((await p.locator('#connectionList').textContent()).includes('No connection matches'), 'empty filter result is explained');
-		await post(p, { command: 'savedConnectionsLoaded', connections: conns, lastConnection: null, openConnections: [] });
+		check((await p.locator(LIST).textContent()).includes('No server matches'), 'empty filter result is explained');
+		await load(p);
 		check((await p.inputValue('#connectionFilter')) === 'nomatch', 'a reload keeps what was typed');
 		await p.press('#connectionFilter', 'Escape');
-		check((await names()).length === 6, 'Escape clears the filter');
+		check((await p.names(LIST)).length === 10, 'Escape clears the filter');
+		await p.click('#collapseConnectionsBtn');
+		check(JSON.stringify(await p.names(LIST)) === JSON.stringify(['Local Server Groups', 'Production', 'Test', 'Local', 'Central Management Servers', 'CMS']), 'collapse all leaves the first level');
 
-		// -- connection form (inline, with a back arrow)
+		await post(p, { command: 'savedConnectionsLoaded', connections: [], groups: [], lastConnection: null, openConnections: [] });
+		await p.clear();
+		await p.click('#emptyImportConnectionsBtn');
+		check((await p.last()).command === 'importConnections', 'with nothing yet, import is offered');
+		await p.click('#emptyNewConnectionBtn');
+		check(await p.locator('#connectionFormView').isVisible(), 'and a new registration');
+		check(p.errors.length === 0, 'no page errors: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('sidebar: rename in place, move, groups, import and export', async () => {
+		const check = checker();
+		const p = await sidebar();
+		await load(p);
+
+		await p.row('server:Local').click();
+		await p.keyboard.press('F2');
+		await p.locator('.sb-tree-rename').fill('Home');
+		await load(p);
+		check(await p.locator('.sb-tree-rename').inputValue() === 'Home', 'a list that comes back does not throw the name away');
+		await p.clear();
+		await p.keyboard.press('Enter');
+		let last = await p.last();
+		check(last.command === 'saveConnection' && last.originalName === 'Local' && last.connectionConfig.name === 'Home' && last.connectionConfig.server === 'localhost', 'the server is saved under its new name: ' + JSON.stringify(last));
+		await p.clear();
+		await p.menu('group:Test', 'Rename');
+		await p.locator('.sb-tree-rename').fill('nope');
+		await p.keyboard.press('Escape');
+		check((await sent(p)).length === 0 && (await p.names(LIST)).includes('Test'), 'Escape keeps the name');
+		await p.menu('group:Test', 'Rename');
+		await p.locator('.sb-tree-rename').fill('Lab');
+		await p.click('#connectionFilter');
+		last = await p.last();
+		check(last.command === 'saveServerGroup' && last.original === 'Test' && last.name === 'Lab' && !('description' in last), 'leaving the field renames the group');
+
+		await p.menu('server:Local', 'Move To', 'Production / Europe');
+		last = await p.last();
+		check(last.command === 'moveRegistration' && last.connection === 'Local' && last.to === 'Production/Europe', 'Move To lists the groups');
+		await p.clear();
+		await p.dragAndDrop('[data-key="server:beta2"]', '[data-key="local"]');
+		last = await p.last();
+		check(last.command === 'moveRegistration' && last.connection === 'beta2' && last.to === '', 'a server is dropped on a group: ' + JSON.stringify(last));
+		await p.clear();
+		await p.dragAndDrop('[data-key="group:Production"]', '[data-key="group:Production/Europe"]');
+		check(!(await sent(p)).some(m => m.command === 'moveRegistration'), 'a group is not dropped into itself');
+
+		await p.menu('group:Production', 'New Server Group…');
+		check(await p.locator('#itemFormView').isVisible() && !(await p.locator('#itemServerField').isVisible()), 'a group has a small form');
+		await p.fill('#itemNameInput', 'Asia');
+		await p.fill('#itemDescriptionInput', 'soon');
+		await p.press('#itemNameInput', 'Enter');
+		last = await p.last();
+		check(last.command === 'saveServerGroup' && last.parent === 'Production' && last.name === 'Asia' && last.description === 'soon' && last.original === null, 'Enter saves it below the group of the menu');
+		await post(p, { command: 'registrationSaved', success: false, form: true, message: 'already there' });
+		check(await p.locator('#itemFormView').isVisible() && (await p.locator('#itemFormStatus').textContent()) === 'already there', 'a refusal stays in the form');
+		await post(p, { command: 'registrationSaved', success: true, form: true, message: 'saved' });
+		check(await p.locator('#connectionListView').isVisible() && (await p.locator('#connectionsStatus').textContent()) === 'saved', 'then the tree comes back');
+
+		await p.menu('group:Production', 'Properties…');
+		check((await p.inputValue('#itemDescriptionInput')) === 'Careful', 'the properties of a group');
+		await p.keyboard.press('Escape');
+		await p.menu('group:Production', 'Import…');
+		last = await p.last();
+		check(last.command === 'importConnections' && last.target.group === 'Production', 'an import goes to the group of the menu');
+		await p.menu('group:Production', 'Export…');
+		check((await p.last()).command === 'exportConnections' && (await p.last()).group === 'Production', 'and so does an export');
+		await p.menu('group:Production', 'Delete');
+		check((await p.last()).command === 'deleteServerGroup' && (await p.last()).path === 'Production', 'deleting a group asks the extension');
+		await post(p, { command: 'connectionsImported', added: 3, overwritten: 1, failed: 0, skipped: 0 });
+		check((await p.locator('#connectionsStatus').textContent()) === 'Servers imported: 3 added, 1 overwritten.', 'the result is told');
+		await post(p, { command: 'connectionsImported', added: 2, overwritten: 0, failed: 0, skipped: 1, reasons: ['bad: no server'], passwords: true });
+		const status = await p.locator('#connectionsStatus').textContent();
+		check(/1 skipped/.test(status) && /bad: no server/.test(status) && /passwords/.test(status) && await p.locator('#connectionsStatus.error').count() === 1, 'what was left out is named: ' + status);
+		check(p.errors.length === 0, 'no page errors: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('sidebar: the Central Management Servers', async () => {
+		const check = checker();
+		const p = await sidebar();
+		await load(p);
+		const tree = { rootId: 1, canWrite: true, groups: [{ id: 5, parentId: 1, name: 'Finance', description: 'x' }], servers: [{ id: 3, groupId: 5, name: 'FIN01', server: 'fin01,1433', description: '' }] };
+		check(!(await sent(p)).some(m => m.command === 'loadCms'), 'nothing is read before it is opened');
+		await p.row('cms:CMS').click();
+		check((await p.last()).command === 'loadCms' && (await p.locator(LIST).textContent()).includes('Reading the servers'), 'opening it reads it');
+		await post(p, { command: 'cmsLoaded', name: 'CMS', error: 'Login failed' });
+		check((await p.locator('.sb-tree-note.error').textContent()) === 'Login failed', 'a failure is told in place');
+		await p.menu('cms:CMS', 'Refresh');
+		check((await p.last()).command === 'loadCms', 'Refresh reads it again');
+		await post(p, { command: 'cmsLoaded', name: 'CMS', tree });
+		await p.row('cms:CMS:server:3').dblclick();
+		let last = await p.last();
+		check(last.command === 'openCmsServer' && last.name === 'CMS' && last.id === 3, 'a double click connects');
+		await p.menu('cms:CMS:group:5', 'New Server Registration…');
+		await p.fill('#itemServerInput', 'fin02');
+		await p.click('#saveItemBtn');
+		last = await p.last();
+		check(last.command === 'changeCms' && last.action === 'addServer' && last.values.parentId === 5 && last.values.name === 'fin02' && last.form === true, 'a server is added, named after its address: ' + JSON.stringify(last));
+		await p.keyboard.press('Escape');
+		await p.menu('cms:CMS:server:3', 'Move To', 'CMS');
+		last = await p.last();
+		check(last.action === 'moveServer' && last.values.id === 3 && last.values.parentId === 1, 'moved to the top');
+		await p.menu('cms:CMS:group:5', 'Delete');
+		check((await p.last()).action === 'deleteGroup' && (await p.last()).label === 'Finance', 'a deletion says what it deletes');
+		await post(p, { command: 'cmsLoaded', name: 'CMS', tree: { ...tree, canWrite: false } });
+		await p.menu('cms:CMS:server:3');
+		check(JSON.stringify(await p.locator('.script-menu-item').allTextContents()) === JSON.stringify(['Connect', 'New Query', 'Copy Server Name']), 'a reader is not offered the changes');
+		await p.keyboard.press('Escape');
+		await p.menu('cms', 'Register Central Management Server…');
+		check(!(await p.locator('#groupField').isVisible()), 'it is in no group');
+		await p.fill('#serverInput', 'hub');
+		await p.click('#saveConnectionBtn');
+		check((await p.last()).connectionConfig.isCms === true, 'and marked as one');
+		check(p.errors.length === 0, 'no page errors: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('sidebar: the registration form', async () => {
+		const check = checker();
+		const p = await sidebar();
+		await load(p);
 		await p.click('#newConnectionBtn');
 		check(await p.locator('#connectionFormView').isVisible() && !(await p.locator('#connectionListView').isVisible()), 'form replaces the list');
 		check(!(await p.locator('.sb-tabs').isHidden()), 'tabs stay in view');
 		await p.selectOption('#authTypeSelect', 'windows');
 		check(!(await p.locator('#sqlAuthFields').isVisible()) && await p.locator('#windowsAuthHint').isVisible(), 'windows hides the login fields');
 		await p.locator('#saveConnectionBtn').click();
-		check((await p.locator('#connectionFormStatus').textContent()).includes('name'), 'a name is required');
+		check((await p.locator('#connectionFormStatus').textContent()).includes('server'), 'a server is required');
 		check(!(await p.locator('#productionCheckbox').isChecked()), 'a new connection is not production');
 		await p.check('#productionCheckbox');
-		await p.fill('#connectionNameInput', 'New'); await p.fill('#serverInput', 'localhost');
+		await p.fill('#serverInput', 'localhost');
+		await p.fill('#groupInput', ' Production / Asia/ ');
 		await p.evaluate(() => { document.getElementById('usernameInput').value = 'stale'; });
-		await clear();
 		await p.locator('#saveConnectionBtn').click();
-		const save = await last();
+		const save = await p.last();
 		check(save.command === 'saveConnection' && save.connectionConfig.authType === 'windows' && save.connectionConfig.username === '' && save.originalName === null, 'save sends a clean windows config');
-		check(save.connectionConfig.production === true, 'the production mark is saved');
+		check(save.connectionConfig.production === true && save.connectionConfig.group === 'Production/Asia' && save.connectionConfig.name === 'localhost', 'with the mark, a tidy group and the name of the server');
 		await post(p, { command: 'connectionSaved', success: true, message: 'saved ok' });
 		check(await p.locator('#connectionListView').isVisible() && (await p.locator('#connectionsStatus').textContent()) === 'saved ok', 'back on the list with a confirmation above it');
-		check((await p.locator('#connectionsStatus').boundingBox()).y < (await p.locator('#connectionList').boundingBox()).y, 'the confirmation sits above the list');
 
+		await p.row('group:Test').click();
 		await p.click('#newConnectionBtn');
+		check((await p.inputValue('#groupInput')) === 'Test', 'a new server goes to the group that is selected');
 		await p.fill('#connectionNameInput', 'Quick'); await p.fill('#serverInput', 'quick');
-		await clear();
 		await p.locator('#saveAndOpenConnectionBtn').click();
-		check((await last()).command === 'saveAndOpenConnection' && (await last()).connectionConfig.name === 'Quick', 'Save & Open has its own command');
+		check((await p.last()).command === 'saveAndOpenConnection' && (await p.last()).connectionConfig.name === 'Quick', 'Save & Connect has its own command');
 		await post(p, { command: 'connectionSaved', success: false, message: 'duplicate name' });
 		check(await p.locator('#connectionFormView').isVisible() && (await p.locator('#connectionFormStatus').textContent()) === 'duplicate name', 'a failed save stays in the form and says why');
 		await p.click('#connectionFormBackBtn');
 		check(await p.locator('#connectionListView').isVisible(), 'back arrow returns to the list');
 
-		await p.locator('[data-connection-name="Prod <b>"]').hover();
-		await p.locator('[data-connection-name="Prod <b>"] [data-connection-action=edit]').click();
-		check((await p.inputValue('#connectionNameInput')) === 'Prod <b>' && (await p.inputValue('#serverInput')) === 'srv' && (await p.inputValue('#portInput')) === '1433', 'edit fills the form from the list');
-		check((await p.getAttribute('#passwordInput', 'placeholder')).includes('saved'), 'edit keeps the saved password');
-		await p.fill('#connectionNameInput', 'Prod2');
-		await clear();
-		await p.locator('#saveConnectionBtn').click();
-		check((await last()).originalName === 'Prod <b>', 'a rename sends the previous name');
-		await post(p, { command: 'connectionSaved', success: true, message: 'ok' });
-		await p.locator('[data-connection-name="Prod <b>"]').hover();
-		await p.locator('[data-connection-name="Prod <b>"] [data-connection-action=edit]').click();
-		await clear();
+		await p.menu('server:ERP <b>', 'Properties…');
+		check((await p.inputValue('#connectionNameInput')) === 'ERP <b>' && (await p.inputValue('#serverInput')) === 'erp-sql' && (await p.inputValue('#portInput')) === '1433', 'the properties fill the form');
+		check((await p.getAttribute('#passwordInput', 'placeholder')).includes('saved'), 'the saved password is kept');
 		await p.locator('#testConnectionBtn').click();
-		const test = await last();
-		check(test.command === 'testConnection' && test.connectionConfig.isLoadedConnection === true && test.connectionConfig.name === 'Prod <b>', 'testing an edit without a password uses the saved one');
+		const test = await p.last();
+		check(test.command === 'testConnection' && test.connectionConfig.isLoadedConnection === true && test.connectionConfig.name === 'ERP <b>', 'testing without a password uses the saved one');
 		check((await p.locator('#testConnectionBtn').textContent()) === 'Testing…' && await p.locator('#testConnectionBtn').isDisabled(), 'test button shows it is working');
 		await post(p, { command: 'testConnectionResult', success: false, message: 'Login failed' });
 		check((await p.locator('#testConnectionBtn').textContent()) === 'Test' && (await p.locator('#connectionFormStatus').textContent()) === 'Login failed', 'test result is shown in the form');
 		check((await p.locator('#connectionFormStatus').boundingBox()).y < (await p.locator('#testConnectionBtn').boundingBox()).y, 'the result sits above the buttons');
+		await p.fill('#connectionNameInput', 'Prod2');
+		await p.locator('#saveConnectionBtn').click();
+		check((await p.last()).originalName === 'ERP <b>', 'a rename sends the previous name');
 		await p.keyboard.press('Escape');
 		check(await p.locator('#connectionListView').isVisible(), 'Escape closes the form');
 
-		// -- empty state
-		await post(p, { command: 'savedConnectionsLoaded', connections: [], lastConnection: null, openConnections: [] });
-		await p.locator('#connectionList .sb-btn').click();
-		check(await p.locator('#connectionFormView').isVisible(), 'the empty state has a New connection button');
-		await p.click('#connectionFormBackBtn');
+		await p.menu('server:ERP <b>', 'Duplicate…');
+		await p.locator('#saveConnectionBtn').click();
+		const copy = await p.last();
+		check(copy.originalName === null && copy.connectionConfig.name === 'ERP <b> (copy)' && copy.connectionConfig.passwordFrom === 'ERP <b>', 'a duplicate is a new one, with the same password');
+		check(p.errors.length === 0, 'no page errors: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 
-		// -- snippets tab
+	test('sidebar: the snippets, their folders, their preview and their form', async () => {
+		const check = checker();
+		const p = await sidebar();
+		const SNIPPETS = '#snippetManagerList';
 		await p.click('[data-sb-tab=snippets]');
 		check(await p.locator('#snippetsView').isVisible() && !(await p.locator('#connectionsView').isVisible()), 'Snippets tab opens');
 		check((await p.evaluate(() => window.__state)).tab === 'snippets', 'the open tab is remembered');
-		await post(p, { command: 'snippetsLoaded', snippets: [{ name: 'Mine <i>', sql: 'SELECT 1' }, { name: 'Zed', sql: 'SELECT 2 -- orders' }] });
-		const groups = await p.locator('#snippetManagerList .sb-group-label').allTextContents();
-		check(JSON.stringify(groups) === JSON.stringify(['Custom', 'Built-in']), 'custom snippets first, then built-in');
-		check(!(await p.locator('#snippetManagerList').innerHTML()).includes('<i>'), 'snippet names are escaped');
+		await post(p, { command: 'snippetsLoaded', snippets: [{ name: 'Mine <i>', sql: 'SELECT 1' }, { name: 'Zed', sql: 'SELECT 2 -- orders', folder: 'Team', description: 'of the team' }] });
+		await post(p, { command: 'snippetFoldersLoaded', folders: ['Empty', 'Team'] });
+		check(JSON.stringify((await p.names(SNIPPETS)).slice(0, 6)) === JSON.stringify(['My Code Snippets', 'Empty', 'Team', 'Zed', 'Mine <i>', 'Built-in']), 'mine by folder, then built-in: ' + (await p.names(SNIPPETS)).join(','));
+		check(!(await p.locator(SNIPPETS).innerHTML()).includes('<i>'), 'snippet names are escaped');
 		await p.fill('#snippetFilter', 'orders');
-		check((await p.locator('#snippetManagerList .sb-row-name').allTextContents()).includes('Zed'), 'snippet filter searches the SQL too');
+		check((await p.names(SNIPPETS)).includes('Zed') && !(await p.names(SNIPPETS)).includes('Mine <i>'), 'snippet filter searches the SQL too');
 		await p.fill('#snippetFilter', 'zzzz');
-		check((await p.locator('#snippetManagerList').textContent()).includes('No snippet matches'), 'empty snippet filter is explained');
+		check((await p.locator(SNIPPETS).textContent()).includes('No snippet matches'), 'empty snippet filter is explained');
 		await p.press('#snippetFilter', 'Escape');
-		await clear();
-		await p.locator('#snippetManagerList [data-snippet-name="Zed"] .sb-row-main').click();
-		check(await p.locator('#snippetFormView').isVisible() && (await p.inputValue('#snippetNameInput')) === 'Zed', 'clicking a custom snippet edits it');
+
+		await p.clear();
+		await p.row('snippet:Zed').click();
+		check(await p.locator('#snippetPreview').isVisible() && (await p.locator('#snippetPreviewSql').textContent()).includes('orders') && (await p.locator('#snippetPreviewDescription').textContent()) === 'of the team', 'a click shows the snippet');
+		check((await sent(p)).length === 0, 'and does nothing else');
+		await p.click('#insertSnippetBtn');
+		check((await p.last()).command === 'insertSnippetInQuery' && (await p.last()).snippet.sql.includes('orders'), 'Insert sends it to the query');
+		await p.clear();
+		await p.row('builtin:COUNT rows').dblclick();
+		check((await p.last()).command === 'insertSnippetInQuery', 'and so does a double click, built-in included');
+
+		await p.menu('snippet:Zed', 'Properties…');
+		check((await p.inputValue('#snippetNameInput')) === 'Zed' && (await p.inputValue('#snippetFolderInput')) === 'Team', 'the properties of a snippet');
 		await p.fill('#snippetNameInput', 'Zed2');
 		await p.click('#saveSnippetBtn');
-		check((await last()).command === 'updateSnippet' && (await last()).oldName === 'Zed' && (await last()).newName === 'Zed2', 'a rename updates the snippet');
+		let last = await p.last();
+		check(last.command === 'updateSnippet' && last.oldName === 'Zed' && last.newName === 'Zed2' && last.details.folder === 'Team' && last.details.description === 'of the team', 'a rename updates the snippet');
 		check(await p.locator('#snippetListView').isVisible(), 'saving returns to the list');
-		await p.locator('#snippetManagerList [data-snippet-name="Zed"]').hover();
-		await clear();
-		await p.locator('#snippetManagerList [data-snippet-name="Zed"] [data-snippet-action=delete]').click();
-		check((await last()).command === 'confirmDeleteSnippet' && (await last()).name === 'Zed', 'deleting asks the extension');
-		await clear();
-		await p.locator('#snippetManagerList [data-snippet-builtin="true"] .sb-row-main').first().click();
-		check(await p.locator('#snippetListView').isVisible() && (await sent(p)).length === 0, 'a built-in snippet has no default action');
-		await p.locator('#snippetManagerList [data-snippet-builtin="true"]').first().hover();
-		await p.locator('#snippetManagerList [data-snippet-builtin="true"] [data-snippet-action=duplicate]').first().click();
+		await p.menu('snippet:Zed', 'Delete');
+		check((await p.last()).command === 'confirmDeleteSnippet' && (await p.last()).name === 'Zed', 'deleting asks the extension');
+		await p.menu('folder:Team', 'Delete');
+		check((await p.last()).command === 'confirmDeleteSnippetFolder' && (await p.last()).count === 1, 'and says how many a folder holds');
+		await p.dragAndDrop('[data-key="snippet:Zed"]', '[data-key="folder:Empty"]');
+		check((await p.last()).command === 'moveSnippet' && (await p.last()).folder === 'Empty', 'a snippet is dropped on a folder');
+
+		await p.row('folder:Team').click();
+		await p.click('#newSnippetFolderBtn');
+		last = await p.last();
+		check(last.command === 'saveSnippetFolder' && last.parent === 'Team' && last.name === 'New folder', 'a new folder is made in the one selected');
+		await post(p, { command: 'snippetFoldersLoaded', folders: ['Empty', 'Team', 'Team/New folder'] });
+		await p.locator('.sb-tree-rename').fill('Docs');
+		await p.keyboard.press('Enter');
+		last = await p.last();
+		check(last.original === 'Team/New folder' && last.parent === 'Team' && last.name === 'Docs', 'and takes its name in place: ' + JSON.stringify(last));
+
+		await p.row('snippet:Zed').click();
+		await p.keyboard.press('F2');
+		await p.locator('.sb-tree-rename').fill('Mine <i>');
+		await p.clear();
+		await p.keyboard.press('Enter');
+		check((await sent(p)).length === 0 && (await p.locator('#snippetsStatus').textContent()).includes('already exists'), 'a name taken is refused');
+		await p.menu('builtin:COUNT rows', 'Duplicate…');
 		check((await p.inputValue('#snippetNameInput')).endsWith('(copy)') && (await p.inputValue('#snippetSqlInput')).length > 0, 'duplicating a built-in prefills the form');
 		await p.fill('#snippetNameInput', 'Zed');
 		await p.click('#saveSnippetBtn');
 		check((await p.locator('#snippetFormStatus').textContent()).includes('already exists'), 'a name clash is refused');
 		await p.keyboard.press('Escape');
 		check(await p.locator('#snippetListView').isVisible(), 'Escape closes the snippet form');
-		check(errors.length === 0, 'no page errors: ' + errors.join(' | '));
+		check(p.errors.length === 0, 'no page errors: ' + p.errors.join(' | '));
 
 		// -- the open tab survives a rebuild of the view
 		const state = await p.evaluate(() => window.__state);
@@ -165,61 +346,6 @@ suite('e2e: sidebar (connections, snippets) and panel basics', function () {
 		await q.goto(p.url());
 		check(await q.locator('#snippetsView').isVisible(), 'the Snippets tab comes back after a rebuild');
 		await q.close();
-		await p.close();
-		check.done();
-	});
-
-	test('sidebar: connection groups, folding and import', async () => {
-		const check = checker();
-		const p = await openPage(browser, 'sidebar.html', 'panels/SnippetSidebarProvider.js', 'dark', { width: 300, height: 700 });
-		const last = () => sent(p).then(a => a[a.length - 1]);
-		const clear = () => p.evaluate(() => { window.__sent.length = 0; });
-		const rows = () => p.locator('#connectionList .sb-row-name').allTextContents();
-		const headers = () => p.evaluate(() => [...document.querySelectorAll('#connectionList .sb-group-toggle')].map(h => `${[...h.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join('')}|${h.querySelector('.sb-group-count').textContent}`));
-		const conns = [
-			{ name: 'Local', server: 'localhost', authType: 'windows' },
-			{ name: 'ERP', server: 'erp-sql', authType: 'sql', group: 'Production' },
-			{ name: 'Paris', server: 'paris-sql', authType: 'windows', group: 'Production/Europe' },
-			{ name: 'Lyon', server: 'lyon-sql', authType: 'windows', group: 'Production/Europe' },
-			{ name: 'Test <i>', server: 'test-sql', authType: 'windows', group: 'Staging <i>' }
-		];
-		await post(p, { command: 'savedConnectionsLoaded', connections: conns, lastConnection: null, openConnections: [] });
-		check(JSON.stringify(await rows()) === JSON.stringify(['Local', 'ERP', 'Lyon', 'Paris', 'Test <i>']), 'ungrouped first, then by group: ' + (await rows()).join(','));
-		check(JSON.stringify(await headers()) === JSON.stringify(['Production|3', 'Production / Europe|2', 'Staging <i>|1']), 'one header per group with its count: ' + (await headers()).join(' ; '));
-		check(!(await p.locator('#connectionList').innerHTML()).includes('<i>Staging') && (await p.locator('#connectionList').innerHTML()).includes('Staging &lt;i&gt;'), 'group names are escaped');
-
-		await p.locator('[data-group-toggle="Production/Europe"]').click();
-		check(JSON.stringify(await rows()) === JSON.stringify(['Local', 'ERP', 'Test <i>']), 'a folded group hides its connections');
-		check((await p.getAttribute('[data-group-toggle="Production/Europe"]', 'aria-expanded')) === 'false', 'the header says it is folded');
-		check(JSON.stringify((await p.evaluate(() => window.__state)).collapsedGroups) === JSON.stringify(['Production/Europe']), 'the fold is remembered');
-		await p.locator('[data-group-toggle="Production"]').click();
-		check(JSON.stringify(await rows()) === JSON.stringify(['Local', 'Test <i>']) && (await headers()).length === 2, 'folding a group hides its subgroups too: ' + (await headers()).join(' ; '));
-		await p.locator('[data-group-toggle="Production"]').click();
-		check((await p.locator('[data-group-toggle="Production"] .sb-group-count').textContent()) === '3', 'the count of a group includes its subgroups');
-		await p.fill('#connectionFilter', 'paris');
-		check(await p.locator('[data-group-toggle="Production/Europe"]').isDisabled(), 'a header does nothing while a filter is typed');
-		check(JSON.stringify(await rows()) === JSON.stringify(['Paris']), 'a filter shows its matches even in a folded group');
-		await p.fill('#connectionFilter', 'europe');
-		check((await rows()).length === 2, 'the filter searches the group too');
-		await p.fill('#connectionFilter', '');
-		await p.locator('[data-group-toggle="Production/Europe"]').click();
-		check((await rows()).length === 5, 'unfolding shows them again');
-
-		await clear();
-		await p.click('#importConnectionsBtn');
-		check((await last()).command === 'importConnections', 'the import button asks the extension (it owns the pickers)');
-		await post(p, { command: 'connectionsImported', added: 3, overwritten: 1, failed: 0 });
-		check((await p.locator('#connectionsStatus').textContent()) === 'Connections imported: 3 added, 1 overwritten.', 'the result is told');
-		await post(p, { command: 'connectionsImported', added: 2, overwritten: 0, failed: 1 });
-		check((await p.locator('#connectionsStatus').textContent()).includes('1 failed') && (await p.getAttribute('#connectionsStatus', 'class')).includes('error'), 'a failure stays visible as an error');
-
-		await p.hover('[data-connection-name="ERP"]');
-		await p.locator('[data-connection-name="ERP"] [data-connection-action=edit]').click();
-		check((await p.inputValue('#groupInput')) === 'Production', 'the form shows the group');
-		await p.fill('#groupInput', ' Production / Asia/ ');
-		await clear();
-		await p.locator('#saveConnectionBtn').click();
-		check((await last()).connectionConfig.group === 'Production/Asia', 'the group is saved tidy: ' + (await last()).connectionConfig.group);
 		await p.close();
 		check.done();
 	});
@@ -260,21 +386,21 @@ suite('e2e: sidebar (connections, snippets) and panel basics', function () {
 		await post(p, { command: 'snippetsLoaded', snippets: [
 			{ name: 'Heading <1>', sql: '--$Section$\n$CURSOR$', createdAt: 1, abbreviation: 'LD_H1', description: 'A book heading', placeholders: [{ id: 'Section', default: 'Title' }], source: 'SQL Prompt' },
 			{ name: 'plain', sql: 'SELECT 1', createdAt: 2 }] });
-		const row = p.locator('[data-snippet-name="Heading <1>"]');
+		const row = p.locator('[data-key="snippet:Heading <1>"]');
 		check(await row.locator('.sb-badge').textContent() === 'LD_H1', 'the abbreviation is shown');
-		check((await row.locator('.sb-row-sub').textContent()).includes('A book heading'), 'with the description under the name');
+		check((await row.locator('.sb-tree-detail').textContent()).includes('A book heading'), 'with the description beside the name');
 		check(!(await p.locator('#snippetManagerList').innerHTML()).includes('<1>'), 'names are escaped');
-		check(await p.locator('[data-snippet-name="plain"] .sb-badge').count() === 0, 'a snippet without abbreviation has no badge');
+		check(await p.locator('[data-key="snippet:plain"] .sb-badge').count() === 0, 'a snippet without abbreviation has no badge');
 		await post(p, { command: 'snippetsLoaded', snippets: [{ name: 'LD_CRLF', sql: 'CHAR(13)', createdAt: 1, abbreviation: 'LD_CRLF' }] });
-		check(await p.locator('[data-snippet-name="LD_CRLF"] .sb-badge').count() === 0, 'an abbreviation equal to the name is not repeated');
+		check(await p.locator('[data-key="snippet:LD_CRLF"] .sb-badge').count() === 0, 'an abbreviation equal to the name is not repeated');
 		await post(p, { command: 'snippetsLoaded', snippets: [
 			{ name: 'Heading <1>', sql: '--$Section$\n$CURSOR$', createdAt: 1, abbreviation: 'LD_H1', description: 'A book heading', placeholders: [{ id: 'Section', default: 'Title' }], source: 'SQL Prompt' },
 			{ name: 'plain', sql: 'SELECT 1', createdAt: 2 }] });
 
 		await p.fill('#snippetFilter', 'book');
-		check(await p.locator('#snippetManagerList [data-snippet-name]:not([data-snippet-builtin=true])').count() === 1, 'the filter looks in the description');
+		check(await p.locator('#snippetManagerList [data-kind=snippet]').count() === 1, 'the filter looks in the description');
 		await p.fill('#snippetFilter', 'ld_h1');
-		check(await p.locator('#snippetManagerList [data-snippet-name]:not([data-snippet-builtin=true])').count() === 1, 'and in the abbreviation');
+		check(await p.locator('#snippetManagerList [data-kind=snippet]').count() === 1, 'and in the abbreviation');
 		await p.fill('#snippetFilter', '');
 
 		await p.evaluate(() => { window.__sent.length = 0; });
@@ -287,7 +413,8 @@ suite('e2e: sidebar (connections, snippets) and panel basics', function () {
 		check(await p.locator('#snippetsStatus.error').count() === 1, 'an import that brought nothing is an error');
 
 		// Editing keeps going through update, with the abbreviation of the form.
-		await row.locator('.sb-row-main').click();
+		await row.click({ button: 'right' });
+		await p.locator('.script-menu-item', { hasText: 'Properties' }).click();
 		check(await p.inputValue('#snippetAbbrInput') === 'LD_H1', 'the form shows the abbreviation');
 		await p.evaluate(() => { window.__sent.length = 0; });
 		await p.fill('#snippetAbbrInput', 'hh');
