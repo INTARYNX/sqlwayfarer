@@ -2,7 +2,7 @@
 
 // The join graph of a SQL text.
 const TSqlParser = require('./generated/TSqlParser');
-const { cleanTableKey, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
+const { cleanTableKey, aliasName, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
 
 /**
  * Join graph of a SQL text: which sources are joined to which, and on which
@@ -212,7 +212,7 @@ class JoinGraphVisitor {
             if (!nested || nested.length === 0) {
                 const aliasCtx = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
                 const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
-                if (aliasNode) out.add(cleanTableKey(aliasNode.getText()));
+                if (aliasNode) out.add(aliasName(aliasNode));
                 return out;
             }
         }
@@ -303,7 +303,7 @@ class JoinGraphVisitor {
         if (node.ruleIndex === TSqlParser.RULE_table_source_item) {
             const aliasCtx = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
             const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
-            if (aliasNode) return cleanTableKey(aliasNode.getText());
+            if (aliasNode) return aliasName(aliasNode);
         }
         const count = node.getChildCount();
         for (let i = 0; i < count; i++) {

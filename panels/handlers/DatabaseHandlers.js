@@ -237,7 +237,8 @@ class DatabaseHandlers {
     async handleGetColumnUsage(database, tableName) {
         try {
             const usage = await this._indexService.getColumnUsage(database, tableName);
-            this._post({ command: 'columnUsageResult', tableName, usage });
+            const partial = usage ? await this._indexService.getPartialReaders(database, tableName) : [];
+            this._post({ command: 'columnUsageResult', tableName, usage, partial });
         } catch (error) {
             console.warn('Column usage lookup failed:', error.message);
             this._post({ command: 'columnUsageResult', tableName, usage: null });

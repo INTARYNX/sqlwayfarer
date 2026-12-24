@@ -3,7 +3,7 @@
 // Column-level lineage and table-level writes of a definition.
 const TSqlParser = require('./generated/TSqlParser');
 const TSqlParserVisitor = require('./generated/TSqlParserVisitor');
-const { cleanTableKey, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
+const { cleanTableKey, aliasName, firstCtx, findFirstRule, findAllRule, DERIVED, collectStatementScope, collectDerivedSources } = require('./sqlParseHelpers');
 
 /**
  * Column-level lineage: which columns of which tables does a definition touch?
@@ -36,6 +36,7 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
         this._variableKnown = new Map();
         this._variableValues = new Map();
         this._variableRuns = [];
+        this._aliasNames = new Set(); // every alias of a FROM: names of the text, not of the database
         this._dynamicUnread = false; // a statement is built at run time, and the code does not say which
         this._calls = new Set(); // the procedures it calls
         this._maybe = 0; // > 0 while visiting code that runs only on some executions (CATCH, WHILE)
@@ -210,6 +211,8 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
             this._variableRuns.push({ expression, maybe: this._maybe > 0 || this._branch > 0 });
         } else {
             const name = ColumnLineageVisitor._calledName(ctx);
+            // EXEC @proc: which procedure it is, the code does not say.
+            if (ctx.proc_var) this._dynamicUnread = true;
             if (name) {
                 this._calls.add(name);
                 if (this._maybe === 0) this._sure.add(`exec ${name}`);
@@ -234,6 +237,10 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     // The procedures called only by code that runs on some executions.
     getConditionalCalls() {
         return [...this._calls].filter(name => !this._sure.has(`exec ${name}`)).sort();
+    }
+
+    getAliases() {
+        return [...this._aliasNames].sort();
     }
 
     // True when a statement is built from what the code does not say. After getLiterals().
@@ -403,9 +410,10 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
     _enterStatement(ctx, fn) {
         const isRoot = !this._scope;
         if (isRoot) {
-            this._scope = { aliases: new Map(), aliasScopes: [], tables: new Set(), derived: new Map(), writable: new Map(), writeTargets: [] };
+            this._scope = { functions: true, aliases: new Map(), aliasScopes: [], tables: new Set(), derived: new Map(), writable: new Map(), writeTargets: [] };
             this._ctes = new Set();
             this._collectScope(ctx, this._scope);
+            for (const alias of this._scope.aliases.keys()) this._aliasNames.add(alias);
             this._level = -1;
         }
         // The scopes are collected in the order the statements are met: the
@@ -614,7 +622,7 @@ class ColumnLineageVisitor extends TSqlParserVisitor {
                     // the columns written through it belong to the tables of
                     // the CTE body.
                     const name = target || this._clean(ddl ? ddl.getText() : '');
-                    level.aliases.set(this._clean(aliasNode.getText()), name);
+                    level.aliases.set(aliasName(aliasNode), name);
                 }
             }
 

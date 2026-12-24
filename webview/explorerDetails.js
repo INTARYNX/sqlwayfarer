@@ -311,8 +311,10 @@ class ExplorerDetailsMethods {
 
     // Fill the "Used by" cells once the index-based column lineage arrives.
     // usage: { columnNameLower: [{ object, type, write, confident }] }
-    onColumnUsageResult(tableName, usage) {
+    // partial: the objects that use the table, and whose code could not be read to the end.
+    onColumnUsageResult(tableName, usage, partial = []) {
         if (tableName !== this._currentDetailsTable) return;
+        const shown = (partial || []).slice(0, 5).join(', ') + ((partial || []).length > 5 ? '...' : '');
 
         this.elements.detailsContent.querySelectorAll('.col-usage').forEach(cell => {
             // usage === null: lookup failed (index unreadable) - unlike an
@@ -324,8 +326,10 @@ class ExplorerDetailsMethods {
             }
             const refs = usage[cell.dataset.column] || [];
             if (refs.length === 0) {
-                cell.textContent = '—';
-                cell.title = 'No indexed object references this column';
+                cell.textContent = shown ? '— ?' : '—';
+                cell.title = shown
+                    ? `No object is seen using this column, but the code of ${partial.length} that use${partial.length > 1 ? '' : 's'} the table could not be read to the end (dynamic SQL, encrypted, or syntax not understood): ${shown}`
+                    : 'No indexed object names this column. A SELECT * does not name the columns it reads.';
                 return;
             }
 
@@ -406,8 +410,10 @@ class ExplorerDetailsMethods {
                 pencil.className = 'codicon codicon-edit';
                 item.append(' ', pencil);
             }
+            if (ref.via) item.append(` via ${ref.via}`);
             if (!ref.confident) item.append(' (?)');
-            item.title = `${ref.write ? 'Writes to' : 'Reads'} this column${ref.confident ? '' : ' (ambiguous, unqualified reference)'}. Click to reveal in Explorer.`;
+            const doubt = ref.confident ? '' : ref.via ? ' (the view or the function does not name it: it may be the column of another table)' : ' (ambiguous, unqualified reference)';
+            item.title = `${ref.write ? 'Writes to' : 'Reads'} this column${ref.via ? ` through ${ref.via}` : ''}${doubt}. Click to reveal in Explorer.`;
             item.addEventListener('click', () => {
                 const obj = (appState.allObjects || []).find(o =>
                     (o.qualified_name || '').toLowerCase() === ref.object.toLowerCase());

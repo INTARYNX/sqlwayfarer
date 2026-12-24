@@ -211,7 +211,7 @@ class MessageHandler {
                 break;
 
             case 'columnUsageResult':
-                this.explorerManager.onColumnUsageResult(message.tableName, message.usage);
+                this.explorerManager.onColumnUsageResult(message.tableName, message.usage, message.partial);
                 break;
 
             case 'tableDetailsLoaded':

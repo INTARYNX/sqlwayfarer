@@ -21,22 +21,24 @@ const { stripCommentsAndStrings } = require('./QueryRiskAnalyzer');
 // or in a branch picked by UPDATE() / inserted / deleted, and the statements held by a variable
 // that is given a literal once, 13 = unresolvedRefs: the references the server could not
 // bind, told apart from the dependencies, 14 = `unreadable` for the encrypted modules, `conditionalCalls`, `dynamicUnread`, a CTE that
-// ends with its statement, and the columns written by a method: .modify(), .WRITE()).
+// ends with its statement, and the columns written by a method: .modify(), .WRITE(),
+// 15 = a procedure called without its schema is a dependency, EXEC @proc is `dynamicUnread`, an alias
+// followed by a hint and a write through a function with its arguments are read).
 // Bumping it invalidates every cached index on every user's machine, so it
 // is only for a change the next versions CANNOT read: a field that is
 // simply absent is read as empty, and does not need a new format.
-const INDEX_FORMAT_VERSION = 14;
+const INDEX_FORMAT_VERSION = 15;
 
 // The formats this version can READ. A format is added here when the entries
 // it writes stay readable by the next ones - a field that is simply absent
 // is read as empty. Throwing a cached index away forces every user to
 // rebuild it, on every database, for nothing: a format that only adds a
 // field does not need that.
-const SUPPORTED_INDEX_VERSIONS = [14, 13, 12];
+const SUPPORTED_INDEX_VERSIONS = [15, 14, 13, 12];
 
 // Before this one, the code of some modules was not read well enough: the index is still used, and
 // the next update analyzes its modules again.
-const LAST_ANALYSIS_VERSION = 14;
+const LAST_ANALYSIS_VERSION = 15;
 
 // Counts the temporary files written in this process, so that two writes
 // that run at the same time - two builds of the same database, or a build
@@ -351,18 +353,28 @@ class IndexService {
     // The object of THIS database a QUALIFIED name points at, when the
     // catalog knows it: the canonical name, or null when no object carries
     // that name.
-    // A name written without its schema ('FROM Widgets') is not resolved
-    // here: the server could not bind it, so its schema is unknown, and the
-    // only object carrying that name may live in another schema
-    // ('audit.Widgets' is not the 'Widgets' of a module that wrote 'FROM
-    // Widgets'). Such a reference stays a hole in the database until the
-    // server binds it - the repair of an older index thinks the same.
-    static _catalogName(catalog, name) {
+    // A name written without its schema ('EXEC Archive', which the server
+    // never binds) is looked for where the server looks when it runs: in the
+    // schema of the module, then in dbo. An object of another schema that
+    // carries that name is not it ('audit.Widgets' is not the 'Widgets' of a
+    // module that wrote 'FROM Widgets'): such a reference stays a hole.
+    static _catalogName(catalog, name, schema = null) {
         if (!catalog || !name) return null;
+        for (const candidate of IndexService._possibleNames(name, schema)) {
+            const known = catalog.byQualifiedName.get(candidate);
+            if (known) return known;
+        }
+        return null;
+    }
+
+    // The qualified names a reference to this database can mean, in the order of the server.
+    static _possibleNames(name, schema) {
         const clean = String(name).replace(/[\[\]]/g, '').toLowerCase();
-        if (!clean) return null;
-        if (!clean.includes('.')) return null;
-        return catalog.byQualifiedName.get(clean) || null;
+        if (!clean) return [];
+        // 'MyDb..Orders' leaves the schema out too, and comes as '.Orders'.
+        const bare = clean.startsWith('.') ? clean.slice(1) : clean;
+        if (bare.includes('.')) return [bare];
+        return [...new Set([String(schema || 'dbo').toLowerCase(), 'dbo'])].map(where => `${where}.${bare}`);
     }
 
     _entryChecksum(obj) {
@@ -703,6 +715,7 @@ class IndexService {
         // The objects that exist now: a reference the server could not bind
         // may have become bindable since the last build.
         const exists = this._liveNameLookup(liveObjects);
+        const cachedNames = new Set(Object.keys(cachedIndex.objects).map(key => key.toLowerCase()));
         const outdated = IndexService._analyzedBefore(cachedIndex);
 
         for (const obj of liveObjects) {
@@ -720,8 +733,11 @@ class IndexService {
             // The same goes for a reference the server could not bind to an
             // object of THIS database: the missing table may have been
             // created since, and the module itself did not change at all.
+            //
+            // And for a dependency that was dropped or renamed since: the module
+            // is broken now, and only a new analysis says so.
             if (cached && cached.checksum === checksum && !cached.dependenciesIncomplete && !outdated(cached)
-                && !this._hasResolvableRef(cached, exists)) {
+                && !this._hasResolvableRef(cached, exists) && !this._hasLostRef(cached, cachedNames, exists)) {
                 objects[key] = cached;
             } else if (confirmed.has(key) && !outdated(cached)) {
                 // The date moved, the text did not: nothing to analyze again.
@@ -821,15 +837,21 @@ class IndexService {
     // references of the module are known and its text did not change - but
     // the table it was missing may have been created since.
     //
-    // Only a reference NAMED with its schema counts: without one, the
-    // server did not say which schema the object was in, and the object may
-    // have been there all along.
+    // A name without a schema is looked for like in _catalogName.
     _hasResolvableRef(entry, exists) {
         for (const ref of entry?.unresolvedRefs || []) {
-            if (!ref.local || !ref.name || !ref.name.includes('.')) continue;
-            if (exists(ref.name)) return true;
+            if (!ref.local || !ref.name) continue;
+            if (IndexService._possibleNames(ref.name, entry.schema).some(exists)) return true;
         }
         return false;
+    }
+
+    // Whether an entry depends on an object the index knew, and that is no longer in the database.
+    _hasLostRef(entry, cachedNames, exists) {
+        return (entry?.dependencies || []).some(name => {
+            const key = String(name).replace(/[\[\]]/g, '').toLowerCase();
+            return cachedNames.has(key) && !exists(key);
+        });
     }
 
     // The lookup that says whether an object of the database exists under a
@@ -1122,7 +1144,8 @@ class IndexService {
                         -- compiled before the object existed, or the object is
                         -- really gone). It says nothing by itself about the
                         -- object being missing - see _analyzeOneObject.
-                        CASE WHEN referenced_id IS NULL THEN 1 ELSE 0 END AS is_unresolved
+                        CASE WHEN referenced_id IS NULL THEN 1 ELSE 0 END AS is_unresolved,
+                        is_caller_dependent
                     FROM sys.dm_sql_referenced_entities(@objectName, N'OBJECT')
                     WHERE referenced_entity_name IS NOT NULL
                       AND referenced_entity_name != '' AND referenced_minor_id = 0
@@ -1254,13 +1277,18 @@ class IndexService {
                     // that name - never merely because the server could not
                     // bind it.
                     if (IndexService._isPseudoTable(row)) continue;
-                    const name = this._dependencyName(row, catalog) || IndexService._unresolvedName(row);
-                    if (!name) continue;
+                    // UPDATE c SET ... FROM #Work c: the server reports the alias as an object.
+                    // A procedure called without its schema depends on the caller, an alias does not.
+                    if (!row.dependency_schema && !row.is_caller_dependent && row.dependency_entity
+                        && (analysis?.aliases || []).includes(row.dependency_entity.toLowerCase())) continue;
                     const local = IndexService._isSameDatabase(row.dependency_database, database);
+                    const written = this._dependencyName(row, catalog) || IndexService._unresolvedName(row);
+                    if (!written) continue;
+                    const name = local ? IndexService._localName(written, database).replace(/^\./, '') : written;
                     if (local) {
                         // The object exists: the reference is real, the
                         // server just could not bind it. It is a dependency.
-                        const known = IndexService._catalogName(catalog, name);
+                        const known = IndexService._catalogName(catalog, name, obj.schema_name);
                         if (known) {
                             dependencies.push({
                                 object_name: qualifiedName,
@@ -1324,38 +1352,81 @@ class IndexService {
     async getColumnUsage(database, tableName) {
         const index = await this.peekIndex(database);
         if (!index) return null; // not built: unavailable, which is not "no references"
-        const clean = this._removeBrackets(tableName).toLowerCase();
-        const target = IndexService._localName(clean, database);
-        const bare = target.split('.').pop();
-
+        const target = IndexService._localName(this._removeBrackets(tableName).toLowerCase(), database);
         const synonyms = await synonymsOrNone(this._connectionManager, database);
         const usage = {};
         // The triggers of the database (ON DATABASE) are not objects of a schema, nor of the index.
         const ddlTriggers = (await readDdlTriggers(this._connectionManager, database)).map(trigger => ({ ...trigger.entry, ddl: true }));
-        for (const obj of [...Object.values(index.objects || {}), ...ddlTriggers]) {
-            if (!obj.columnRefs) continue;
-            for (const [refTable, cols] of Object.entries(obj.columnRefs)) {
+        const objects = [...Object.values(index.objects || {}), ...ddlTriggers];
+        // The columns an object uses of a table, a view or a function.
+        const columnsOf = (obj, wanted) => {
+            const found = [];
+            for (const [refTable, cols] of Object.entries(obj.columnRefs || {})) {
                 // Qualified refs must match exactly; bare refs (implicit schema
                 // in the source SQL) match on the last segment, same tradeoff
                 // as the operations lookup in DependencyService. A ref that
                 // names its database ('MyDb.dbo.Orders') is the local table.
                 const written = IndexService._localName(String(refTable).toLowerCase(), database);
                 const ref = (synonyms.get(written) || written).toLowerCase();
-                const matches = ref === target || (!ref.includes('.') && ref === bare);
-                if (!matches) continue;
-                for (const [column, info] of Object.entries(cols)) {
+                if (ref === wanted || (!ref.includes('.') && ref === wanted.split('.').pop())) found.push(...Object.entries(cols));
+            }
+            return found;
+        };
+        // The table, then the views and the inline functions that show it: who names their column uses the one behind.
+        const sources = [{ name: target, via: null, takes: () => ({ confident: true }) }];
+        const seen = new Set([target]);
+        for (const { name, via, takes } of sources) {
+            for (const obj of objects) {
+                const used = columnsOf(obj, name);
+                const self = String(obj.qualifiedName).toLowerCase();
+                for (const [column, info] of used) {
+                    const taken = takes(column);
+                    if (!taken) continue;
                     if (!usage[column]) usage[column] = [];
+                    const known = via && usage[column].find(use => use.object === obj.qualifiedName);
+                    if (known) { known.write = known.write || !!info.write; continue; }
                     usage[column].push({
                         object: obj.qualifiedName,
                         type: obj.type,
                         write: !!info.write,
-                        confident: !!info.confident,
+                        confident: !!info.confident && taken.confident,
+                        ...(via ? { via } : {}),
                         ...(obj.ddl ? { ddl: true } : {})
                     });
                 }
+                if (!['V', 'IF'].includes(obj.type) || seen.has(self)) continue;
+                if (used.length === 0 && !(obj.dependencies || []).some(dep => IndexService._localName(String(dep).toLowerCase(), database) === name)) continue;
+                seen.add(self);
+                const own = new Set(used.map(([column]) => column));
+                const others = new Set(Object.values(obj.columnRefs || {}).flatMap(cols => Object.keys(cols)));
+                // It reads this one only: what it shows comes from there.
+                const alone = new Set((obj.dependencies || []).map(dep => String(dep).toLowerCase())).size === 1;
+                // A column its code names for another table is that one's. One it does not name can
+                // come from a SELECT *: possible, not sure.
+                sources.push({
+                    name: self, via: obj.qualifiedName,
+                    takes: column => {
+                        if (!takes(column)) return null;
+                        if (own.has(column)) return { confident: takes(column).confident };
+                        return others.has(column) ? null : { confident: alone && takes(column).confident };
+                    }
+                });
             }
         }
         return usage;
+    }
+
+    // The objects that use a table and whose code the index could not read to the end: a column
+    // nobody names may still be used there.
+    async getPartialReaders(database, tableName) {
+        const index = await this.peekIndex(database);
+        if (!index) return [];
+        const target = IndexService._localName(this._removeBrackets(tableName).toLowerCase(), database);
+        const uses = name => IndexService._localName(String(name).toLowerCase(), database) === target;
+        return Object.values(index.objects || {})
+            .filter(obj => obj.type !== 'U' && (obj.unreadable || obj.dynamicUnread || (obj.parseErrors || []).length > 0))
+            .filter(obj => [...(obj.dependencies || []), ...(obj.possibleRefs || [])].some(uses))
+            .map(obj => obj.qualifiedName).sort();
     }
 
     // Scan raw module text for qualified (schema.name) mentions of known objects
@@ -1577,12 +1648,13 @@ class IndexService {
                     continue;
                 }
                 // The target exists in this database: the reference is real.
-                if (ref.local && known.has(clean)) {
+                const target = ref.local ? IndexService._possibleNames(clean, obj.schema).find(candidate => known.has(candidate)) : null;
+                if (target) {
                     repaired = true;
-                    const canonical = known.get(clean);
+                    const canonical = known.get(target);
                     // It is a dependency of the object, after all.
                     const deps = Array.isArray(obj.dependencies) ? obj.dependencies : [];
-                    if (!deps.some(dep => String(dep).replace(/[\[\]]/g, '').toLowerCase() === clean)) {
+                    if (!deps.some(dep => String(dep).replace(/[\[\]]/g, '').toLowerCase() === target)) {
                         deps.push(canonical);
                         obj.dependencies = deps;
                     }

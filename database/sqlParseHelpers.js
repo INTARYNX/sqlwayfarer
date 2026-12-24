@@ -96,6 +96,13 @@ function findFirstRule(node, ruleIndex) {
     return null;
 }
 
+// The name an alias gives: 'FROM Orders o (NOLOCK)' is the alias o, and the grammar puts the hint
+// that follows in the same rule.
+function aliasName(aliasNode) {
+    const id = firstCtx(aliasNode.id ? aliasNode.id() : null);
+    return cleanTableKey((id || aliasNode).getText());
+}
+
 // Every node of a given rule under a subtree, in document order.
 function findAllRule(node, ruleIndex, out = []) {
     if (!node || node.symbol !== undefined) return out;
@@ -123,9 +130,10 @@ function collectAliasesFromItem(item, out) {
     }
     const fon = firstCtx(item.full_object_name ? item.full_object_name() : null);
     const aliasCtx = firstCtx(item.as_table_alias ? item.as_table_alias() : null);
-    if (!fon || !aliasCtx) return;
+    const called = fon ? null : userFunction(item);
+    if ((!fon && !called) || !aliasCtx) return;
     const aliasNode = findFirstRule(aliasCtx, TSqlParser.RULE_table_alias);
-    if (aliasNode) out.set(cleanTableKey(aliasNode.getText()), extractFromFullObjectName(fon));
+    if (aliasNode) out.set(aliasName(aliasNode), called || extractFromFullObjectName(fon));
 }
 
 // Sentinel for aliases that point at a derived table (subquery) instead of a
@@ -160,6 +168,15 @@ function collectStatementScope(node, scope, ctes) {
     collectScope(node, scope, ctes, levels, null);
 }
 
+// FROM dbo.fn_Orders(1) o: the function of the database a source calls, or null. Not a method of an
+// xml column (o.Lines.nodes(...)), nor a function of the server.
+function userFunction(item) {
+    const call = firstCtx(item.function_call ? item.function_call() : null);
+    const called = call && firstCtx(call.func_proc_name_server_database_schema ? call.func_proc_name_server_database_schema() : null);
+    const name = called ? cleanTableKey(called.getText()) : '';
+    return name.includes('.') && !/^sys\./.test(name) && !/\.nodes$/.test(name) ? name : null;
+}
+
 function collectScope(node, scope, ctes, levels, level) {
     if (!node || node.symbol !== undefined) return;
 
@@ -177,12 +194,14 @@ function collectScope(node, scope, ctes, levels, level) {
         if (isLeaf) {
             const fon = firstCtx(node.full_object_name ? node.full_object_name() : null);
             const aliasCtx = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
-            const table = fon ? cleanTableKey(fon.getText()) : DERIVED;
-            if (fon) scope.tables.add(table);
+            // The join graph draws tables; the lineage also follows the functions that return one.
+            const called = !fon && scope.functions ? userFunction(node) : null;
+            const table = fon ? cleanTableKey(fon.getText()) : called || DERIVED;
+            if (table !== DERIVED) scope.tables.add(table);
             if (aliasCtx) {
                 const aliasNode = findFirstRule(aliasCtx, TSqlParser.RULE_table_alias);
                 if (aliasNode) {
-                    const alias = cleanTableKey(aliasNode.getText());
+                    const alias = aliasName(aliasNode);
                     scope.aliases.set(alias, table);
                     if (current) current.aliases.set(alias, table);
                 }
@@ -193,8 +212,8 @@ function collectScope(node, scope, ctes, levels, level) {
             const own = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
             const aliasNode = own && findFirstRule(own, TSqlParser.RULE_table_alias);
             if (aliasNode) {
-                scope.aliases.set(cleanTableKey(aliasNode.getText()), DERIVED);
-                if (current) current.aliases.set(cleanTableKey(aliasNode.getText()), DERIVED);
+                scope.aliases.set(aliasName(aliasNode), DERIVED);
+                if (current) current.aliases.set(aliasName(aliasNode), DERIVED);
             }
         }
     } else if (node.ruleIndex === TSqlParser.RULE_common_table_expression) {
@@ -231,7 +250,7 @@ function writableTables(select, scope, ctes) {
         const fon = firstCtx(item.full_object_name ? item.full_object_name() : null);
         const aliasCtx = firstCtx(item.as_table_alias ? item.as_table_alias() : null);
         const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
-        const alias = aliasNode ? cleanTableKey(aliasNode.getText()) : null;
+        const alias = aliasNode ? aliasName(aliasNode) : null;
         const table = fon ? cleanTableKey(fon.getText()) : null;
         // A CTE of the statement, or a derived table: what can be written behind it.
         const inner = firstCtx(item.derived_table ? item.derived_table() : null) || firstCtx(item.subquery ? item.subquery() : null);
@@ -264,7 +283,7 @@ function collectDerivedSources(node, scope, ctes) {
         if (!nested || nested.length === 0) {
             const aliasCtx = firstCtx(node.as_table_alias ? node.as_table_alias() : null);
             const aliasNode = aliasCtx ? findFirstRule(aliasCtx, TSqlParser.RULE_table_alias) : null;
-            const alias = aliasNode ? cleanTableKey(aliasNode.getText()) : null;
+            const alias = aliasNode ? aliasName(aliasNode) : null;
             const inner = firstCtx(node.derived_table ? node.derived_table() : null)
                 || firstCtx(node.subquery ? node.subquery() : null);
             // UPDATE f ... FROM dbo.fn(1) f: a write through an inline function.
@@ -299,6 +318,7 @@ module.exports = {
     extractFromFullObjectName,
     extractFromDdlObject,
     cleanTableKey,
+    aliasName,
     firstCtx,
     findFirstRule,
     findAllRule,

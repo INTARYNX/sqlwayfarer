@@ -20,6 +20,7 @@ const ColumnLineageVisitor = require('./ColumnLineageVisitor');
 const JoinGraphVisitor = require('./JoinGraphVisitor');
 const RiskVisitor = require('./RiskVisitor');
 const { readableGraph } = require('./graphSyntax');
+const { readableTargets } = require('./functionTarget');
 
 // How many levels of EXEC('EXEC(...)') are followed.
 const MAX_LITERAL_DEPTH = 2;
@@ -95,7 +96,7 @@ class BabelfishSqlParser {
     }
 
     _parseOnce(sqlDefinition, collectErrors, fast) {
-        const chars = new antlr4.InputStream(readableGraph(sqlDefinition));
+        const chars = new antlr4.InputStream(readableTargets(readableGraph(sqlDefinition)));
         const lexer = new TSqlLexer(chars);
         const tokens = new antlr4.CommonTokenStream(lexer);
         const parser = new TSqlParser(tokens);
@@ -200,6 +201,7 @@ class BabelfishSqlParser {
                 conditionalWrites: visitor.getConditionalWrites(),
                 conditionalCalls: visitor.getConditionalCalls(),
                 dynamicUnread: visitor.hasUnreadDynamic(),
+                aliases: visitor.getAliases(),
                 ops,
                 errors: errors || []
             };
