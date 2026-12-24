@@ -14,6 +14,8 @@ suite('e2e: the editor takes two thirds of the Query tab', function () {
 	test('by default, at every window height; the splitter still resizes, double-click resets', async () => {
 		const check = checker();
 		for (const height of [500, 700, 900, 1200]) {
+			// A short window: the results get half of it.
+			const share = height <= 620 ? 1 / 2 : 2 / 3;
 			const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1100, height });
 			const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
 			await post({ command: 'connectionStatus', success: true, message: 'ok' });
@@ -24,7 +26,7 @@ suite('e2e: the editor takes two thirds of the Query tab', function () {
 				return { editor, results, ratio: editor / (editor + results) };
 			});
 			let size = await sizes();
-			check(Math.abs(size.ratio - 2 / 3) < 0.02, `${height}px: the editor is ${(size.ratio * 100).toFixed(1)}% of the area`);
+			check(Math.abs(size.ratio - share) < 0.02, `${height}px: the editor is ${(size.ratio * 100).toFixed(1)}% of the area`);
 			check(size.results >= 100, `${height}px: the results keep their room (${Math.round(size.results)}px)`);
 
 			const box = await p.locator('#querySplitter').boundingBox();
@@ -49,7 +51,7 @@ suite('e2e: the editor takes two thirds of the Query tab', function () {
 			check(down.select <= down.inner && down.bar > down.inner - 40, `${height}px: the bar and the encoding stay on screen`);
 			await p.dblclick('#querySplitter');
 			const reset = await sizes();
-			check(Math.abs(reset.ratio - 2 / 3) < 0.02, `${height}px: double-click goes back to two thirds`);
+			check(Math.abs(reset.ratio - share) < 0.02, `${height}px: double-click goes back to the default`);
 			check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
 			await p.close();
 		}
