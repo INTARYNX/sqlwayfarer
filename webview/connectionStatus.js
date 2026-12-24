@@ -24,7 +24,7 @@ class ConnectionStatus {
         this.banner = document.getElementById('connectionBanner');
         this.bannerText = document.getElementById('connectionBannerText');
         this.bannerBtn = document.getElementById('connectionBannerBtn');
-        this.bannerBtn.addEventListener('click', () => this.reconnect());
+        this.bannerBtn.addEventListener('click', () => (this.dismissable ? this.hideBanner() : this.reconnect()));
         // True once the tab was connected: from then on a failed connection is
         // reported in the banner, the app stays where it is.
         this.connectedOnce = false;
@@ -72,7 +72,8 @@ class ConnectionStatus {
         this.showBanner(message || 'The connection to the server was lost.', 'Reconnect');
     }
 
-    showBanner(text, buttonLabel) {
+    showBanner(text, buttonLabel, dismissable = false) {
+        this.dismissable = dismissable;
         this.bannerText.textContent = text;
         this.bannerBtn.textContent = buttonLabel;
         this.bannerBtn.disabled = false;
@@ -81,6 +82,11 @@ class ConnectionStatus {
 
     hideBanner() {
         this.banner.hidden = true;
+    }
+
+    // An error that is not one of the connection is over once a list is read again.
+    clearError() {
+        if (this.dismissable) this.hideBanner();
     }
 
     reconnect() {
@@ -108,6 +114,7 @@ class ConnectionStatus {
             this.detail.textContent = message;
             return;
         }
-        this.showBanner(message, 'Retry');
+        // The connection is there: opening it again would not help, and would lose its transactions.
+        this.showBanner(message, 'Dismiss', true);
     }
 }

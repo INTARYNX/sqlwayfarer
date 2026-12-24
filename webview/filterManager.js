@@ -132,6 +132,7 @@ class FilterManager {
         });
 
         document.querySelectorAll('[data-type-count]').forEach(el => { el.textContent = String(counts[el.dataset.typeCount] || 0); });
+        window.explorerManager.setSearching(!!searchTerm);
         this.updateObjectDisplay();
     }
 

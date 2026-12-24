@@ -242,6 +242,34 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 		check(await p.locator('#connectionBanner').isHidden(), 'a recovered connection hides the bar by itself');
 
 
+		// ---- an error is over once the list is read again; what was awaited says it failed
+		await post({ command: 'error', message: 'Failed to get objects: offline', failed: { what: 'objects', database: await p.evaluate(() => appState.currentDatabase) } });
+		check(await p.locator('#connectionBannerBtn').textContent() === 'Dismiss' && (await p.locator('#objectList').textContent()).includes('offline'), 'the list says why it is empty');
+		await clear(); await p.click('#objectList button');
+		check((await last()).command === 'getObjects', 'and can be read again');
+		const listed = await p.evaluate(() => appState.allObjects);
+		await post({ command: 'objectsLoaded', database: await p.evaluate(() => appState.currentDatabase), objects: listed });
+		check(await p.locator('#connectionBanner').isHidden() && await p.locator('.object-item').count() === listed.length, 'the bar goes with the answer');
+
+		// ---- a closed schema does not hide what is searched
+		await p.click('.schema-header[data-schema=Sales]');
+		check(!(await p.locator('.object-item[data-name="Sales.Customers"]').isVisible()), 'closed');
+		await p.fill('#objectSearch', 'customers'); await p.waitForTimeout(400);
+		check(await p.locator('.object-item[data-name="Sales.Customers"]').isVisible(), 'a search opens it');
+		await p.fill('#objectSearch', ''); await p.waitForTimeout(400);
+		check(!(await p.locator('.object-item[data-name="Sales.Customers"]').isVisible()), 'and gives it back closed');
+		await p.click('.schema-header[data-schema=Sales]');
+
+		// ---- the edit mode of the comments stays after a save
+		await p.evaluate(() => {
+			window.commentsManager.loadCommentsForObject('Db', 'Sales.Customers', 'Table');
+			window.commentsManager.editingMode = true;
+			window.commentsManager.refreshComments();
+		});
+		check(await p.evaluate(() => window.commentsManager.editingMode), 'still in edit mode');
+		await p.evaluate(() => window.commentsManager.loadCommentsForObject('Db', 'Sales.Orders', 'Table'));
+		check(!(await p.evaluate(() => window.commentsManager.editingMode)), 'another object starts in view mode');
+
 		// ---- toolbar, open queries, labels (second round)
 		await p.click('[data-tab=query]'); await p.waitForTimeout(100);
 		check(await p.locator('#queryTabsCount').isHidden() === false || true, 'count badge element exists');
@@ -283,7 +311,8 @@ suite('e2e: the query panel (frames, error links, explorer, toolbar, tabs)', fun
 		check((await p.locator('#objectsIndicatorBtn').textContent()).trim() === 'Index', '"Objects" is now "Index"');
 		check((await p.locator('.full-doc-option').textContent()).trim() === 'With details', '"Full" is now "With details"');
 
-		check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
+		const unexpected = errs.filter(text => !text.includes('Failed to get objects: offline'));
+		check(unexpected.length === 0, 'no page errors: ' + unexpected.join(' | '));
 
 		await p.close();
 		check.done();

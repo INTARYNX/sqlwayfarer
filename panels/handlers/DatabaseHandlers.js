@@ -59,7 +59,7 @@ class DatabaseHandlers {
             }
         } catch (error) {
             console.error('Error getting objects:', error);
-            this._post({ command: 'error', message: `Failed to get objects: ${error.message}` });
+            this._post({ command: 'error', message: `Failed to get objects: ${error.message}`, failed: { what: 'objects', database } });
         }
     }
 
@@ -150,7 +150,7 @@ class DatabaseHandlers {
                 stats
             });
         } catch (error) {
-            this._post({ command: 'error', message: `Failed to get table details: ${error.message}` });
+            this._post({ command: 'error', message: `Failed to get table details: ${error.message}`, failed: { what: 'details', database, name: tableName } });
         }
     }
 
@@ -167,7 +167,7 @@ class DatabaseHandlers {
             ]);
             this._post({ command: 'objectDetailsLoaded', database, objectName, objectType, objectInfo, dependencies, definition });
         } catch (error) {
-            this._post({ command: 'error', message: `Failed to get object details: ${error.message}` });
+            this._post({ command: 'error', message: `Failed to get object details: ${error.message}`, failed: { what: 'details', database, name: objectName } });
         }
     }
 
@@ -179,7 +179,7 @@ class DatabaseHandlers {
         try {
             const objectInfo = await this._databaseService.getObjectInfo(database, objectName);
             if (!objectInfo) {
-                this._post({ command: 'error', message: `Object not found: ${database}.${objectName}` });
+                this._post({ command: 'error', message: `Object not found: ${database}.${objectName}`, failed: { what: 'details', database, name: objectName } });
                 return;
             }
             if (objectInfo.object_type === 'Table') {
@@ -188,7 +188,7 @@ class DatabaseHandlers {
                 await this.handleGetObjectDetails(database, objectName, objectInfo.object_type);
             }
         } catch (error) {
-            this._post({ command: 'error', message: `Failed to get object details: ${error.message}` });
+            this._post({ command: 'error', message: `Failed to get object details: ${error.message}`, failed: { what: 'details', database, name: objectName } });
         }
     }
 

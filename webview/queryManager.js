@@ -291,7 +291,7 @@ class QueryManager {
         if (obj && window.explorerManager) {
             window.explorerManager.revealObject(obj);
         } else {
-            this.setStatus(`No object named '${clean}' in this database.`, 'error');
+            this.setStatus(`No table, view, procedure or function named '${clean}' in this database. (The triggers are in the Instance panel, under their table.)`, 'error');
         }
     }
 

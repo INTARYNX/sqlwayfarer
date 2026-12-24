@@ -175,10 +175,33 @@ class ExplorerManager {
 
     _awaitStructure(name) {
         const loading = `Loading ${name}…`;
+        this._awaited = name;
         this._blankDetails(loading);
         this._structureTimer = setTimeout(() => {
             this.elements.detailsContent.innerHTML = `<p class="placeholder-text">${this.escapeHtml(loading)}</p>`;
         }, 150);
+    }
+
+    // What was being read could not be: said where it was awaited, not left "Loading".
+    onReadFailed({ what, database, name }, message) {
+        const text = document.createElement('p');
+        text.className = 'placeholder-text';
+        text.textContent = message;
+        if (what === 'objects') {
+            if (database !== appState.currentDatabase) return;
+            const retry = document.createElement('button');
+            retry.type = 'button';
+            retry.textContent = 'Try again';
+            retry.addEventListener('click', () => {
+                this.elements.objectList.innerHTML = '<p class="placeholder-text">Loading objects...</p>';
+                vscode.postMessage({ command: 'getObjects', database });
+            });
+            this.elements.objectList.replaceChildren(text, retry);
+        } else if (this._awaited === name || this._awaited === `${database}.${name}`) {
+            this._blankDetails('');
+            clearTimeout(this._structureTimer);
+            this.elements.detailsContent.replaceChildren(text);
+        }
     }
 
     renderObjectTabs() {

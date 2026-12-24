@@ -278,7 +278,7 @@ class ExplorerObjectListMethods {
         `;
             schemaHeader.tabIndex = -1;
             schemaHeader.setAttribute('role', 'treeitem');
-            schemaHeader.setAttribute('aria-expanded', String(!this._collapsedSchemas.has(schema)));
+            schemaHeader.setAttribute('aria-expanded', String(!this._closedSchemas().has(schema)));
             schemaHeader.addEventListener('click', () => this._toggleSchemaCollapse(schema));
             this.elements.objectList.appendChild(schemaHeader);
 
@@ -356,24 +356,38 @@ class ExplorerObjectListMethods {
         this._applySchemaCollapseState();
     }
 
+    // While a search is typed, every schema with a match is open: what was closed before is kept apart,
+    // and is back once the search is emptied.
+    setSearching(searching) {
+        if (searching === !!this._searchCollapsed) return;
+        this._searchCollapsed = searching ? new Set() : null;
+        this._applySchemaCollapseState();
+    }
+
+    _closedSchemas() {
+        return this._searchCollapsed || this._collapsedSchemas;
+    }
+
     _toggleSchemaCollapse(schema) {
-        if (this._collapsedSchemas.has(schema)) {
-            this._collapsedSchemas.delete(schema);
+        const closed = this._closedSchemas();
+        if (closed.has(schema)) {
+            closed.delete(schema);
         } else {
-            this._collapsedSchemas.add(schema);
+            closed.add(schema);
         }
         this._applySchemaCollapseState();
     }
 
     _applySchemaCollapseState() {
+        const closed = this._closedSchemas();
         this.elements.objectList.querySelectorAll('.schema-header').forEach(header => {
-            header.classList.toggle('collapsed', this._collapsedSchemas.has(header.dataset.schema));
-            header.setAttribute('aria-expanded', String(!this._collapsedSchemas.has(header.dataset.schema)));
+            header.classList.toggle('collapsed', closed.has(header.dataset.schema));
+            header.setAttribute('aria-expanded', String(!closed.has(header.dataset.schema)));
         });
         // A separate class from .hidden (used by the search/type filter) so the
         // two stay independent - an item is visible only when neither hides it.
         this.elements.objectList.querySelectorAll('.object-item').forEach(item => {
-            item.classList.toggle('schema-collapsed', this._collapsedSchemas.has(item.dataset.schema));
+            item.classList.toggle('schema-collapsed', closed.has(item.dataset.schema));
         });
     }
 

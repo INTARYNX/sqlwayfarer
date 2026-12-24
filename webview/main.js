@@ -112,6 +112,7 @@ class MessageHandler {
                 break;
 
             case 'objectsLoaded':
+                this.connectionStatus.clearError();
                 this.explorerManager.onObjectsLoaded(message.objects, message.database);
                 break;
 
@@ -372,6 +373,7 @@ class MessageHandler {
 
             case 'error':
                 this.handleError(message.message);
+                if (message.failed) this.explorerManager.onReadFailed(message.failed, message.message);
                 break;
 
             case 'indexingStarted':
