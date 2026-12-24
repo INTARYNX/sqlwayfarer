@@ -1324,6 +1324,9 @@ class SqlAutocomplete {
         for (const def of a.temps.values()) {
             items.push({ label: def.name, insert: def.name, kind: 'temp', detail: def.name.startsWith('@') ? 'table variable' : 'temp table', priority: 0, match: def.name, usageKey: `tmp|${def.name.toLowerCase()}` });
         }
+        if (a.triggerTable) {
+            for (const name of ['inserted', 'deleted']) items.push({ label: name, insert: name, kind: 'temp', detail: `rows of ${a.triggerTable.join('.')}`, priority: 0, match: name, usageKey: `tmp|${name}` });
+        }
         for (const schema of schemas.values()) {
             items.push({ label: schema, parts: [schema], suffix: '.', retrigger: true, kind: 'schema', detail: 'Schema', priority: 3, match: schema });
         }

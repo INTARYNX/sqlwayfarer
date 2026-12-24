@@ -150,4 +150,13 @@ module.exports = [
 	['multi-line statement', 'SELECT e.Name,\n       d.|\nFROM dbo.Employees e\nJOIN dbo.Depts d ON d.DeptID = e.DeptID', ['DeptName']],
 	['tabs and extra spaces', 'SELECT\t e.|\tFROM   dbo.Employees   e', ['Name']],
 	['upper case keywords', 'SELECT E.| FROM DBO.EMPLOYEES E', ['Name']],
+	['subquery in the argument of a function', 'SELECT ISNULL((SELECT MAX(p.|) FROM dbo.Employees p), 0) FROM dbo.Depts d', ['Name', 'Salary']],
+	['subquery in two parentheses, and the outer alias', 'SELECT ((SELECT MAX(p.ID) FROM dbo.Employees p WHERE p.DeptID = d.|)) FROM dbo.Depts d', ['DeptID', 'DeptName']],
+	['subquery deep in calls', 'SELECT ROUND(ISNULL((SELECT SUM(p.|) FROM dbo.Employees p), 0) * 2, 2)', ['Salary']],
+	['subquery in the arguments of a function of FROM', 'SELECT * FROM dbo.fnInline((SELECT MAX(p.|) FROM dbo.Employees p)) f', ['ID']],
+	['trigger: alias of inserted', 'CREATE TRIGGER dbo.tr ON dbo.Employees AFTER UPDATE AS\nBEGIN\n  SELECT i.| FROM inserted i JOIN deleted d ON d.ID = i.ID\nEND', ['ID', 'Salary']],
+	['trigger: deleted without an alias', 'CREATE OR ALTER TRIGGER tr ON Employees FOR DELETE AS SELECT deleted.| FROM deleted', ['ID', 'Name']],
+	['trigger: in a subquery, after other statements', 'ALTER TRIGGER [dbo].[tr] ON [dbo].[Employees] AFTER INSERT AS\nSET NOCOUNT ON;\nUPDATE d SET DeptName = 1 FROM dbo.Depts d WHERE EXISTS (SELECT 1 FROM inserted x WHERE x.|)', ['DeptID'], ['DeptName']],
+	['trigger: inserted is offered as a table', 'CREATE TRIGGER tr ON dbo.Employees AFTER INSERT AS SELECT * FROM |', ['inserted', 'deleted', 'Employees']],
+	['inserted outside a trigger is not a table', 'SELECT * FROM |', ['Employees'], ['inserted']],
 ];

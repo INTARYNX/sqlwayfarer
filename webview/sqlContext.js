@@ -238,6 +238,18 @@ class SqlContext {
             const clauseOf = b => (b.marks.length ? b.marks[b.marks.length - 1].clause : 'start');
             const mark = (k, clause) => block.marks.push({ idx: k, clause });
 
+            // The subqueries inside a plain group: ISNULL((SELECT ...), 0), ((SELECT ...)), IN lists...
+            const readNested = (open, close) => {
+                for (let j = open + 1; j < close; j++) {
+                    if (!SqlContext._isPunct(tokens[j], '(') || !isSubStart(j + 1)) continue;
+                    const c = closeOf(j);
+                    const child = newScope(scope, j + 1, c, j, block, true);
+                    walk(child);
+                    scope.children.push(child);
+                    j = c;
+                }
+            };
+
             const readSource = (k, role) => {
                 const t = tokens[k];
                 let src = null;
@@ -268,6 +280,7 @@ class SqlContext {
                         if (!(first && first.t === 'w' && SqlContext.TABLE_HINTS.has(first.lc))) src.kind = 'function';
                         // The arguments / hints are a group of their own: suggestions work inside them.
                         scope.groups.push({ open: k, close: c, block });
+                        readNested(k, c);
                         k = c < to ? c + 1 : to;
                     } else if (parts[0].startsWith('#')) src.kind = 'temp';
                     else if (parts[0].startsWith('@')) src.kind = 'variable';
@@ -350,6 +363,7 @@ class SqlContext {
                             scope.children.push(child);
                         } else {
                             scope.groups.push({ open: k, close: c, block });
+                            readNested(k, c);
                         }
                         k = c < to ? c + 1 : to;
                         continue;
@@ -670,6 +684,8 @@ class SqlContext {
         if (!stmt) return result;
 
         const root = SqlContext._parseStatement(tokens, stmt.from, stmt.to);
+        result.triggerTable = SqlContext._triggerTable(tokens, statements, batch, start);
+        if (result.triggerTable) SqlContext._readTriggerTables(root, result.triggerTable);
         result.root = root;
         result.stmtStart = tokens[stmt.from].s;
         const scope = SqlContext._scopeAt(tokens, root, start);
@@ -768,6 +784,43 @@ class SqlContext {
     // Is there a lone GO line in text[from, caret)?
     static _goBetween(text, from, caret) {
         return /(^|\n)[ \t]*go[ \t]*\d*[ \t]*(\r?\n|$)/i.test(text.slice(from, caret) + '\n');
+    }
+
+    // The table (its name in parts) of the trigger being written: CREATE [OR ALTER] TRIGGER x ON <table>.
+    static _triggerTable(tokens, statements, batch, pos) {
+        const nameAt = k => {
+            const parts = [];
+            while (SqlContext._isName(tokens[k])) {
+                parts.push(tokens[k].v);
+                if (!SqlContext._isPunct(tokens[k + 1], '.')) return { parts, next: k + 1 };
+                k += 2;
+            }
+            return { parts, next: k };
+        };
+        for (const st of statements) {
+            if (st.batch !== batch) continue;
+            if (tokens[st.from].s >= pos) break;
+            if (!SqlContext._isWord(tokens[st.from], 'create') && !SqlContext._isWord(tokens[st.from], 'alter')) continue;
+            const at = SqlContext._isWord(tokens[st.from + 1], 'or') ? st.from + 3 : st.from + 1;
+            if (!SqlContext._isWord(tokens[at], 'trigger')) continue;
+            const on = nameAt(at + 1).next;
+            if (!SqlContext._isWord(tokens[on], 'on') || SqlContext._isWord(tokens[on + 1], 'all') || SqlContext._isWord(tokens[on + 1], 'database')) return null;
+            const { parts } = nameAt(on + 1);
+            return parts.length ? parts : null;
+        }
+        return null;
+    }
+
+    // In a trigger, inserted and deleted are the rows of its table: they have its columns.
+    static _readTriggerTables(scope, table) {
+        for (const block of scope.blocks) {
+            for (const src of block.sources) {
+                if (src.kind !== 'table' || src.parts.length !== 1 || !/^(?:inserted|deleted)$/i.test(src.parts[0])) continue;
+                if (!src.alias) src.alias = src.parts[0];
+                src.parts = table.slice();
+            }
+        }
+        for (const child of scope.children) SqlContext._readTriggerTables(child, table);
     }
 
     // Innermost scope containing the position.
