@@ -25,7 +25,7 @@ It was made to maintain a legacy database: hundreds of tables, procedures that c
 ## Get started
 
 1. Install it from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=intarynx.sqlwayfarer).
-2. Click the compass in the Activity Bar and add a connection: SQL login, Windows, Entra ID or a connection string. Connections can also be imported from SSMS or from a Central Management Server.
+2. Click the compass in the Activity Bar and add a connection: SQL login, Windows, Entra ID or a connection string. The panel is the *Registered Servers* of SSMS: groups, Central Management Servers, import from a CSV file or from SSMS, and export.
 3. Pick a database. For the dependencies, open the **Explorer** and click **Build index**: it is never built without asking.
 
 It needs VS Code <!-- auto:vscode -->1.100<!-- /auto --> or later, and SQL Server 2017 or later, or Azure SQL. `db_datareader` is enough to browse; the code and the dependencies also need `VIEW DEFINITION`.
@@ -36,7 +36,7 @@ It needs VS Code <!-- auto:vscode -->1.100<!-- /auto --> or later, and SQL Serve
 ![A query typed with the autocompletion, run, and its rows](images/readme/query.gif)
 <!-- /auto -->
 
-- Autocompletion of tables, columns and joins, snippets (those of SQL Prompt can be imported), formatting.
+- Autocompletion of tables, columns and joins, snippets in folders (those of SSMS and SQL Prompt can be imported), formatting.
 - Several queries and `.sql` files, one connection per tab: a `BEGIN TRAN` stays open, as in SSMS.
 - A result grid that filters, freezes columns, sums a selection and exports to CSV or JSON.
 - A confirmation before a `DELETE` without `WHERE`, a `DROP` or a `TRUNCATE`, and before every write on a connection marked *production*.

@@ -174,6 +174,24 @@ filtered folder always says how many it hides.
 The lists under the Query and Explorer tabs are one component,
 `webview/openTabsMenu.js`: a change made for one is made for both.
 
+### The side panel: registered servers and snippets
+
+`webview/sidebar.html`, in the activity bar, is the Registered Servers and the Code Snippets
+Manager of SSMS, with their words. Both tabs are one tree, `webview/sidebarTree.js`
+(selection, keyboard, menus, rename in place, drag and drop): a tab gives it rows, from a
+pure function (`registeredServerRows`, `snippetRows`), and what they do. A change of the
+tree is made for both.
+
+- A group is a path (`Production/Europe`, `webview/groupPaths.js`, used by the page and the
+  extension); a `/` typed inside a name becomes `∕`. The groups are kept apart from the
+  connections, so an empty one stays.
+- A Central Management Server is a saved connection marked `isCms`. Its tree is read when it
+  is opened and changed through the procedures of msdb (`database/cmsAdmin.js`); its servers
+  are opened through a registration on this computer, made the first time.
+- No password is ever read from or written to a file (`connectionCsv.js`, `regsrvrImport.js`,
+  `regsrvrExport.js`). In a path of a `.regsrvr`, SSMS writes `_` as `__` and `/` as `_/`:
+  `test/fixtures/ssms20-export.regsrvr` was written by the library of SSMS 20.
+
 ### The keyboard shortcuts
 
 The page handles no shortcut itself (only keys inside a widget: arrows, Enter, Escape).
