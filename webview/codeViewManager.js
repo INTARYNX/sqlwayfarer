@@ -335,16 +335,22 @@ class CodeViewManager {
         ));
     }
 
-    // Reset when database changes
-    onDatabaseChanged() {
+    // Another object, or none, is on screen: its code is not here yet. A pending highlight stays,
+    // it can be for the object that comes.
+    leaveObject() {
         this.currentDatabase = null;
         this.currentObject = null;
         this.currentObjectType = null;
         this.currentDefinition = null;
-        this.showLineNumbers = false;
         this._pendingTableScriptFor = null;
-        this._pendingHighlight = null;
         this.showPlaceholder();
+    }
+
+    // Reset when database changes
+    onDatabaseChanged() {
+        this.showLineNumbers = false;
+        this._pendingHighlight = null;
+        this.leaveObject();
     }
 
     // Handle object selection from explorer

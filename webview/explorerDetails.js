@@ -84,6 +84,7 @@ class ExplorerDetailsMethods {
 
     onTableDetailsLoaded(tableName, columns, indexes, foreignKeys, dependencies, stats, database) {
         if (!this._isAwaitedDetails(database, tableName)) return;
+        clearTimeout(this._structureTimer);
         appState.currentDependencies = dependencies;
         this._currentDetailsTable = tableName;
         this._onExternalResolved(tableName, 'Table');
@@ -118,6 +119,8 @@ class ExplorerDetailsMethods {
 
     onObjectDetailsLoaded(objectName, objectType, dependencies, definition, database) {
         if (!this._isAwaitedDetails(database, objectName)) return;
+        const forTable = appState.selectedObject && appState.selectedObject.object_type === 'Table';
+        if (!forTable) clearTimeout(this._structureTimer);
         appState.currentDependencies = dependencies;
         this._onExternalResolved(objectName, objectType);
 
@@ -127,7 +130,7 @@ class ExplorerDetailsMethods {
 
         // The dependencies of a table asked for its graph: its structure is on screen
         // already, with all its columns, and stays.
-        if (appState.selectedObject && appState.selectedObject.object_type === 'Table') {
+        if (forTable) {
             if (appState.activeDetailsTab === 'graph') this.displayDependencyGraph(objectName, dependencies);
             this.checkPendingVisualization(objectName, dependencies);
             return;

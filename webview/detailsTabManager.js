@@ -38,6 +38,8 @@ class DetailsTabManager {
 
         // Load content for the active tab if needed
         if (appState.selectedObject && appState.currentDatabase) {
+            // The object on screen can be of another database than the selected one (a link followed).
+            const database = window.explorerManager._detailsDatabase();
             const objectNameForBackend = window.explorerManager._getQualifiedName(appState.selectedObject);
 
             switch (tabName) {
@@ -46,7 +48,7 @@ class DetailsTabManager {
                     // reads the schema from it, and without it the comments of
                     // another schema's object would be shown (and edited).
                     window.commentsManager.loadCommentsForObject(
-                        appState.currentDatabase,
+                        database,
                         objectNameForBackend,
                         appState.selectedObject.object_type
                     );
@@ -54,7 +56,7 @@ class DetailsTabManager {
 
                 case 'code':
                     window.codeViewManager.loadCodeForObject(
-                        appState.currentDatabase,
+                        database,
                         objectNameForBackend,
                         appState.selectedObject.object_type,
                         appState.selectedObject.definition
@@ -64,7 +66,7 @@ class DetailsTabManager {
                 case 'tree':
                     vscode.postMessage({
                         command: 'getDependencyTree',
-                        database: appState.currentDatabase,
+                        database,
                         objectName: objectNameForBackend,
                         maxDepth: 3
                     });
@@ -74,7 +76,7 @@ class DetailsTabManager {
                     // NEW: Load dependency graph
                     vscode.postMessage({
                         command: 'getObjectDetails',
-                        database: appState.currentDatabase,
+                        database,
                         objectName: objectNameForBackend,
                         objectType: appState.selectedObject.object_type
                     });

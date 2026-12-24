@@ -117,4 +117,46 @@ suite('e2e: the Explorer on AdventureWorks data', function () {
 		await p.close();
 		check.done();
 	});
+
+	test('nothing of the object that was left stays under the name of another object, or of another database', async () => {
+		const check = checker();
+		const p = await openPage(browser, 'index.html', 'panels/SqlWayfarerPanel.js', 'dark', { width: 1300, height: 800 });
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(60); };
+		const last = c => p.evaluate(x => window.__sent.filter(m => m.command === x).pop(), c);
+		const obj = n => ({ name: n, object_name: n, schema_name: 'dbo', qualified_name: `dbo.${n}`, object_type: 'Procedure' });
+		const deps = { dependsOn: [{ referenced_object: 'dbo.OldTable', schema_name: 'dbo', object_name: 'OldTable' }], referencedBy: [] };
+		await post({ command: 'connectionStatus', success: true, message: 'ok' });
+		await post({ command: 'databasesLoaded', databases: ['Test', 'Prod'], currentDatabase: 'Test' });
+		await p.click('.tab-button[data-tab=explorer]');
+		await post({ command: 'objectsLoaded', database: 'Test', objects: [obj('usp_Old'), obj('usp_New')] });
+		const fill = async () => {
+			await p.click('.object-item[data-name="usp_Old"]');
+			await post({ command: 'objectDetailsLoaded', database: 'Test', objectName: 'dbo.usp_Old', objectType: 'Procedure', dependencies: deps, definition: 'CREATE PROC dbo.usp_Old AS SELECT 1 AS OldTable' });
+			await p.click('.details-tab-button[data-details-tab=tree]');
+			await post({ command: 'dependencyTreeResult', database: 'Test', objectName: 'dbo.usp_Old', dependencyTree: { name: 'dbo.usp_Old', dependencies: [{ name: 'dbo.OldTable', dependencies: [] }] } });
+			await p.click('.details-tab-button[data-details-tab=graph]');
+			await post({ command: 'objectDetailsLoaded', database: 'Test', objectName: 'dbo.usp_Old', objectType: 'Procedure', dependencies: deps, definition: 'CREATE PROC dbo.usp_Old AS SELECT 1 AS OldTable' });
+			await p.waitForSelector('#graphContainer svg');
+			await p.click('.details-tab-button[data-details-tab=code]');
+		};
+		const shown = () => p.evaluate(() => ['detailsContent', 'treeContainer', 'graphContainer', 'codeContainer'].filter(id => /OldTable|usp_Old/.test(document.getElementById(id).textContent)).join());
+		await fill();
+		check(await shown() === 'detailsContent,treeContainer,graphContainer,codeContainer', 'the four tabs are filled: ' + await shown());
+		await p.click('.object-item[data-name="usp_New"]');
+		await p.waitForTimeout(250);
+		check(await shown() === '', 'another object that is long to come: ' + await shown());
+		check(/Loading dbo\.usp_New/.test(await p.textContent('#detailsContent')), 'and it says it is loading');
+		await fill();
+		await p.selectOption('#databaseSelect', 'Prod');
+		check(await shown() === '', 'another database: ' + await shown());
+
+		// A link to another database: its tabs ask that database.
+		await p.evaluate(() => window.explorerManager.revealExternalObject('Test', 'dbo', 'usp_Old'));
+		await post({ command: 'objectDetailsLoaded', database: 'Test', objectName: 'dbo.usp_Old', objectType: 'Procedure', dependencies: deps, definition: null });
+		await p.click('.details-tab-button[data-details-tab=tree]');
+		check((await last('getDependencyTree')).database === 'Test', 'the tree of the object is asked to its database');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });

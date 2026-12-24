@@ -153,7 +153,32 @@ class ExplorerManager {
         const prevSelected = this.elements.objectList.querySelector('.selected');
         if (prevSelected) prevSelected.classList.remove('selected');
         this.showObjectHeader(null);
+        this._blankDetails('Pick an object in the list.');
         this.elements.detailsContent.innerHTML = '<p class="placeholder-text">Pick an object in the list to see its structure.</p>';
+    }
+
+    // The tree, the graph and the code of the object that was left: under the name of another
+    // object, or of another database, they would be read as its own.
+    _blankDetails(message) {
+        appState.currentDependencies = null;
+        const placeholder = `<p class="placeholder-text">${this.escapeHtml(message)}</p>`;
+        for (const id of ['treeContainer', 'graphContainer']) {
+            const container = document.getElementById(id);
+            if (container) container.innerHTML = placeholder;
+        }
+        if (this.dependencyVisualizer) this.dependencyVisualizer.dependencies = null;
+        if (window.codeViewManager) window.codeViewManager.leaveObject();
+        // The structure is quick to come most of the time: it only says it is loading when it is not.
+        clearTimeout(this._structureTimer);
+        this._structureTimer = null;
+    }
+
+    _awaitStructure(name) {
+        const loading = `Loading ${name}…`;
+        this._blankDetails(loading);
+        this._structureTimer = setTimeout(() => {
+            this.elements.detailsContent.innerHTML = `<p class="placeholder-text">${this.escapeHtml(loading)}</p>`;
+        }, 150);
     }
 
     renderObjectTabs() {
@@ -297,14 +322,7 @@ class ExplorerManager {
         this._currentDetailsDatabase = database;
         this.showObjectHeader(qualifiedName, null);
         appState.selectedObject = { name: qualifiedName, qualified_name: qualifiedName, object_name: name, schema_name: schema, database };
-        this.elements.detailsContent.innerHTML =
-            `<p class="placeholder-text">Loading ${this.escapeHtml(database)}.${this.escapeHtml(qualifiedName)}…</p>`;
-
-        // The tree shows the object that was left until the new one is read.
-        const tree = document.getElementById('treeContainer');
-        if (appState.activeDetailsTab === 'tree' && tree) {
-            tree.innerHTML = `<p class="placeholder-text">Loading ${this.escapeHtml(database)}.${this.escapeHtml(qualifiedName)}…</p>`;
-        }
+        this._awaitStructure(`${database}.${qualifiedName}`);
         this._externalPending = qualifiedName;
 
         vscode.postMessage({ command: 'getObjectDetailsAuto', database, objectName: qualifiedName });
@@ -339,6 +357,7 @@ class ExplorerManager {
         appState.selectedObject = null;
         this._currentDetailsDatabase = null;
         this.showObjectHeader(null);
+        this._blankDetails('Pick an object in the list.');
         this.elements.exportDictionaryBtn.disabled = !database;
         if (window.schemaSourceManager) window.schemaSourceManager.adoptSchemaDatabase(database);
 
@@ -425,6 +444,7 @@ class ExplorerManager {
             label: obj.name,
             objectType: obj.object_type
         }, { newTab });
+        this._awaitStructure(objectNameForBackend);
 
         if (obj.object_type === 'Table') {
             vscode.postMessage({
