@@ -70,6 +70,7 @@ class QueryFileManager {
         // for what the editor holds now (the user may have typed meanwhile).
         this._pendingSaves = new Map();
         this._draftTimer = null;
+        this._closeWhenSaved = null; // the tab "Save" was answered for when closing it
 
         this.initEventListeners();
         this.initSplitter();
@@ -97,6 +98,12 @@ class QueryFileManager {
         // tab, the drafts being recovered) must not write the editor's
         // content over the draft that is being recovered.
         this.input.addEventListener('input', () => this.onEditorInput());
+        // Ctrl+W closes the panel before the timer of the drafts: the key that comes first, and
+        // leaving the page, write what waits.
+        const flush = () => { if (this._draftTimer) this.persistDraftsNow(); };
+        document.addEventListener('keydown', e => { if (e.key === 'Control' || e.key === 'Meta') flush(); }, true);
+        window.addEventListener('blur', flush);
+        document.addEventListener('visibilitychange', flush);
         // The Save button follows every change of the text, whoever made it.
         this.input.addEventListener('content-changed', () => this.updateSaveButtonState());
 
@@ -146,11 +153,14 @@ class QueryFileManager {
         // picking a database on Explorer doesn't silently reassign it.
         this.databaseSelect.addEventListener('change', () => {
             if (appState.activeTab !== 'query') return;
-            // The selector refilled for a connection is not a choice of the user: a
-            // recovered tab keeps its database until it has been put back.
-            if (this._pendingTabDatabase) return;
+            // The selector refilled for a connection is not a choice of the user, and neither is one
+            // that was emptied: a query never changes database unless somebody asked for it.
+            const explorer = window.explorerManager;
+            if (this._pendingTabDatabase || this._applyingDatabase || (explorer && explorer.fillingDatabases)) return;
+            // With another connection for the schema, the selector is the Explorer's: see schemaSourceManager.
+            if (!this.databaseSelect.value || (window.schemaSourceManager && window.schemaSourceManager.active)) return;
             const tab = this._activeTab();
-            if (tab) tab.database = this.databaseSelect.value || null;
+            if (tab) tab.database = this.databaseSelect.value;
             // The recovery snapshot holds the database of each tab: it follows a change.
             if (tab && this._isDirty(tab, this.queryManager.getEditorContent())) this.persistDraftsNow();
         });
@@ -311,52 +321,89 @@ class QueryFileManager {
         this.queryManager.input.focus();
     }
 
-    // The database of the recovered tab goes back in the selector once it lists it.
-    _restoreTabDatabase() {
-        const tab = this._activeTab();
-        if (!this._pendingTabDatabase || !tab || !tab.database) return;
-        const listed = [...this.databaseSelect.options].some(o => o.value === tab.database);
-        if (!listed) return;
+    // The selector has just been filled (a connection, a reconnection, a refresh of the list): the
+    // query on screen keeps its database. An empty one follows the connection.
+    onDatabasesLoaded() {
+        const pending = this._pendingTabDatabase;
         this._pendingTabDatabase = false;
+        const tab = this._activeTab();
+        if (!tab || !(pending || appState.activeTab === 'query')) return;
+        if (!tab.fileName && !(this.queryManager.getEditorContent() || '').trim() && !pending) tab.database = null;
         this._applyTabDatabase(tab);
     }
 
-    // The selector has just been filled (a connection, a reconnection).
-    onDatabasesLoaded() {
-        this._restoreTabDatabase();
-        // A database that is gone from the list is not waited for any longer.
-        this._pendingTabDatabase = false;
+    // The list that comes next is put back on the database of the query on screen.
+    awaitDatabases() {
+        const tab = this._activeTab();
+        if (tab && tab.database) this._pendingTabDatabase = true;
     }
 
     // A kept query (the history) comes back on the database it was run on:
-    // the active sub-tab takes it, and the shared selector switches to it when
-    // the connection lists that database (an entry from a dropped database
-    // leaves the selector alone).
+    // the active sub-tab takes it, and the shared selector follows.
     applyQueryDatabase(database) {
-        if (!database) return;
-        const match = [...this.databaseSelect.options]
-            .find(o => o.value.toLowerCase() === String(database).toLowerCase());
         const tab = this._activeTab();
-        if (tab) tab.database = match ? match.value : database;
-        if (!match) return;
+        if (!database || !tab) return;
         this._pendingTabDatabase = false;
-        if (this.databaseSelect.value !== match.value) {
-            this.databaseSelect.value = match.value;
-            this.databaseSelect.dispatchEvent(new Event('change'));
-        }
+        tab.database = database;
+        this._applyTabDatabase(tab);
+    }
+
+    // The session of a tab went to another database (a USE that was run): its next query runs there,
+    // like in SSMS, and the selector says so.
+    onSessionDatabase(tabId, database) {
+        const tab = this.tabs.find(t => t.id === tabId) || this._activeTab();
+        if (!tab || !this._listed(database)) return;
+        tab.database = database;
+        if (tab.id === this.activeTabId) this._applyTabDatabase(tab);
+        this.persistDraftsNow();
+    }
+
+    _listed(database) {
+        return this.databaseNames().find(name => name.toLowerCase() === String(database).toLowerCase()) || null;
     }
 
     // A brand-new tab adopts whatever database is currently selected (first
-    // activation only); an already-known one restores its own.
+    // activation only); an already-known one restores its own. When it is not in the list any more
+    // (dropped, renamed, no right on it), nothing is selected and nothing can be run: never
+    // the query of a database on another one.
     _applyTabDatabase(tab) {
+        const source = window.schemaSourceManager;
+        const other = !!(source && source.active);
+        const current = other ? source.queryDatabase : this.databaseSelect.value;
         if (tab.database === null) {
-            tab.database = this.databaseSelect.value || null;
+            tab.database = current || null;
             return;
         }
-        if (tab.database !== this.databaseSelect.value) {
-            this.databaseSelect.value = tab.database;
-            this.databaseSelect.dispatchEvent(new Event('change'));
+        // The list is still to come.
+        if (this.databaseNames().length === 0) { this._pendingTabDatabase = true; return; }
+        const listed = this._listed(tab.database);
+        if (listed) tab.database = listed;
+        if ((listed || '') !== current) {
+            this._applyingDatabase = true;
+            try {
+                if (other) source.onQueryDatabaseChosen(listed || '');
+                else {
+                    this.databaseSelect.value = listed || '';
+                    this.databaseSelect.dispatchEvent(new Event('change'));
+                }
+            } finally {
+                this._applyingDatabase = false;
+            }
         }
+        if (!listed) this.queryManager.setStatus(`${tab.database}, the database of this query, is not in the list (dropped, renamed or not allowed). Pick the one to run it on.`, 'error');
+    }
+
+    // "Run on" was changed by the user, while the Explorer shows another connection.
+    onRunDatabaseChosen(database) {
+        const tab = this._activeTab();
+        if (tab && database && !this._applyingDatabase) tab.database = database;
+    }
+
+    // Before the selector goes to a database nobody chose for the query on screen (another saved
+    // connection was opened): the query keeps its tab, the database gets a new one.
+    leaveActiveQuery() {
+        const tab = this._activeTab();
+        if (tab && (tab.fileName || (this.queryManager.getEditorContent() || '').trim())) this.addDraftTab();
     }
 
     addDraftTab() {
@@ -405,7 +452,7 @@ class QueryFileManager {
         const source = window.schemaSourceManager;
         // The queries run on another connection than the Explorer: its own list is the one to use.
         if (source && source.active) {
-            if (source.queryDatabases.includes(database)) source.onQueryDatabaseChosen(database);
+            if (source.queryDatabases.includes(database)) source.onRunSelected(database);
         } else if ([...this.databaseSelect.options].some(option => option.value === database)) this.applyQueryDatabase(database);
     }
 
@@ -428,6 +475,11 @@ class QueryFileManager {
         const id = this._pendingCloseTabId;
         this._pendingCloseTabId = null;
         if (id && message.discard) this._closeSessionThenRemove(id);
+        if (id && message.save) {
+            this.switchTab(id);
+            this._closeWhenSaved = id;
+            this.saveActiveTab();
+        }
     }
 
     // A tab that runs a query or holds a transaction is closed only once the
@@ -789,6 +841,7 @@ class QueryFileManager {
                 encoding: message.encoding || 'utf8',
                 savedEncoding: message.encoding || 'utf8',
                 eol: message.eol || 'lf',
+                version: message.version || null,
                 database: null
             };
             this.tabs.push(tab);
@@ -821,7 +874,7 @@ class QueryFileManager {
 
         if (tab.fileName) {
             this._rememberSave(tab.filePath, tab.content);
-            vscode.postMessage({ command: 'saveSqlFile', path: tab.filePath, content: tab.content, encoding: tab.encoding, eol: tab.eol });
+            vscode.postMessage({ command: 'saveSqlFile', path: tab.filePath, content: tab.content, encoding: tab.encoding, eol: tab.eol, version: tab.version || null });
         } else {
             this._pendingSaveAsTabId = tab.id;
             this._pendingSaveAsContent = tab.content;
@@ -881,6 +934,7 @@ class QueryFileManager {
     onSqlFileSaved(message) {
         if (!message.success) {
             this._pendingSaves.delete(message.path);
+            this._closeWhenSaved = null;
             this.queryManager.setStatus(`Save failed: ${message.message}`, 'error');
             return;
         }
@@ -891,9 +945,18 @@ class QueryFileManager {
         if (tab && saved !== null) {
             tab.savedContent = saved;
             tab.savedEncoding = tab.encoding;
+            tab.version = message.version || null;
             this.render();
         }
         this.queryManager.setStatus(`Saved to ${tab ? tab.fileName : message.path}`, 'success');
+        this._closeSaved(tab);
+    }
+
+    // "Save" was the answer when the tab was closed: it closes now.
+    _closeSaved(tab) {
+        const id = this._closeWhenSaved;
+        this._closeWhenSaved = null;
+        if (tab && tab.id === id) this.closeTab(id);
     }
 
     onSqlFileSavedAs(message) {
@@ -901,6 +964,7 @@ class QueryFileManager {
         const content = this._pendingSaveAsContent;
         this._pendingSaveAsTabId = null;
         this._pendingSaveAsContent = null;
+        if (message.cancelled || !message.success) this._closeWhenSaved = null;
         if (message.cancelled) return;
         if (!message.success) {
             this.queryManager.setStatus(`Save failed: ${message.message}`, 'error');
@@ -914,33 +978,37 @@ class QueryFileManager {
             // What was written is what was sent (see onSqlFileSaved).
             tab.savedContent = content !== null ? content : tab.content;
             tab.savedEncoding = tab.encoding;
+            tab.version = message.version || null;
             this.render();
             this.persistDraftsNow();
             // The new file belongs to the Files list, marked as open.
             vscode.postMessage({ command: 'listSqlFiles' });
         }
         this.queryManager.setStatus(`Saved to ${message.name}`, 'success');
+        this._closeSaved(tab);
     }
 
     // === Crash-recovery snapshot for unsaved drafts only ===
 
     onEditorInput() {
         this.updateSaveButtonState();
-        clearTimeout(this._draftTimer);
-        this._draftTimer = setTimeout(() => this.persistDraftsNow(), 1500);
+        // Not put off by the next key: whoever types without a pause is kept too.
+        if (!this._draftTimer) this._draftTimer = setTimeout(() => this.persistDraftsNow(), 1000);
     }
 
     // Snapshots anything that would be lost in a crash: draft tabs with
     // content, and file-backed tabs with edits not yet written to disk
     // (their last save is safe, but whatever's typed since isn't).
-    persistDraftsNow() {
+    persistDraftsNow(recovered = false) {
+        clearTimeout(this._draftTimer);
+        this._draftTimer = null;
         const active = this._activeTab();
         if (active) active.content = this.queryManager.getEditorContent();
 
         const drafts = this.tabs
             .filter(t => this._isDirty(t, t.content))
-            .map(t => ({ content: t.content, database: t.database, filePath: t.filePath, fileName: t.fileName, encoding: t.encoding, savedEncoding: t.savedEncoding, eol: t.eol }));
-        vscode.postMessage({ command: 'saveDraftRecovery', drafts });
+            .map(t => ({ content: t.content, database: t.database, filePath: t.filePath, fileName: t.fileName, encoding: t.encoding, savedEncoding: t.savedEncoding, eol: t.eol, version: t.version || null, ...(t === active ? { active: true } : {}) }));
+        vscode.postMessage({ command: 'saveDraftRecovery', drafts, ...(recovered ? { recovered: true } : {}) });
     }
 
     // Called both at startup and, now that drafts are scoped per connection
@@ -981,6 +1049,7 @@ class QueryFileManager {
                     encoding: d.encoding || 'utf8',
                     savedEncoding: d.savedEncoding || 'utf8',
                     eol: d.eol || 'lf',
+                    version: d.version || null,
                     database: d.database || null
                 });
                 continue;
@@ -992,14 +1061,18 @@ class QueryFileManager {
         }
         if (typeof this.queryManager.forgetTab === 'function') this.tabs.forEach(t => this.queryManager.forgetTab(t.id));
         this.tabs = recovered;
-        this.activeTabId = this.tabs[0].id;
-        this.queryManager.loadEditorContent(this.tabs[0].content);
+        // The one that was on screen.
+        const shown = this.tabs[Math.max(0, drafts.findLastIndex(d => d && d.active))];
+        this.activeTabId = shown.id;
+        this.queryManager.loadEditorContent(shown.content);
         if (typeof this.queryManager.onTabShown === 'function') this.queryManager.onTabShown();
         // The query comes back with its database: now if the list is there, else
         // as soon as it arrives (see onDatabasesLoaded).
         this._pendingTabDatabase = true;
-        this._restoreTabDatabase();
+        if (this.databaseNames().length > 0) this.onDatabasesLoaded();
         this.render();
+        // They are this tab's now.
+        this.persistDraftsNow(true);
         this.queryManager.setStatus(
             `Recovered ${drafts.length} unsaved buffer${drafts.length > 1 ? 's' : ''} from a previous session.`, ''
         );

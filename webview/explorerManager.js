@@ -489,6 +489,18 @@ class ExplorerManager {
     }
 
     onDatabasesLoaded(databases, currentDatabase, systemDatabases) {
+        // What the selector goes through while it is filled is not a choice of the user.
+        this.fillingDatabases = true;
+        try {
+            this._fillDatabases(databases, currentDatabase || this.preferredDatabase, systemDatabases, !currentDatabase);
+        } finally {
+            this.fillingDatabases = false;
+            this.preferredDatabase = null;
+        }
+    }
+
+    // optional: the database is only the one we would like, master will do.
+    _fillDatabases(databases, currentDatabase, systemDatabases, optional = false) {
         appState.databases = databases || [];
         // The Compare tab greys the selector out: the tab manager knows which
         // tab is showing, and keeps the state of the selector right.
@@ -511,8 +523,8 @@ class ExplorerManager {
         // The list above replaced the whole selector, so the selection went
         // with it: put it back when the panel tells us which database this
         // tab was on (reconnect, or a tab that was rebuilt).
-        if (currentDatabase) {
-            const match = (databases || []).find(db => db.toLowerCase() === currentDatabase.toLowerCase());
+        const match = currentDatabase && (databases || []).find(db => db.toLowerCase() === currentDatabase.toLowerCase());
+        if (match || (currentDatabase && !optional)) {
             if (match) {
                 this.elements.databaseSelect.value = match;
                 // Dispatched so the rest of the app follows the selection
@@ -523,6 +535,8 @@ class ExplorerManager {
                 // The database is gone (dropped, renamed): tell the
                 // extension, it must not keep querying it.
                 vscode.postMessage({ command: 'setCurrentDatabase', database: '' });
+                // And the page: nothing is selected, so nothing can be run.
+                this.elements.databaseSelect.dispatchEvent(new Event('change'));
             }
         } else {
             // Nothing was selected: master is the default, so the Explorer
@@ -557,6 +571,7 @@ class ExplorerManager {
     selectDatabase(database) {
         const match = (appState.databases || []).find(db => db.toLowerCase() === database.toLowerCase());
         if (!match) return;
+        if (window.queryFileManager && this.elements.databaseSelect.value !== match) window.queryFileManager.leaveActiveQuery();
         this.elements.databaseSelect.value = match;
         this.elements.databaseSelect.dispatchEvent(new Event('change'));
     }

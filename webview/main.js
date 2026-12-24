@@ -402,6 +402,7 @@ class MessageHandler {
                 break;
 
             case 'queryResult':
+                if (message.movedTo && this.queryFileManager) this.queryFileManager.onSessionDatabase(message.tabId, message.movedTo);
                 if (this.queryManager) {
                     this.queryManager.onQueryResult(message);
                 }
@@ -662,6 +663,7 @@ class MessageHandler {
                 break;
 
             case 'queryError':
+                if (message.movedTo && this.queryFileManager) this.queryFileManager.onSessionDatabase(message.tabId, message.movedTo);
                 if (this.queryManager) {
                     this.queryManager.onQueryError(message);
                 }

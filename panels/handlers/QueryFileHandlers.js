@@ -3,16 +3,21 @@
 const vscode = require('vscode');
 const fs = require('fs').promises;
 const path = require('path');
+const crypto = require('crypto');
 const { readMigrating } = require('../../storage/migrateState');
 const textSearch = require('../../database/textSearch');
+const { decodeWindows1252, encodeWindows1252, isUtf8 } = require('../../database/windows1252');
+const DraftStore = require('../../storage/draftStore');
 
 const DRAFTS_KEY = 'sqlwayfarer.queryDrafts';
+
+const versionOf = buffer => crypto.createHash('sha1').update(buffer).digest('hex');
 
 // Browse/open/save .sql files from the workspace root for the Query tab's
 // file-backed sub-tabs, plus a crash-recovery snapshot for unsaved drafts
 // (file-backed tabs don't need it - their content already lives on disk).
 class QueryFileHandlers {
-    constructor(postMessage, state, getConnectionIdentity = () => null, legacyState = null) {
+    constructor(postMessage, state, getConnectionIdentity = () => null, legacyState = null, draftFolder = null) {
         this._post = postMessage;
         this._state = state;
         // Where the drafts used to be kept (per folder): read once, then moved.
@@ -24,6 +29,16 @@ class QueryFileHandlers {
         // link in the workspace can lead to another drive, and a file the
         // list shows must open wherever it really is.
         this._listed = new Set();
+        // What this tab wrote last in each file (path -> version): see handleSaveSqlFile.
+        this._written = new Map();
+        this._saving = Promise.resolve();
+        // The drafts: a file per tab. Without a folder (tests) they stay in the state.
+        this._draftStore = draftFolder ? new DraftStore(draftFolder, {
+            older: {
+                get: identity => readMigrating(this._state, this._legacyState, this._draftsKey(identity), []),
+                clear: identity => this._state.update(this._draftsKey(identity), undefined)
+            }
+        }) : null;
     }
 
     // Scoped per connection so two tabs on different servers never share, or
@@ -31,11 +46,16 @@ class QueryFileHandlers {
     // back to one shared bucket before any connection exists (narrow window:
     // handleGetDraftRecovery fires at webview load, before auto-connect's
     // round trip can possibly have resolved yet).
-    _draftsKey() {
-        return `${DRAFTS_KEY}::${this._getConnectionIdentity() || '(disconnected)'}`;
+    _identity() {
+        return this._getConnectionIdentity() || '(disconnected)';
+    }
+
+    _draftsKey(identity = this._identity()) {
+        return `${DRAFTS_KEY}::${identity}`;
     }
 
     _drafts() {
+        if (this._draftStore) return this._draftStore.load(this._identity());
         return readMigrating(this._state, this._legacyState, this._draftsKey(), []);
     }
 
@@ -159,12 +179,13 @@ class QueryFileHandlers {
     }
 
     // The encoding of a file, by its byte order mark: SSMS saves UTF-16 by
-    // default. Without a mark the file is UTF-8.
+    // default. Without a mark the file is UTF-8, unless its bytes cannot be: then it is
+    // Windows-1252, and reading it as UTF-8 would lose every accent at the first save.
     static detectEncoding(buffer) {
         if (buffer[0] === 0xFF && buffer[1] === 0xFE) return 'utf16le';
         if (buffer[0] === 0xFE && buffer[1] === 0xFF) return 'utf16be';
         if (buffer[0] === 0xEF && buffer[1] === 0xBB && buffer[2] === 0xBF) return 'utf8bom';
-        return 'utf8';
+        return isUtf8(buffer) ? 'utf8' : 'windows1252';
     }
 
     static decode(buffer) {
@@ -172,6 +193,7 @@ class QueryFileHandlers {
             case 'utf16le': return buffer.subarray(2).toString('utf16le');
             case 'utf16be': return Buffer.from(buffer.subarray(2)).swap16().toString('utf16le');
             case 'utf8bom': return buffer.subarray(3).toString('utf8');
+            case 'windows1252': return decodeWindows1252(buffer);
             default: return buffer.toString('utf8');
         }
     }
@@ -191,6 +213,7 @@ class QueryFileHandlers {
             case 'utf16le': return Buffer.concat([Buffer.from([0xFF, 0xFE]), Buffer.from(text, 'utf16le')]);
             case 'utf16be': return Buffer.concat([Buffer.from([0xFE, 0xFF]), Buffer.from(text, 'utf16le').swap16()]);
             case 'utf8bom': return Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(text, 'utf8')]);
+            case 'windows1252': return encodeWindows1252(text);
             default: return Buffer.from(text, 'utf8');
         }
     }
@@ -204,22 +227,48 @@ class QueryFileHandlers {
             const buffer = await fs.readFile(filePath);
             const encoding = QueryFileHandlers.detectEncoding(buffer);
             const content = QueryFileHandlers.decode(buffer);
-            this._post({ command: 'sqlFileOpened', path: filePath, name: path.basename(filePath), content, encoding, eol: QueryFileHandlers.detectEol(content), line });
+            this._post({ command: 'sqlFileOpened', path: filePath, name: path.basename(filePath), content, encoding, eol: QueryFileHandlers.detectEol(content), version: versionOf(buffer), line });
         } catch (error) {
             this._post({ command: 'sqlFileError', message: `Could not open ${path.basename(filePath)}: ${error.message}` });
         }
     }
 
-    async handleSaveSqlFile(filePath, content, encoding, eol) {
+    // Asked when another program wrote the file since it was opened; overridable in tests.
+    async _confirmOverwrite(name) {
+        const answer = await vscode.window.showWarningMessage(
+            `"${name}" was changed on the disk by another program since you opened it.`,
+            { modal: true, detail: 'Saving replaces what it wrote with the text of the editor. To keep both, cancel and use Save As.' },
+            'Overwrite'
+        );
+        return answer === 'Overwrite';
+    }
+
+    // version: of the file the text of the editor comes from (see handleOpenSqlFile). One save at a time:
+    // the second of two quick ones must not take the first for the work of another program.
+    handleSaveSqlFile(filePath, content, encoding, eol, version) {
+        this._saving = this._saving.then(() => this._saveSqlFile(filePath, content, encoding, eol, version));
+        return this._saving;
+    }
+
+    async _saveSqlFile(filePath, content, encoding, eol, version) {
+        const refuse = message => this._post({ command: 'sqlFileSaved', path: filePath, success: false, message });
         if (!this._isInsideWorkspace(filePath)) {
-            this._post({ command: 'sqlFileSaved', path: filePath, success: false, message: `Refusing to save a file outside the workspace: ${filePath}` });
+            refuse(`Refusing to save a file outside the workspace: ${filePath}`);
             return;
         }
         try {
-            await fs.writeFile(filePath, QueryFileHandlers.encode(QueryFileHandlers.applyEol(content, eol), encoding));
-            this._post({ command: 'sqlFileSaved', path: filePath, success: true });
+            const bytes = QueryFileHandlers.encode(QueryFileHandlers.applyEol(content, eol), encoding);
+            const onDisk = version ? await fs.readFile(filePath).then(versionOf, () => null) : null;
+            const known = [version, this._written.get(filePath), versionOf(bytes)];
+            if (onDisk && !known.includes(onDisk) && !(await this._confirmOverwrite(path.basename(filePath)))) {
+                refuse('the file was changed by another program, and is left as it is.');
+                return;
+            }
+            await fs.writeFile(filePath, bytes);
+            this._written.set(filePath, versionOf(bytes));
+            this._post({ command: 'sqlFileSaved', path: filePath, success: true, version: versionOf(bytes) });
         } catch (error) {
-            this._post({ command: 'sqlFileSaved', path: filePath, success: false, message: error.message });
+            refuse(error.message);
         }
     }
 
@@ -243,9 +292,10 @@ class QueryFileHandlers {
             // the normal save does - without them a CRLF file is rewritten
             // with LF line ends.
             const text = QueryFileHandlers.applyEol(content, eol);
-            await fs.writeFile(uri.fsPath, QueryFileHandlers.encode(text, encoding));
+            const bytes = QueryFileHandlers.encode(text, encoding);
+            await fs.writeFile(uri.fsPath, bytes);
             this._savedAs.add(path.resolve(uri.fsPath));
-            this._post({ command: 'sqlFileSavedAs', path: uri.fsPath, name: path.basename(uri.fsPath), success: true });
+            this._post({ command: 'sqlFileSavedAs', path: uri.fsPath, name: path.basename(uri.fsPath), success: true, version: versionOf(bytes) });
         } catch (error) {
             this._post({ command: 'sqlFileSavedAs', success: false, message: error.message });
         }
@@ -256,19 +306,27 @@ class QueryFileHandlers {
     // window.confirm() doesn't work inside a webview.
     async handleConfirmDiscardChanges(name) {
         const selection = await vscode.window.showWarningMessage(
-            `"${name}" has unsaved changes. Discard them?`,
+            `"${name}" has unsaved changes.`,
             { modal: true },
-            'Discard'
+            'Save', 'Discard'
         );
-        this._post({ command: 'discardConfirmed', discard: selection === 'Discard' });
+        this._post({ command: 'discardConfirmed', discard: selection === 'Discard', save: selection === 'Save' });
     }
 
     async handleGetDraftRecovery() {
         this._post({ command: 'draftRecoveryLoaded', drafts: this._drafts() });
     }
 
-    async handleSaveDraftRecovery(drafts) {
-        await this._state.update(this._draftsKey(), Array.isArray(drafts) ? drafts : []);
+    // recovered: the page took the drafts it was offered, they are in this list.
+    async handleSaveDraftRecovery(drafts, recovered = false) {
+        const list = Array.isArray(drafts) ? drafts : [];
+        if (this._draftStore) await this._draftStore.save(this._identity(), list, recovered);
+        else await this._state.update(this._draftsKey(), list);
+    }
+
+    // The tab is closed: what it kept is for the next one.
+    dispose() {
+        if (this._draftStore) this._draftStore.release();
     }
 
     // Called after a successful connect (see SqlWayfarerPanel's

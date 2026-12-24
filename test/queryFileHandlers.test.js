@@ -149,6 +149,57 @@ suite('QueryFileHandlers', () => {
 		assert.ok(result.message.includes('missing.sql'));
 	});
 
+	test('a Windows-1252 file keeps its accents, and refuses a letter it cannot hold', async () => {
+		const filePath = path.join(tmpDir, 'ansi.sql');
+		const bytes = Buffer.from('SELECT N\'\xe9t\xe9 \x80\'', 'latin1');
+		await fs.writeFile(filePath, bytes);
+		const posts = [];
+		const handlers = new QueryFileHandlers(m => posts.push(m), makeState());
+		handlers._isInsideWorkspace = () => true;
+		await handlers.handleOpenSqlFile(filePath);
+		const opened = posts.pop();
+		assert.strictEqual(opened.encoding, 'windows1252');
+		assert.strictEqual(opened.content, "SELECT N'été €'");
+		await handlers.handleSaveSqlFile(filePath, opened.content, opened.encoding, opened.eol, opened.version);
+		assert.ok((await fs.readFile(filePath)).equals(bytes));
+		await handlers.handleSaveSqlFile(filePath, 'Łódź', 'windows1252', 'lf', posts.pop().version);
+		assert.match(posts.pop().message, /cannot hold Ł/);
+		assert.ok((await fs.readFile(filePath)).equals(bytes), 'the file is left as it was');
+	});
+
+	test('a file another program changed is not written over without asking', async () => {
+		const filePath = path.join(tmpDir, 'q.sql');
+		await fs.writeFile(filePath, 'SELECT 1');
+		const posts = [];
+		const handlers = new QueryFileHandlers(m => posts.push(m), makeState());
+		handlers._isInsideWorkspace = () => true;
+		let asked = 0;
+		let answer = false;
+		handlers._confirmOverwrite = async () => { asked++; return answer; };
+		await handlers.handleOpenSqlFile(filePath);
+		const { version } = posts.pop();
+
+		// Two quick saves, the second one sent before the answer of the first.
+		await Promise.all(['SELECT 2', 'SELECT 3'].map(text => handlers.handleSaveSqlFile(filePath, text, 'utf8', 'lf', version)));
+		assert.strictEqual(asked, 0);
+		const saved = posts.pop().version;
+
+		await fs.writeFile(filePath, 'THEIRS');
+		await handlers.handleSaveSqlFile(filePath, 'MINE', 'utf8', 'lf', saved);
+		assert.strictEqual(asked, 1);
+		assert.strictEqual(posts.pop().success, false);
+		assert.strictEqual(await fs.readFile(filePath, 'utf8'), 'THEIRS');
+		answer = true;
+		await handlers.handleSaveSqlFile(filePath, 'MINE', 'utf8', 'lf', saved);
+		assert.strictEqual(await fs.readFile(filePath, 'utf8'), 'MINE');
+
+		// A file that was deleted is written again without a question.
+		await fs.rm(filePath);
+		await handlers.handleSaveSqlFile(filePath, 'AGAIN', 'utf8', 'lf', saved);
+		assert.strictEqual(asked, 2);
+		assert.strictEqual(await fs.readFile(filePath, 'utf8'), 'AGAIN');
+	});
+
 	test('saves content back to an existing file-backed tab', async () => {
 		const filePath = path.join(tmpDir, 'query.sql');
 		await fs.writeFile(filePath, 'SELECT 1;');
@@ -159,7 +210,7 @@ suite('QueryFileHandlers', () => {
 		await handlers.handleSaveSqlFile(filePath, 'SELECT 2;');
 
 		const result = posts.find(p => p.command === 'sqlFileSaved');
-		assert.deepStrictEqual(result, { command: 'sqlFileSaved', path: filePath, success: true });
+		assert.strictEqual(result.success, true);
 		assert.strictEqual(await fs.readFile(filePath, 'utf8'), 'SELECT 2;');
 	});
 

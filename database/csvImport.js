@@ -17,6 +17,7 @@
 const {
     columnEditable, isStringType, literalFromText, buildChangeScript
 } = require('./dataBrowser');
+const { decodeWindows1252, isUtf8 } = require('./windows1252');
 
 const MAX_IMPORT_ROWS = 10000;
 const MAX_IMPORT_CHARS = 20000000;
@@ -42,14 +43,7 @@ function decodeImportBuffer(buffer) {
     if (buffer.length >= 2 && buffer[0] === 0xFF && buffer[1] === 0xFE) return buffer.slice(2).toString('utf16le');
     if (buffer.length >= 2 && buffer[0] === 0xFE && buffer[1] === 0xFF) return swapUtf16(buffer.slice(2));
     if (buffer.length >= 3 && buffer[0] === 0xEF && buffer[1] === 0xBB && buffer[2] === 0xBF) return buffer.slice(3).toString('utf8');
-    if (typeof TextDecoder !== 'undefined') {
-        try {
-            return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-        } catch {
-            try { return new TextDecoder('windows-1252').decode(buffer); } catch { /* fall through */ }
-        }
-    }
-    return buffer.toString('utf8');
+    return isUtf8(buffer) ? buffer.toString('utf8') : decodeWindows1252(buffer);
 }
 
 // === Delimiter detection ====================================================

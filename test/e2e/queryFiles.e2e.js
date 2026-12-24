@@ -544,4 +544,96 @@ suite('e2e: the open queries (tabs), the drafts and the files', function () {
 		await p.close();
 		check.done();
 	});
+
+	test('a query never changes database by itself: a database that is gone runs nothing', async () => {
+		const check = checker();
+		const p = await openPage();
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		const list = (databases, currentDatabase) => post({ command: 'databasesLoaded', databases, currentDatabase });
+		await p.click('.tab-button[data-tab="query"]');
+		await type(p, 'DELETE FROM dbo.Orders');
+		check((await tabs(p))[0].database === 'AppDb', 'the query is on AppDb');
+
+		// AppDb is dropped: the list comes back without it.
+		await list(['master', 'Other'], 'AppDb');
+		check((await tabs(p))[0].database === 'AppDb', 'it stays on AppDb');
+		check(await p.evaluate(() => document.getElementById('databaseSelect').value) === '', 'nothing is selected');
+		check(await p.evaluate(() => /AppDb, the database of this query/.test(document.getElementById('queryStatus').textContent)), 'and it is said');
+		await p.evaluate(() => { window.__sent.length = 0; window.queryManager.runQuery(); });
+		check(!(await sent(p)).some(m => m.command === 'executeQuery'), 'nothing runs');
+
+		await p.evaluate(() => window.queryFileManager.addDraftTab());
+		await p.evaluate(() => window.queryFileManager.switchTab(window.queryFileManager.tabs[0].id));
+		check((await tabs(p))[0].database === 'AppDb', 'nor when it is left and shown again');
+		await list(['master', 'AppDb'], null);
+		check(await p.evaluate(() => document.getElementById('databaseSelect').value) === 'AppDb', 'AppDb is back: so is the query');
+
+		// Another saved connection of the same server is opened on another database.
+		await post({ command: 'selectDatabase', database: 'master' });
+		const after = await tabs(p);
+		check(after[0].database === 'AppDb' && after.length === 3, 'the query keeps its tab: ' + JSON.stringify(after));
+
+		// A USE that was run moves the tab, like in SSMS.
+		await p.evaluate(() => window.queryFileManager.switchTab(window.queryFileManager.tabs[0].id));
+		const tabId = await activeId(p);
+		await post({ command: 'queryResult', tabId, durationMs: 5, timeline: [], resultSets: [], rowsAffected: [], movedTo: 'master' });
+		check((await tabs(p))[0].database === 'master' && await p.evaluate(() => document.getElementById('databaseSelect').value) === 'master', 'the USE is followed');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('the schema of another connection does not move the queries', async () => {
+		const check = checker();
+		const p = await openPage();
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		await p.click('.tab-button[data-tab="query"]');
+		await type(p, 'UPDATE dbo.T SET a = 1');
+		await post({ command: 'schemaSourceChanged', active: true, activeName: 'DEV', schema: { name: 'DEV' }, run: { name: 'PROD' } });
+		await post({ command: 'databasesLoaded', databases: ['master', 'DevDb'], currentDatabase: null });
+		await post({ command: 'queryDatabases', databases: ['master', 'AppDb'] });
+		const state = () => p.evaluate(() => ({ run: window.queryManager.targetDatabase(), tab: window.queryFileManager.tabs[0].database }));
+		check(JSON.stringify(await state()) === '{"run":"AppDb","tab":"AppDb"}', 'it still runs on AppDb: ' + JSON.stringify(await state()));
+		await post({ command: 'schemaSourceChanged', active: false, activeName: '', schema: null, run: null });
+		await post({ command: 'databasesLoaded', databases: ['master', 'AppDb'], currentDatabase: null });
+		check(JSON.stringify(await state()) === '{"run":"AppDb","tab":"AppDb"}', 'and when the schema comes back too: ' + JSON.stringify(await state()));
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
+	test('what is typed without a pause is kept, and Ctrl sends what waits', async () => {
+		const check = checker();
+		const p = await openPage();
+		await p.click('.tab-button[data-tab="query"]');
+		await p.click('.cm-content');
+		const kept = async () => (await sent(p)).filter(m => m.command === 'saveDraftRecovery').map(m => m.drafts.map(d => d.content).join());
+		await p.keyboard.type('SELECT 1 AS a, 2 AS b, 3 AS c', { delay: 60 });
+		check((await kept()).length > 0, 'kept while typing');
+		await p.keyboard.type('X');
+		await p.keyboard.down('Control');
+		check((await kept()).pop().endsWith('cX'), 'the last letter too, before the W of Ctrl+W: ' + (await kept()).pop());
+		await p.keyboard.up('Control');
+		await p.close();
+		check.done();
+	});
+
+	test('Save, asked when a file is closed, saves it then closes it', async () => {
+		const check = checker();
+		const p = await openPage();
+		const post = async m => { await p.evaluate(x => window.postMessage(x, '*'), m); await p.waitForTimeout(100); };
+		await p.click('.tab-button[data-tab="query"]');
+		await post({ command: 'sqlFileOpened', path: '/w/a.sql', name: 'a.sql', content: 'SELECT 1', encoding: 'windows1252', eol: 'lf', version: 'v1' });
+		await type(p, '-- ');
+		await p.evaluate(() => window.queryFileManager.closeTab(window.queryFileManager.activeTabId));
+		await post({ command: 'discardConfirmed', discard: false, save: true });
+		const save = (await sent(p)).filter(m => m.command === 'saveSqlFile').pop();
+		check(save && save.version === 'v1' && save.encoding === 'windows1252', 'the file is saved: ' + JSON.stringify(save));
+		check((await tabs(p)).some(t => t.fileName === 'a.sql'), 'and stays until it is');
+		await post({ command: 'sqlFileSaved', path: '/w/a.sql', success: true, version: 'v2' });
+		check(!(await tabs(p)).some(t => t.fileName === 'a.sql'), 'then it closes');
+		check(p.errors.length === 0, 'no page error: ' + p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
 });

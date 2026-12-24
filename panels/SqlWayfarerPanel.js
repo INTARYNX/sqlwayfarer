@@ -163,7 +163,9 @@ class SqlWayfarerPanel {
         // server+login another open tab already has, and reveal that tab
         // instead - see PanelRegistry.findByConnectionIdentity.
         const panelController = {
-            findDuplicate: identity => this._panelRegistry.findByConnectionIdentity(identity, this),
+            findDuplicate: identity => this._panelRegistry.findByConnectionIdentity(identity, this,
+                // A production connection has a tab of its own: see ConnectionLauncher.
+                other => typeof other._isProduction !== 'function' || other._isProduction() === this._isProduction()),
             reveal: panel => panel.reveal(),
             // Shown as a VS Code notification: the refused tab's own status
             // line is easy to miss, and the focus has just moved to the
@@ -179,7 +181,7 @@ class SqlWayfarerPanel {
         const riskParser = new BabelfishSqlParser();
         riskParser.setEnabled(true);
         this._query = new QueryHandlers(post, this._connectionManager, context.globalState, new QueryRiskAnalyzer(riskParser), getConnectionIdentity, () => this._isProduction(), context.workspaceState, () => readSessionOptions(vscode.workspace.getConfiguration('sqlwayfarer.query')));
-        this._queryFiles = new QueryFileHandlers(post, context.globalState, getConnectionIdentity, context.workspaceState);
+        this._queryFiles = new QueryFileHandlers(post, context.globalState, getConnectionIdentity, context.workspaceState, path.join(context.globalStorageUri.fsPath, 'drafts'));
         this._export = new ExportHandlers(post, this._dataDictionaryService);
         this._script = new ScriptHandlers(post, new ScriptGeneratorService(this._schemaRouter, this._databaseService));
         // The instance tree is always the connection the queries run on - never a schema source -
@@ -830,10 +832,10 @@ class SqlWayfarerPanel {
             case 'listSqlFiles':                await qf.handleListSqlFiles(); break;
             case 'openSqlFile':                  await qf.handleOpenSqlFile(message.path, message.line); break;
             case 'searchSqlFiles':               await qf.handleSearchSqlFiles(message.query, message.regex, message.id); break;
-            case 'saveSqlFile':                  await qf.handleSaveSqlFile(message.path, message.content, message.encoding, message.eol); break;
+            case 'saveSqlFile':                  await qf.handleSaveSqlFile(message.path, message.content, message.encoding, message.eol, message.version); break;
             case 'saveSqlFileAs':                await qf.handleSaveSqlFileAs(message.content, message.suggestedName, message.encoding, message.eol); break;
             case 'getDraftRecovery':            await qf.handleGetDraftRecovery(); break;
-            case 'saveDraftRecovery':           qf.handleSaveDraftRecovery(message.drafts); break;
+            case 'saveDraftRecovery':           qf.handleSaveDraftRecovery(message.drafts, message.recovered === true); break;
             case 'confirmDiscardChanges':       await qf.handleConfirmDiscardChanges(message.name); break;
 
             // SQL snippets
@@ -1048,11 +1050,17 @@ class SqlWayfarerPanel {
         try { await this._query.closeSession(action); } catch (error) { console.warn('Error closing the query session:', error); }
     }
 
-    // VS Code is closing: the only thing that would stay on the server.
-    endRecording() { return this._recorder.dispose(); }
+    // VS Code is closing: the unsaved queries are let go for the next window, and the only thing that
+    // would stay on the server is removed.
+    endRecording() {
+        this._queryFiles.dispose();
+        return this._recorder.dispose();
+    }
 
     async dispose() {
         this._disposed = true;
+        // First, and at once: VS Code may be closing.
+        this._queryFiles.dispose();
         if (this._keyboard) this._keyboard.onPanelClosed(this);
         this._panelRegistry.unregister(this);
         if (this._claudeLink) this._claudeLink.refresh();

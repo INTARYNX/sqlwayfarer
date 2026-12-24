@@ -29,7 +29,7 @@ class SchemaSourceManager {
         this._schema = null;
         if (this.select) this.select.addEventListener('change', () => this.choose(this.select.value));
         if (this.bannerReset) this.bannerReset.addEventListener('click', () => this.choose(''));
-        if (this.runSelect) this.runSelect.addEventListener('change', () => this.onQueryDatabaseChosen(this.runSelect.value));
+        if (this.runSelect) this.runSelect.addEventListener('change', () => this.onRunSelected(this.runSelect.value));
     }
 
     // Asked after every connection: which saved connections the schema can come from.
@@ -79,10 +79,14 @@ class SchemaSourceManager {
         if (!message.restoring) {
             const explorerSelect = document.getElementById('databaseSelect');
             if (explorerSelect && explorerSelect.value) {
+                // The other server often has a database of the same name: it is the one to open.
+                if (window.explorerManager) window.explorerManager.preferredDatabase = explorerSelect.value;
                 explorerSelect.value = '';
                 explorerSelect.dispatchEvent(new Event('change'));
             }
             this.queryDatabase = '';
+            // Each query keeps its database through the change, whatever tab is showing.
+            if (window.queryFileManager) window.queryFileManager.awaitDatabases();
         }
         this.render();
         if (this.active) vscode.postMessage({ command: 'getQueryDatabases' });
@@ -94,6 +98,8 @@ class SchemaSourceManager {
         this.fillRunSelect();
         // The same name on both servers is the usual case: take it.
         this.adoptSchemaDatabase(appState.currentDatabase);
+        // The query on screen keeps the database it had.
+        if (window.queryFileManager) window.queryFileManager.onDatabasesLoaded();
     }
 
     // The Explorer moved to another database: follow it when the run side has one of that name.
@@ -101,6 +107,12 @@ class SchemaSourceManager {
         if (!this.active || this.queryDatabase || !database) return;
         const match = this.queryDatabases.find(db => db.toLowerCase() === database.toLowerCase());
         if (match) this.onQueryDatabaseChosen(match);
+    }
+
+    // Chosen by the user: the query on screen takes it.
+    onRunSelected(database) {
+        if (window.queryFileManager) window.queryFileManager.onRunDatabaseChosen(database);
+        this.onQueryDatabaseChosen(database);
     }
 
     onQueryDatabaseChosen(database) {

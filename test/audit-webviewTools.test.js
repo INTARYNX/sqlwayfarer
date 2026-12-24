@@ -62,7 +62,7 @@ function setupPage(extra) {
 		cytoscape: null, cytoscapeDagre: null, ResizeObserver: null,
 		explorerManager: null, commentsManager: null, codeViewManager: null,
 		dataCompareManager: null, recentChanges: null, queryFileManager: null,
-		tabManager: null, instanceTree: null,
+		tabManager: null, instanceTree: null, addEventListener() {},
 		localStorage: { getItem() { return null; }, setItem() {} }
 	}, options.window || {});
 	global.vscode = { postMessage: (message) => sent.push(message) };
