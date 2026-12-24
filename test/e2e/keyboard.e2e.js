@@ -35,6 +35,32 @@ suite('e2e: keyboard shortcuts', function () {
 		return p;
 	};
 
+	test('the undo VS Code asks of the page is the one of the editor', async () => {
+		const check = checker();
+		const p = await open();
+		const text = 'select a from dbo.T_VENTE where b = 1';
+		await p.text(text);
+		await p.select(0, text.length);
+		await p.run('query.uppercase');
+		await p.click('.cm-content');
+		await p.keyboard.press('End');
+		await p.keyboard.type(' AND C = 2');
+		const undo = command => p.evaluate(c => document.execCommand(c), command);
+		await undo('undo');
+		check(await p.text() === text.toUpperCase(), `the typing goes: ${await p.text()}`);
+		await undo('undo');
+		check(await p.text() === text, `then the change of case, whole: ${await p.text()}`);
+		await undo('redo');
+		await undo('redo');
+		check(await p.text() === `${text.toUpperCase()} AND C = 2`, `and both come back: ${await p.text()}`);
+
+		// A plain field keeps the undo of the browser.
+		await p.click('#queryFilesFilter, .query-files-filter input, input[type="text"]:visible').catch(() => {});
+		check(p.errors.length === 0, `no page error: ${p.errors.join(' | ')}`);
+		await p.close();
+		check.done();
+	});
+
 	test('the commands run, comment, change the case, hide the results and open queries', async () => {
 		const check = checker();
 		const p = await open();

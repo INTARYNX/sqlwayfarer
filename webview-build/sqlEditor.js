@@ -23,7 +23,7 @@
 // coordsAtPos vs the old mirror-div trick), see its own comments.
 import { EditorView, keymap, lineNumbers, drawSelection, dropCursor, rectangularSelection, crosshairCursor, placeholder, Decoration, ViewPlugin, hoverTooltip } from '@codemirror/view';
 import { EditorState, EditorSelection, RangeSetBuilder, Compartment, StateEffect, StateField } from '@codemirror/state';
-import { defaultKeymap, history, historyKeymap, indentWithTab, lineComment, lineUncomment } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, lineComment, lineUncomment, redo, undo } from '@codemirror/commands';
 import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language';
 import { sql, MSSQL } from '@codemirror/lang-sql';
 import { search, searchKeymap, openSearchPanel, gotoLine, SearchQuery, setSearchQuery, findNext } from '@codemirror/search';
@@ -257,6 +257,22 @@ function baseExtensions(options, historyBox) {
     ];
 }
 
+// VS Code keeps Ctrl+Z and Ctrl+Y for itself: the page never gets the keys, it is asked to run
+// document.execCommand('undo'). That is the undo of the browser, which knows nothing of the changes
+// CodeMirror made (a format, a completion) and puts letters back at the wrong place. In an editor,
+// it is the undo of the editor that runs.
+const views = new Set();
+function routeUndoToEditor() {
+    const native = document.execCommand.bind(document);
+    document.execCommand = (command, ...rest) => {
+        const run = { undo, redo }[String(command).toLowerCase()];
+        const view = run && [...views].find(v => v.contentDOM.contains(document.activeElement));
+        if (!view) return native(command, ...rest);
+        run(view);
+        return true;
+    };
+}
+
 // Thin adapter: the EditorView lives inside `container` (kept as the mount
 // point so document.getElementById('queryInput') still resolves the way the
 // rest of the webview expects), and the handful of textarea-shaped
@@ -313,6 +329,8 @@ function attach(container, options = {}) {
     };
 
     container.cmView = view;
+    if (views.size === 0) routeUndoToEditor();
+    views.add(view);
     hintsOwner.set(view, container);
 
     // Forgets what can be undone. For a text that replaces the whole content (a
