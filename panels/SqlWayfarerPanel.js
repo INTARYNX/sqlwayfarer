@@ -159,6 +159,15 @@ class SqlWayfarerPanel {
         this._relatedTablesService = new RelatedTablesService(this._indexService, this._databaseService);
 
         const post = msg => this.post(msg);
+        // The questions of the extension, in a dialog of VS Code (a page cannot open one). `askHere` is
+        // for what is done on the connection of this tab: it says when it is a production one.
+        const ask = async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action;
+        const askHere = (message, detail, action) => ask(this._isProduction() ? `PRODUCTION: ${message}` : message, detail, action);
+        // The Explorer can read another connection than the one of the tab.
+        const schemaIsProduction = () => {
+            const source = this._schemaSource.activeName && this._connectionStorage.getConnection(this._schemaSource.activeName);
+            return source ? !!source.production : this._isProduction();
+        };
         const getDb = () => this._currentSelectedDatabase;
         const getConnectionIdentity = () => this.connectionIdentity;
         const broadcast = msg => this._panelRegistry.broadcast(msg);
@@ -179,7 +188,7 @@ class SqlWayfarerPanel {
 
         this._conn = new ConnectionHandlers(post, this._connectionManager, this._connectionStorage, panelController);
         this._db = new DatabaseHandlers(post, this._databaseService, this._dependencyService, this._indexService, getDb);
-        this._comments = new CommentsHandlers(post, this._commentsService);
+        this._comments = new CommentsHandlers(post, this._commentsService, { confirm: ask, isProduction: schemaIsProduction, getServerName: () => this._schemaRouter.getServerName() });
         this._idx = new IndexHandlers(post, this._indexService, this._dependencyService, getDb);
         this._query = new QueryHandlers(post, this._connectionManager, context.globalState, new QueryRiskAnalyzer(), getConnectionIdentity, () => this._isProduction(), context.workspaceState, () => readSessionOptions(vscode.workspace.getConfiguration('sqlwayfarer.query')));
         this._queryFiles = new QueryFileHandlers(post, context.globalState, getConnectionIdentity, context.workspaceState, path.join(context.globalStorageUri.fsPath, 'drafts'));
@@ -227,7 +236,7 @@ class SqlWayfarerPanel {
                 createVsCodeTokenFetcher(vscode),
                 path.join(this._extensionUri.fsPath, 'helper', 'SqlWayfarerSspi.exe')
             ),
-            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+            confirm: ask,
             saveFile: async (defaultName) => {
                 const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
                 const uri = await vscode.window.showSaveDialog({
@@ -240,7 +249,7 @@ class SqlWayfarerPanel {
         this._dataCompare = new DataCompareHandlers(post, {
             connectionManager: this._connectionManager,
             schemaCompare: this._compare,
-            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+            confirm: ask,
             saveFile: async (defaultName) => {
                 const folder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
                 const uri = await vscode.window.showSaveDialog({
@@ -265,7 +274,7 @@ class SqlWayfarerPanel {
             connectionManager: this._connectionManager,
             query: this._query,
             ask: async (prompt, value, validateInput) => vscode.window.showInputBox({ prompt, value, validateInput }),
-            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action
+            confirm: askHere
         });
         this._footprint = new FootprintHandlers(post, this._writeFootprintService, this._dataDictionaryService, getDb, this._relatedTablesService, this._databaseService);
         this._queryGraph = new QueryGraphHandlers(post, this._queryGraphService, getDb);
@@ -274,17 +283,14 @@ class SqlWayfarerPanel {
         this._proof = new ProofHandlers(post, {
             proof: new ExecutionProof(this._schemaRouter, statementParser),
             scriptGenerator: new ScriptGeneratorService(this._schemaRouter, this._databaseService),
-            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+            confirm: ask,
             getServerName: () => this._schemaRouter.getServerName(),
-            isProduction: () => {
-                const source = this._schemaSource.activeName && this._connectionStorage.getConnection(this._schemaSource.activeName);
-                return source ? !!source.production : this._isProduction();
-            }
+            isProduction: schemaIsProduction
         });
         // What an application sends: always on the connection of this tab.
         this._recorder = new RecorderHandlers(post, {
             recorder: new Recorder(this._connectionManager),
-            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+            confirm: ask,
             getServerName: () => this._connectionManager.getServerName(),
             isProduction: () => this._isProduction()
         });

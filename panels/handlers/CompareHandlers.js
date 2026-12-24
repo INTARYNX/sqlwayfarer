@@ -121,12 +121,18 @@ class CompareHandlers {
         }
     }
 
+    // The start of a question about a connection (null: the one of the tab) marked as production.
+    _warning(connection) {
+        const saved = this._connectionStorage && this._connectionStorage.getSavedConnections().find(item => item.name === (connection || this._getOwnName()));
+        return saved && saved.production ? 'PRODUCTION: ' : '';
+    }
+
     async handleTakeSnapshot(database) {
         try {
             const plan = await planSnapshot(this._connectionManager, database, this._now());
             const detail = `${plan.sql}\n\nThe snapshot is read-only and grows as ${database} changes (copy on write); `
                 + `${database} cannot be dropped or restored while it exists. Drop it when it is no longer needed.`;
-            if (!(await this._confirm(`Take a snapshot of ${database}?`, detail, 'Take snapshot'))) return;
+            if (!(await this._confirm(`${this._warning(null)}Take a snapshot of ${database}?`, detail, 'Take snapshot'))) return;
             const name = await createSnapshot(this._connectionManager, plan);
             this._post({ command: 'compareSnapshotDone', name, action: 'taken' });
         } catch (error) {
@@ -139,7 +145,7 @@ class CompareHandlers {
         try {
             const snapshot = (await listSnapshots(this._connectionManager, database)).find(s => s.name === name);
             if (!snapshot) { this._fail(`${name} is not a snapshot of ${database}.`); return; }
-            if (!(await this._confirm(`Drop the snapshot ${name}?`, `DROP DATABASE [${name}]\n\nThe snapshot is gone; ${database} is not touched.`, 'Drop snapshot'))) return;
+            if (!(await this._confirm(`${this._warning(null)}Drop the snapshot ${name}?`, `DROP DATABASE [${name}]\n\nThe snapshot is gone; ${database} is not touched.`, 'Drop snapshot'))) return;
             await dropSnapshot(this._connectionManager, name);
             this._post({ command: 'compareSnapshotDone', name, action: 'dropped' });
         } catch (error) {
@@ -264,7 +270,7 @@ Object.assign(CompareHandlers.prototype, {
             if (built.lost.length > 0) lines.push(`What ${database} loses: ${built.lost.slice(0, MAX_LISTED * 2).join(', ')}${built.lost.length > MAX_LISTED * 2 ? `, and ${built.lost.length - MAX_LISTED * 2} more` : ''}.`);
             if (built.warnings.length > 0) lines.push(...built.warnings);
             lines.push('', 'It runs in one transaction and stops at the first error: the database is then as it was.');
-            if (!(await this._confirm(`Apply ${built.steps} step(s) to ${database} on ${label}?`, lines.join('\n'), 'Apply'))) {
+            if (!(await this._confirm(`${this._warning(connection)}Apply ${built.steps} step(s) to ${database} on ${label}?`, lines.join('\n'), 'Apply'))) {
                 this._post({ command: 'compareApplyDeclined' });
                 return;
             }

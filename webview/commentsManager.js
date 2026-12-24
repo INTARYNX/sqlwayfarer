@@ -37,10 +37,12 @@ class CommentsManager {
 
     // Called when an object is selected in the Explorer
     loadCommentsForObject(database, objectName, objectType) {
+        const same = this.currentDatabase === database && this.currentObject === objectName;
         this.currentDatabase = database;
         this.currentObject = objectName;
         this.currentObjectType = objectType;
-        this.editingMode = false;
+        // A save reads the object again: the mode stays, or each column would have to be asked for anew.
+        if (!same) this.editingMode = false;
 
         if (objectType === 'Table') {
             // Load table and column comments
@@ -196,6 +198,7 @@ class CommentsManager {
     // Display object comments (for views, procedures, functions)
     displayObjectComments(properties) {
         this.currentProperties = properties;
+        const kind = properties.objectType || this.currentObjectType || 'object';
         
         let html = `
             <div class="comments-header">
@@ -211,11 +214,11 @@ class CommentsManager {
             <div class="comments-content">
                 <div class="comment-section">
                     <div class="comment-section-header">
-                        <h4><i class="codicon codicon-note"></i> ${properties.objectType} Description</h4>
+                        <h4><i class="codicon codicon-note"></i> ${kind} Description</h4>
                         ${this.editingMode ? '<button class="edit-btn" data-action="editObjectDescription">Edit</button>' : ''}
                     </div>
                     <div class="comment-display">
-                        ${this.formatDescriptionBox(properties.description, `No description set for this ${properties.objectType.toLowerCase()}.`)}
+                        ${this.formatDescriptionBox(properties.description, `No description set for this ${kind.toLowerCase()}.`)}
                     </div>
                 </div>
             </div>
@@ -389,10 +392,9 @@ class CommentsManager {
         };
 
         const handleDelete = () => {
-            if (confirm('Are you sure you want to delete this description?')) {
-                onSave(''); // Empty string to delete
-                closeModal();
-            }
+            // The extension asks: the dialogs of the browser do not open in a page of VS Code.
+            onSave('');
+            closeModal();
        };
 
        saveBtn.addEventListener('click', handleSave);
@@ -440,7 +442,7 @@ class CommentsManager {
                this.refreshComments();
            }, 500);
        } else {
-           this.showStatus(result.message, 'error');
+           this.showStatus(result.message, result.cancelled ? 'info' : 'error');
        }
    }
 
@@ -452,7 +454,7 @@ class CommentsManager {
                this.refreshComments();
            }, 500);
        } else {
-           this.showStatus(result.message, 'error');
+           this.showStatus(result.message, result.cancelled ? 'info' : 'error');
        }
    }
 

@@ -62,7 +62,7 @@ function setup(options = {}, answers = {}) {
 		now: () => NOW,
 		saveFile: options.saveFile,
 		writeFile: options.writeFile,
-		connectionStorage: { getSavedConnections: () => [{ name: 'Me', server: 'srv' }, { name: 'Prod', server: 'prod-sql' }] },
+		connectionStorage: { getSavedConnections: () => [{ name: 'Me', server: 'srv' }, { name: 'Prod', server: 'prod-sql', production: true }] },
 		getOwnName: () => 'Me',
 		createManager: () => {
 			const other = fakeManager(options.otherTables || { Live: ['id'] }, { name: 'prod-sql' });
@@ -302,7 +302,7 @@ suite('CompareHandlers', () => {
 			await handlers.handleCompare('Db', 'Ref');
 			posts.length = 0;
 			await handlers.handleApply(IDS, false, false, 'Prod', 'Live');
-			assert.strictEqual(confirmed[0].message, 'Apply 1 step(s) to Live on prod-sql (Prod)?');
+			assert.strictEqual(confirmed[0].message, 'PRODUCTION: Apply 1 step(s) to Live on prod-sql (Prod)?');
 			assert.strictEqual(ran(others.last).length, 1);
 			assert.strictEqual(ran(manager).length, 0, 'not on this connection');
 		});

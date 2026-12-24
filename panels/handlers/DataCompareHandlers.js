@@ -151,7 +151,7 @@ class DataCompareHandlers {
             const manager = await this._schemaCompare._managerFor(connection);
             const label = this._schemaCompare._label(connection, manager);
             const lines = [`Target: ${database} on ${label}`, ...built.warnings, '', 'It runs in one transaction and stops at the first error: the database is then as it was.'];
-            if (!(await this._confirm(`Apply ${built.steps} step(s) to ${database} on ${label}?`, lines.join('\n'), 'Apply'))) {
+            if (!(await this._confirm(`${this._schemaCompare._warning ? this._schemaCompare._warning(connection) : ''}Apply ${built.steps} step(s) to ${database} on ${label}?`, lines.join('\n'), 'Apply'))) {
                 this._post({ command: 'dataApplyDeclined' });
                 return;
             }
