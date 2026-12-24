@@ -16,6 +16,8 @@ const INSTANCE_FILTER_HINT = 'Filter databases and objects…';
 const INSTANCE_FILTER_MAX_ROWS = 200;       // of one folder, while filtering: thousands are no answer
 const isSystemDatabaseName = name => INSTANCE_SYSTEM_DATABASES.includes(String(name).toLowerCase());
 
+// What the table designer adds under a table, by folder.
+const INSTANCE_DESIGNED_PARTS = { columns: 'New Column…', keys: 'New Key…', constraints: 'New Constraint…' };
 // Found in the definitions, but with no folder of their own in the tree: the triggers.
 const INSTANCE_OTHER_GROUP = { group: 'Other', label: 'Triggers and others' };
 const INSTANCE_GROUPED_TYPES = ['Table', 'View', 'Procedure', 'Function'];
@@ -164,7 +166,7 @@ class InstanceTree {
             if (!Array.isArray(entry)) { pending(key, depth, entry); return; }
             for (const part of entry) {
                 const partKey = `part:${key}:${part.id}`;
-                const open = push({ key: partKey, kind: 'part', depth, database, object, label: part.label, count: part.items.length, open: part.items.length ? expanded.has(partKey) : undefined });
+                const open = push({ key: partKey, kind: 'part', depth, database, object, part: part.id, label: part.label, count: part.items.length, open: part.items.length ? expanded.has(partKey) : undefined });
                 if (open) part.items.forEach((item, i) => rows.push({ key: `item:${partKey}:${i}`, kind: 'item', depth: depth + 1, database, object, part: part.id, item }));
             }
         };
@@ -746,7 +748,7 @@ class InstanceTree {
             case 'item': {
                 const own = { primaryKey: 'key', key: 'key', foreignKey: 'fk', index: 'index', trigger: 'trigger' }[row.item.icon];
                 if (own) return { type: row.item.icon === 'primaryKey' ? 'PrimaryKey' : row.item.icon === 'trigger' ? 'Trigger' : 'Part', html: swIcon(own) };
-                return { type: 'Part', html: codicon({ parameter: 'symbol-parameter', constraint: 'symbol-ruler' }[row.item.icon] || 'symbol-field') };
+                return { type: 'Part', html: codicon({ parameter: 'symbol-parameter', constraint: 'symbol-ruler', statistic: 'graph' }[row.item.icon] || 'symbol-field') };
             }
             default: return folder;
         }
@@ -914,9 +916,33 @@ class InstanceTree {
                 Object.assign({}, newQuery, { separatorBefore: true })
             ];
             case 'object': return this._objectMenu(node, row, at, newQuery, copy);
-            case 'part': return [newQuery, refresh];
-            default: return [copy(node.item.name), newQuery];
+            case 'part': return [...this._partItems(node), Object.assign({}, newQuery, { separatorBefore: true }), refresh];
+            default: return [...this._partItems(node), Object.assign(copy(node.item.name), { separatorBefore: true }), newQuery];
         }
+    }
+
+    // The menu of Columns, Keys, Indexes... of a table, and of what they hold: what the designer
+    // makes, then the forms and the reports of the Management tab, filled in.
+    _partItems({ database, object, part, item }) {
+        const manager = window.managementManager;
+        const isTable = object.object_type === 'Table';
+        const design = label => ({ label, title: 'In the table designer: a script is written', onClick: () => window.tableDesigner.openTable(database, object.schema_name || 'dbo', object.object_name) });
+        const items = [];
+        if (isTable && !item && part === 'triggers') items.push({ label: 'New Trigger…', onClick: () => this.newQuery(database, InstanceTree.triggerTemplate(object)) });
+        if (isTable && !item && INSTANCE_DESIGNED_PARTS[part]) items.push(design(INSTANCE_DESIGNED_PARTS[part]));
+        for (const link of manager ? linksOfPart(object.object_type, part, object.qualified_name, item) : []) {
+            const action = manager.actions.get(link.action);
+            if (!action || manager.blockedReason(action)) continue;
+            items.push({ label: link.label, title: action.description, separatorBefore: link.apart && items.length > 0, onClick: () => manager.openAction(link.action, link.values, database) });
+        }
+        if (isTable && item && ['columns', 'keys', 'constraints', 'indexes'].includes(part)) items.push(Object.assign(design('Design'), { separatorBefore: items.length > 0 }));
+        return items;
+    }
+
+    static triggerTemplate(object) {
+        const bracket = name => `[${String(name).replace(/]/g, ']]')}]`;
+        const schema = bracket(object.schema_name || 'dbo');
+        return `CREATE TRIGGER ${schema}.NewTrigger\nON ${schema}.${bracket(object.object_name)}\nAFTER INSERT, UPDATE\nAS\nBEGIN\n    SET NOCOUNT ON;\n\nEND;\n`;
     }
 
     _objectMenu(node, row, at, newQuery, copy) {

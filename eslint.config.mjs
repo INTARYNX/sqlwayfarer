@@ -91,6 +91,7 @@ export default [{
             MANAGEMENT_CURRENT: "readonly",
             MANAGEMENT_SERVER_LISTS: "readonly",
             linksOfRow: "readonly",
+            linksOfPart: "readonly",
             overviewHtml: "readonly",
             overviewHover: "readonly",
             overviewLeave: "readonly",

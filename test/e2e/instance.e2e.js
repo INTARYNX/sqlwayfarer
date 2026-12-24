@@ -454,6 +454,43 @@ suite('e2e: the instance tree', function () {
 		check.done();
 	});
 
+	test('the folders under a table, and what they hold, lead to Management with the form filled in', async () => {
+		const check = checker();
+		const p = await connected({ sidePanel: 'instance' });
+		await p.click('.instance-row[data-key="db:AppDb"]');
+		await p.say({ command: 'instanceObjects', database: 'AppDb', objects: OBJECTS });
+		await p.click('.instance-row[data-key="grp:AppDb:Table"]');
+		await p.click('.instance-row[data-name="dbo.Orders"] .instance-chevron');
+		const folder = (id, label, items) => ({ id, label, items });
+		await p.say({ command: 'instanceParts', database: 'AppDb', schema: 'dbo', name: 'Orders', parts: [
+			folder('columns', 'Columns', [{ name: 'Id', detail: 'int', icon: 'column', identity: true }]), folder('keys', 'Keys', []), folder('constraints', 'Constraints', []),
+			folder('triggers', 'Triggers', []), folder('indexes', 'Indexes', [{ name: 'IX_Day', detail: 'nonclustered', icon: 'index', kind: 'nonclustered' }]), folder('statistics', 'Statistics', [])] });
+		const part = id => `part:obj:AppDb:dbo.Orders:${id}`;
+		const labels = () => p.$$eval('.script-menu .script-menu-item', els => els.map(el => el.textContent));
+		const open = key => p.click(`.instance-row[data-key="${key}"]`, { button: 'right' });
+		const first = { columns: 'New Column…', keys: 'New Key…', constraints: 'New Constraint…', triggers: 'New Trigger…', indexes: 'New Index…', statistics: 'New Statistics…' };
+		for (const id of Object.keys(first)) {
+			await open(part(id));
+			const menu = await labels();
+			check(menu[0] === first[id] && menu.includes('New Query') && menu[menu.length - 1] === 'Refresh', `${id}: ${menu.join(' | ')}`);
+			await p.keyboard.press('Escape');
+		}
+		const form = (action, field) => p.$eval(`.mgmt-action[data-action="${action}"] [data-param="${field}"]`, el => el.value);
+		await p.menu(part('indexes'), 'Fragmentation');
+		check((await p.sent('managementReport')).some(m => m.action === 'I3' && m.params.tableName === 'dbo.Orders'), 'a report runs on the table');
+		await p.click(`.instance-row[data-key="${part('indexes')}"]`);
+		await p.menu(`item:${part('indexes')}:0`, 'Rebuild…');
+		check(await form('M1', 'tableName') === 'dbo.Orders' && await form('M1', 'indexName') === 'IX_Day', 'the form names the index');
+		check((await p.sent('managementScript')).length === 0, 'and waits');
+		await p.menu(part('triggers'), 'New Trigger…');
+		check((await p.editor()).includes('ON [dbo].[Orders]'), 'a new trigger is a template on the table: ' + await p.editor());
+		await p.menu(part('keys'), 'New Key…');
+		check((await p.sent('dataBrowserDesignerOpen')).some(m => m.schema === 'dbo' && m.name === 'Orders'), 'a new key opens the designer');
+		check(p.errors.length === 0, p.errors.join(' | '));
+		await p.close();
+		check.done();
+	});
+
 	test('the doors: a report runs in its tab, a form waits, and Azure SQL Database has no Agent', async () => {
 		const check = checker();
 		const p = await connected({ sidePanel: 'instance' });

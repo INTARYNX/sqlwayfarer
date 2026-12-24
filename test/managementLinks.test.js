@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { REPORT_LINKS, HEALTH_FIXES, OBJECT_LINKS, linksOfRow, managementBadge } = require('../webview/managementLinks');
+const { REPORT_LINKS, HEALTH_FIXES, OBJECT_LINKS, PART_LINKS, linksOfPart, linksOfRow, managementBadge } = require('../webview/managementLinks');
 const { MANAGEMENT_GROUPS, resolveParam } = require('../webview/managementManager');
 const { healthFindings } = require('../database/managementDiagnostics');
 
@@ -71,6 +71,29 @@ suite('Management links', () => {
 			assert.ok(links.filter(link => link.short).length <= 3, `${type}: the menu stays short`);
 			for (const link of links) fits(link, link.values('any.name'), type);
 		}
+	});
+
+	test('the actions of what is under a table fit their forms', () => {
+		const { buildParts } = require('../database/instanceParts');
+		for (const part of buildParts('Table', [])) {
+			assert.ok(PART_LINKS[part.id], `${part.label} has a menu`);
+			for (const link of PART_LINKS[part.id].folder) fits(link, link.values('any.name'), part.label);
+			for (const link of PART_LINKS[part.id].item) fits(link, link.values('any.name', { name: 'one', qualified: 'any.one' }), part.label);
+		}
+	});
+
+	test('an item is offered what fits its state', () => {
+		const labels = (part, item, type = 'Table') => linksOfPart(type, part, 'dbo.T', Object.assign({ name: 'x', qualified: 'dbo.x' }, item)).map(link => link.label);
+		const index = labels('indexes', { kind: 'nonclustered' });
+		assert.ok(index.includes('Disable…') && !index.includes('Enable…'));
+		const disabled = labels('indexes', { kind: 'nonclustered', disabled: true });
+		assert.ok(disabled.includes('Enable…') && disabled.includes('Rebuild…') && !disabled.includes('Disable…') && !disabled.includes('Reorganize…'));
+		assert.deepStrictEqual(linksOfPart('Table', 'indexes', 'dbo.T', { name: 'x', kind: 'clustered columnstore' }).filter(link => link.label === 'Reorganize…').map(link => link.action), ['I16']);
+		assert.ok(!labels('statistics', { ofIndex: true }).includes('Delete…'), 'the statistic of an index goes with it');
+		assert.deepStrictEqual([labels('keys', {}), labels('keys', { unchecked: true }).length], [[], 1]);
+		assert.deepStrictEqual(labels('triggers', {}, 'View'), ['Script Trigger as CREATE', 'Delete…']);
+		assert.deepStrictEqual(linksOfPart('Procedure', 'parameters', 'dbo.P', { name: '@x' }), []);
+		assert.deepStrictEqual(linksOfPart('Table', 'columns', 'dbo.T', { name: 'Full name' })[0].values, { tableName: 'dbo.T', columns: '[Full name]' });
 	});
 
 	test('a cell carries a colour when it is worth a look', () => {

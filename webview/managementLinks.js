@@ -365,6 +365,123 @@ function managementBadge(column, value, row) {
     return tone ? { tone, label: text } : null;
 }
 
+// --- Instance tree: what is under a table ------------------------------------
+// By folder (database/instanceParts.js), the menu of the folder and the one of what it holds,
+// with the words of SSMS. `values(table, item)` fills the form in, `when(item)` says whether the
+// item has it, `apart` starts a new part of the menu.
+
+const partLink = (action, label, values, options) => Object.assign({ action, label, values }, options);
+const apart = { apart: true };
+const ofTable = values => table => Object.assign({ tableName: table }, values);
+const ofIndex = values => (table, item) => Object.assign({ tableName: table, indexName: item.name }, values);
+const ofStatistic = (table, item) => ({ tableName: table, statisticName: item.name });
+// A field that takes a list of columns.
+const listed = name => (/^[\p{L}_][\p{L}\p{N}_@$#]*$/u.test(name) ? name : `[${name.replace(/]/g, ']]')}]`);
+const isRowIndex = item => /^(clustered|nonclustered)$/.test(item.kind);
+const isColumnstore = item => /columnstore/.test(item.kind);
+const isEnabled = item => !item.disabled;
+
+const CHECK_LINK = partLink('T23', 'Check and Enable the Constraints of the Table…', ofTable({ mode: 'CHECK' }), { when: item => item.unchecked });
+
+const PART_LINKS = {
+    columns: {
+        folder: [],
+        item: [
+            partLink('I13', 'New Index on This Column…', (table, item) => ({ tableName: table, columns: listed(item.name) })),
+            partLink('T25', 'Check or Reseed the Identity…', ofTable(), { when: item => item.identity }),
+            partLink('SEC38', 'Mask Its Data…', (table, item) => ({ mode: 'ADD', tableName: table, columnName: item.name }), { apart: true, when: item => !item.computed && !item.masked }),
+            partLink('SEC38', 'Remove Its Mask…', (table, item) => ({ mode: 'DROP', tableName: table, columnName: item.name }), { apart: true, when: item => item.masked }),
+            partLink('SEC20', 'Classify Its Data…', (table, item) => ({ mode: 'ADD', tableName: table, columnName: item.name }), { when: item => !item.computed }),
+            partLink('SEC10', 'Permissions…', (table, item) => ({ level: 'COLUMN', target: table, columns: listed(item.name) }))
+        ]
+    },
+    keys: {
+        folder: [
+            partLink('I10', 'Foreign Keys without an Index', () => ({})),
+            partLink('T22', 'Disabled or Not Trusted', () => ({}))
+        ],
+        item: [
+            partLink('M1', 'Rebuild…', ofIndex(), { when: isRowIndex }),
+            partLink('M2', 'Reorganize…', ofIndex(), { when: isRowIndex }),
+            partLink('T12', 'Compress…', ofIndex(), { when: isRowIndex }),
+            CHECK_LINK,
+            partLink('I6', 'Delete…', ofIndex(), { apart: true, when: item => !!item.kind })
+        ]
+    },
+    constraints: {
+        folder: [
+            partLink('T23', 'Check and Enable All…', ofTable({ mode: 'CHECK' }), apart),
+            partLink('T23', 'Suspend All…', ofTable({ mode: 'NOCHECK' })),
+            partLink('T22', 'Disabled or Not Trusted', () => ({}))
+        ],
+        item: [CHECK_LINK]
+    },
+    triggers: {
+        folder: [
+            partLink('P9', 'Details', ofTable()),
+            partLink('P17', 'Enable All…', ofTable({ mode: 'ENABLE' }), apart),
+            partLink('P17', 'Disable All…', ofTable({ mode: 'DISABLE' })),
+            partLink('P20', 'Order…', ofTable())
+        ],
+        item: [
+            partLink('P10', 'Script Trigger as CREATE', (_table, item) => ({ objectName: item.qualified, mode: 'CREATE' })),
+            partLink('P11', 'Enable…', (table, item) => ({ tableName: table, triggerName: item.name, mode: 'ENABLE' }), { apart: true, when: item => item.disabled }),
+            partLink('P11', 'Disable…', (table, item) => ({ tableName: table, triggerName: item.name, mode: 'DISABLE' }), { apart: true, when: isEnabled }),
+            partLink('P20', 'Order…', (table, item) => ({ tableName: table, triggerName: item.name })),
+            partLink('P10', 'Delete…', (_table, item) => ({ objectName: item.qualified, mode: 'DROP' }), apart)
+        ]
+    },
+    indexes: {
+        folder: [
+            partLink('I13', 'New Index…', ofTable()),
+            partLink('I14', 'New Columnstore Index…', ofTable()),
+            partLink('I1', 'Details', ofTable(), apart),
+            partLink('I3', 'Fragmentation', ofTable()),
+            partLink('M1', 'Rebuild All…', ofTable(), apart),
+            partLink('M2', 'Reorganize All…', ofTable())
+        ],
+        item: [
+            partLink('I5', 'Script Index as CREATE', ofIndex(), { when: isRowIndex }),
+            partLink('M1', 'Rebuild…', ofIndex(), apart),
+            partLink('M2', 'Reorganize…', ofIndex(), { when: item => isEnabled(item) && !isColumnstore(item) }),
+            partLink('I16', 'Reorganize…', ofIndex(), { when: item => isEnabled(item) && isColumnstore(item) }),
+            partLink('I7', 'Enable…', ofIndex({ mode: 'ENABLE' }), { when: item => item.disabled }),
+            partLink('I7', 'Disable…', ofIndex({ mode: 'DISABLE' }), { when: isEnabled }),
+            partLink('T12', 'Compress…', ofIndex(), { when: item => isRowIndex(item) && isEnabled(item) }),
+            partLink('I19', 'Options…', ofIndex(), { when: item => isRowIndex(item) && isEnabled(item) }),
+            partLink('I19', 'Rename…', ofIndex({ option: 'NAME' }), apart),
+            partLink('I6', 'Delete…', ofIndex())
+        ]
+    },
+    statistics: {
+        folder: [
+            partLink('I20', 'New Statistics…', ofTable({ mode: 'CREATE' })),
+            partLink('M3', 'Update All…', ofTable(), apart),
+            partLink('M16', 'Stale Statistics', () => ({}))
+        ],
+        item: [
+            partLink('M10', 'Histogram', ofStatistic),
+            partLink('M3', 'Update…', ofStatistic, { when: item => !item.ofColumnstore }),
+            partLink('I20', 'Stop Its Automatic Updates…', (table, item) => Object.assign({ mode: 'AUTO_UPDATE_OFF' }, ofStatistic(table, item)), { when: item => !item.noRecompute && !item.ofColumnstore }),
+            partLink('I20', 'Update It Automatically…', (table, item) => Object.assign({ mode: 'AUTO_UPDATE_ON' }, ofStatistic(table, item)), { when: item => item.noRecompute && !item.ofColumnstore }),
+            // The one of an index goes with it.
+            partLink('I20', 'Delete…', (table, item) => Object.assign({ mode: 'DROP' }, ofStatistic(table, item)), { apart: true, when: item => !item.ofIndex })
+        ]
+    }
+};
+
+// The forms of these actions list the tables, not the views: under a view, only what takes a trigger.
+const VIEW_PART_ACTIONS = ['P10'];
+
+// [{ action, label, values, apart }] of a folder (no item), or of what is in it.
+function linksOfPart(objectType, part, table, item) {
+    const known = PART_LINKS[part];
+    if (!known || (objectType !== 'Table' && objectType !== 'View')) return [];
+    return (item ? known.item : known.folder)
+        .filter(link => (objectType === 'Table' || VIEW_PART_ACTIONS.includes(link.action)) && (!item || !link.when || link.when(item)))
+        .map(link => ({ action: link.action, label: link.label, values: link.values(table, item), apart: !!link.apart }));
+}
+
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { REPORT_LINKS, HEALTH_FIXES, OBJECT_LINKS, linksOfRow, managementBadge };
+    module.exports = { REPORT_LINKS, HEALTH_FIXES, OBJECT_LINKS, PART_LINKS, linksOfPart, linksOfRow, managementBadge };
 }
