@@ -34,7 +34,7 @@ suite('InstanceHandlers', () => {
 		const handlers = new InstanceHandlers(m => posts.push(m), { connectionManager: { executeQueryInDatabase: () => answers.shift()() } });
 		await handlers.handleGetInstanceParts('A', 'dbo', 'T', 'Table');
 		await handlers.handleGetInstanceParts('A', 'dbo', 'T', 'Table');
-		assert.deepStrictEqual(posts[0].parts.map(p => `${p.label}:${p.items.length}`), ['Columns:1', 'Keys:0', 'Constraints:0', 'Triggers:0', 'Indexes:0']);
+		assert.deepStrictEqual(posts[0].parts.map(p => `${p.label}:${p.items.length}`), ['Columns:1', 'Keys:0', 'Constraints:0', 'Triggers:0', 'Indexes:0', 'Statistics:0']);
 		assert.strictEqual(posts[0].parts[0].items[0].detail, 'PK, int, not null');
 		assert.deepStrictEqual(posts[1], { command: 'instanceParts', database: 'A', schema: 'dbo', name: 'T', message: 'denied' });
 	});

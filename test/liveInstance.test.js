@@ -117,7 +117,8 @@ suite('live SQL Server: instance tree actions', function () {
 			assert.deepStrictEqual(table.Constraints, ['CK_amount: check', 'DF_amount: default']);
 			assert.deepStrictEqual(table.Triggers, ['trg: after']);
 			assert.deepStrictEqual(table.Indexes.slice(1), ['IX_amount: nonclustered, filtered', 'UQ_code: unique, nonclustered']);
-			assert.deepStrictEqual(await read('dbo', 'vUses', 'View'), { Columns: ['id: int, not null'], Triggers: [], Indexes: [] });
+			assert.deepStrictEqual(table.Statistics.slice(0, 1), ['IX_amount: filtered, never updated']);
+			assert.deepStrictEqual(await read('dbo', 'vUses', 'View'), { Columns: ['id: int, not null'], Triggers: [], Indexes: [], Statistics: [] });
 			assert.deepStrictEqual(await read('a', 'p', 'Procedure'), { Parameters: ['@one: int', '@two: nvarchar(10), output'] });
 			assert.deepStrictEqual(await read('a', 'f', 'Function'), { Parameters: ['Returns: bigint', '@x: int'] });
 			assert.deepStrictEqual(await read('a', 't', 'Function'), { Parameters: ['@x: int'], Columns: ['y: int, null'] });
