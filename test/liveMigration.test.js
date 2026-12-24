@@ -73,7 +73,7 @@ const DATA = `
 // The runner the Compare tab applies a script with; the messages of the errors it gives back.
 async function apply(manager, database, script, { stopAfter = Infinity } = {}) {
 	let started = 0;
-	const result = await applyScript(manager, database, script, { shouldStop: () => started++ >= stopAfter });
+	const result = await applyScript(manager, database, script, { shouldStop: () => started++ >= stopAfter, transaction: stopAfter === Infinity });
 	return result.errors.map(e => e.message);
 }
 
@@ -179,6 +179,14 @@ suite('live SQL Server: applying the script of a comparison', function () {
 		assert.ok(middle.done.length + middle.differs.length > 0 && middle.pending.length + middle.differs.length > 0, JSON.stringify(middle));
 		assert.deepStrictEqual(await apply(manager, TARGETS[1], script), []);
 		assert.deepStrictEqual(names(diffModels(current, await read(TARGETS[1]))), []);
+	});
+
+	test('applied and stopped by an error, it leaves the database as it was: the key and the indexes are still there', async () => {
+		const before = JSON.stringify(await read(TARGETS[2]));
+		const script = `${generate({ allowDestructive: true }).script}\nGO\nTHROW 50000, 'the last step fails', 1;`;
+		const run = await applyScript(manager, TARGETS[2], script);
+		assert.deepStrictEqual([run.errors.map(e => e.message), run.rolledBack], [['the last step fails'], true]);
+		assert.strictEqual(JSON.stringify(await read(TARGETS[2])), before);
 	});
 
 	test('the script stops at the first error, and runs from the top once it is fixed', async () => {

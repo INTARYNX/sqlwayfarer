@@ -277,7 +277,7 @@ suite('CompareHandlers', () => {
 			assert.strictEqual(confirmed[0].message, 'Apply 1 step(s) to T1 on srv (this connection)?');
 			assert.ok(confirmed[0].detail.startsWith('Target: T1 on srv (this connection)'));
 			assert.ok(confirmed[0].detail.includes('0 change(s) already as in Db · 1 to do · 0 partly done'));
-			assert.ok(confirmed[0].detail.includes('stops at the first error'));
+			assert.ok(confirmed[0].detail.includes('stops at the first error: the database is then as it was'));
 			assert.strictEqual(confirmed[0].action, 'Apply');
 			assert.strictEqual(ran(manager).length, 1);
 			assert.ok(manager.log.some(l => l === '[null] USE [T1]'));

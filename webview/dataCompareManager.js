@@ -1001,11 +1001,11 @@ class DataCompareManager {
             this.setNote('Nothing to script.', 'error');
             return;
         }
-        if (window.tabManager) window.tabManager.switchTab('query');
-        if (window.queryManager && window.queryManager.openScriptInNewTab) window.queryManager.openScriptInNewTab(message.script);
-        else if (window.queryManager) window.queryManager.setQueryText(message.script);
+        const isSnapshot = !!(this.sources && this.sources.snapshots.some(s => s.name === message.reference));
+        const target = this.el.applyConnection.value ? '' : this.el.applyDatabase.value;
+        const what = CompareManager.openScript(message.script, message.reference, isSnapshot, target);
         const extra = message.warnings.length > 0 ? `${message.warnings.length} warning(s), see the comments` : '';
-        if (window.queryManager) window.queryManager.setStatus(`Script of ${message.steps} step(s) - review it, then run it on the database to change.${extra ? ` (${extra})` : ''}`, '');
+        if (window.queryManager) window.queryManager.setStatus(`Script of ${message.steps} step(s) - ${what}.${extra ? ` (${extra})` : ''}`, '');
     }
 
     onExported(message) {
@@ -1109,8 +1109,8 @@ class DataCompareManager {
         const seconds = (message.durationMs / 1000).toFixed(1);
         const lines = [];
         if (message.errors.length === 0 && !message.stopped) lines.push({ kind: 'success', text: `Applied ${message.steps} step(s) in ${seconds} s.` });
-        else if (message.stopped) lines.push({ kind: 'error', text: `Stopped after ${message.ran} of ${message.batches} batches. Apply again to finish.` });
-        else lines.push({ kind: 'error', text: `The script stopped on an error (${message.ran} of ${message.batches} batches ran).` });
+        else if (message.stopped) lines.push({ kind: 'error', text: `Stopped after ${message.ran} of ${message.batches} batches. ${CompareManager.undoneText(message)}` });
+        else lines.push({ kind: 'error', text: `The script stopped on an error (batch ${message.ran} of ${message.batches}). ${CompareManager.undoneText(message)}` });
         message.errors.forEach(e => lines.push({ kind: 'error', text: `Batch ${e.batch}, line ${e.line}: ${e.message}` }));
         for (const line of lines) {
             const el = document.createElement('div');

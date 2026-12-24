@@ -1108,13 +1108,32 @@ class CompareManager {
         this.el.applyProgressText.textContent = `${message.done} of ${message.total} batches`;
     }
 
+    static undoneText(message) {
+        return message.rolledBack ? `Nothing was changed: ${message.database} is as it was.` : 'What ran before stays.';
+    }
+
+    // Opens a script in a new tab on the database it is for. A comparison goes from the reference to
+    // the current state: the script is for the reference, or for the target that is picked under Apply. For a
+    // snapshot, which is read-only, there is none: the script then stops at once, until one is chosen.
+    static openScript(script, reference, isSnapshot, target) {
+        const database = target || (isSnapshot ? '' : reference);
+        const guard = "RAISERROR(N'Choose the database to change in the list above, then delete these three lines.', 16, 1);\nSET NOEXEC ON;\nGO\n";
+        const text = database ? script : `${guard}${script.trimEnd()}\nGO\nSET NOEXEC OFF;\n`;
+        if (window.queryFileManager && window.queryFileManager.newQueryOn) window.queryFileManager.newQueryOn(database || undefined, text);
+        else {
+            if (window.tabManager) window.tabManager.switchTab('query');
+            if (window.queryManager) window.queryManager.setQueryText(text);
+        }
+        return database ? `review it, then run it on ${database}` : 'choose the database to change, review it, then run it';
+    }
+
     // What came of it: what ran, the errors, and what still differs on the target.
     static resultLines(message) {
         const lines = [];
         const seconds = (message.durationMs / 1000).toFixed(1);
         if (message.errors.length === 0 && !message.stopped) lines.push({ kind: 'success', text: `Applied ${message.steps} step(s) in ${seconds} s.` });
-        else if (message.stopped) lines.push({ kind: 'error', text: `Stopped after ${message.ran} of ${message.batches} batches. Apply again to finish: the script picks up where it is.` });
-        else lines.push({ kind: 'error', text: `The script stopped on an error (${message.ran} of ${message.batches} batches ran). Fix it, then apply again.` });
+        else if (message.stopped) lines.push({ kind: 'error', text: `Stopped after ${message.ran} of ${message.batches} batches. ${CompareManager.undoneText(message)}` });
+        else lines.push({ kind: 'error', text: `The script stopped on an error (batch ${message.ran} of ${message.batches}). ${CompareManager.undoneText(message)}` });
         message.errors.forEach(e => lines.push({ kind: 'error', text: `Batch ${e.batch}, line ${e.line}: ${e.message}` }));
         if (message.errors.length === 0 && !message.stopped) {
             lines.push(message.remainingCount === 0
@@ -1149,11 +1168,10 @@ class CompareManager {
             this.setNote(message.skipped.length > 0 ? `Nothing to script: ${message.skipped.length} step(s) left out (${message.skipped[0].reason})` : 'Nothing to script.', 'error');
             return;
         }
-        if (window.tabManager) window.tabManager.switchTab('query');
-        if (window.queryManager && window.queryManager.openScriptInNewTab) window.queryManager.openScriptInNewTab(message.script);
-        else if (window.queryManager) window.queryManager.setQueryText(message.script);
+        const target = this.el.applyConnection.value ? '' : this.el.applyDatabase.value;
+        const what = CompareManager.openScript(message.script, message.reference, this.isSnapshot(message.reference), target);
         const extra = [message.skipped.length > 0 ? `${message.skipped.length} left out` : '', message.warnings.length > 0 ? `${message.warnings.length} warning(s), see the comments` : ''].filter(Boolean).join(', ');
-        if (window.queryManager) window.queryManager.setStatus(`Script of ${message.steps} step(s) - review it, then run it on the database to change.${extra ? ` (${extra})` : ''}`, '');
+        if (window.queryManager) window.queryManager.setStatus(`Script of ${message.steps} step(s) - ${what}.${extra ? ` (${extra})` : ''}`, '');
     }
 }
 

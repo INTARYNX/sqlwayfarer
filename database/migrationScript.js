@@ -562,6 +562,7 @@ function modelsOf(diff) {
     return { reference: side('reference'), current: side('current') };
 }
 
+const GONE_FOR_GOOD = new Set(['dropTable', 'dropColumn', 'dropModule', 'dropSequence', 'dropSynonym', 'dropUserType', 'dropSchema']);
 const isComputedRebuild = op => op.op === 'alterColumn' && op.changes.includes('computed') && op.to.computed;
 
 // The item of a table that comes back in the place of the one that was released: the same name, or for
@@ -580,6 +581,8 @@ function buildMigrationScript(diff, options = {}) {
     const skipped = [];
     const warnings = [];
     const included = [];
+    // What the target loses: said before the script is applied.
+    const lost = [];
     const models = modelsOf(diff);
 
     // A column of a user-defined type needs its type on the target: the type
@@ -606,6 +609,7 @@ function buildMigrationScript(diff, options = {}) {
         if (asked.has(text)) return;
         asked.add(text);
         steps.push({ phase, change: changeId(change), risk: op.risk, label, batches: list });
+        if (GONE_FOR_GOOD.has(op.op) || (op.op === 'alterColumn' && op.risk === 'destructive' && !isComputedRebuild(op))) lost.push(label);
         if (op.op === 'dropColumn' && op.column) droppedColumns.add(`${String(change.name)}.${String(op.column.name)}`.toLowerCase());
     };
 
@@ -868,7 +872,8 @@ function buildMigrationScript(diff, options = {}) {
         steps: steps.length,
         included,
         skipped,
-        warnings
+        warnings,
+        lost: [...new Set(lost)]
     };
 }
 

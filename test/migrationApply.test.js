@@ -37,10 +37,10 @@ suite('migrationApply.applyScript', () => {
 		const log = [];
 		const progress = [];
 		const result = await applyScript(manager(log), 'My]Db', SCRIPT, { onProgress: (done, total) => progress.push(`${done}/${total}`) });
-		assert.deepStrictEqual(log.slice(0, 4), ['USE [My]]Db]', 'SELECT 1;\n', 'SELECT 2;\n', 'SELECT 3;']);
+		assert.deepStrictEqual(log.slice(0, 6), ['USE [My]]Db]', 'SET XACT_ABORT ON;\nBEGIN TRANSACTION;', 'SELECT 1;\n', 'SELECT 2;\n', 'SELECT 3;', 'COMMIT TRANSACTION;']);
 		// What the script may have left in the pooled connection is cleared, and it goes back to master.
-		assert.ok(log[4].includes('SET ANSI_NULLS ON') && log[4].includes('SET QUOTED_IDENTIFIER ON') && log[4].includes('USE [master]'));
-		assert.strictEqual(log[5], 'release');
+		assert.ok(log[6].includes('SET ANSI_NULLS ON') && log[6].includes('SET QUOTED_IDENTIFIER ON') && log[6].includes('USE [master]'));
+		assert.strictEqual(log[7], 'release');
 		assert.deepStrictEqual(progress, ['1/3', '2/3', '3/3']);
 		assert.deepStrictEqual([result.batches, result.ran, result.errors, result.stopped], [3, 3, [], false]);
 	});
@@ -50,7 +50,15 @@ suite('migrationApply.applyScript', () => {
 		const result = await applyScript(manager(log, ['SELECT 2']), 'Db', SCRIPT);
 		assert.deepStrictEqual(result.errors.map(e => [e.batch, e.line]), [[2, 3]]);
 		assert.ok(!log.includes('SELECT 3;'));
+		assert.ok(!log.includes('COMMIT TRANSACTION;') && log[log.length - 2].startsWith('IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;'));
+		assert.strictEqual(result.rolledBack, true);
 		assert.strictEqual(result.ran, 2);
+	});
+
+	test('the reason the server gives first is in the message', async () => {
+		const failing = { acquireConnection: async () => ({ createRequest: () => ({ batch: async sql => { if (sql.includes('SELECT 1')) throw Object.assign(new Error('Could not drop constraint. See previous errors.'), { precedingErrors: [new Error("The constraint 'PK_A' is being referenced by table 'B'.")] }); return { recordsets: [] }; } }), release: () => {} }) };
+		const result = await applyScript(failing, 'Db', SCRIPT);
+		assert.strictEqual(result.errors[0].message, "The constraint 'PK_A' is being referenced by table 'B'. Could not drop constraint. See previous errors.");
 	});
 
 	test('it can be stopped between batches, and still puts the connection back', async () => {

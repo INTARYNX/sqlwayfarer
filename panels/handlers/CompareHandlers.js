@@ -100,7 +100,7 @@ class CompareHandlers {
             createOrAlter: legacy === true ? false : createOrAlter,
             reference, current: database, now: this._now()
         });
-        this._post({ command: 'compareScript', script: result.script, steps: result.steps, skipped: result.skipped, warnings: result.warnings });
+        this._post({ command: 'compareScript', reference, script: result.script, steps: result.steps, skipped: result.skipped, warnings: result.warnings });
     }
 
     // The picked changes as a zip: the list, the script, and the whole code of each object before and after.
@@ -261,8 +261,9 @@ Object.assign(CompareHandlers.prototype, {
             ];
             if (standing.differs.length > 0) lines.push(`Partly done or different (the script finishes what is half done, and overwrites what is different): ${standing.differs.slice(0, MAX_LISTED).join(', ')}${standing.differs.length > MAX_LISTED ? ', …' : ''}`);
             if (built.skipped.length > 0) lines.push(`${built.skipped.length} step(s) left out: ${built.skipped[0].reason}`);
+            if (built.lost.length > 0) lines.push(`What ${database} loses: ${built.lost.slice(0, MAX_LISTED * 2).join(', ')}${built.lost.length > MAX_LISTED * 2 ? `, and ${built.lost.length - MAX_LISTED * 2} more` : ''}.`);
             if (built.warnings.length > 0) lines.push(...built.warnings);
-            lines.push('', 'The script is re-entrant and stops at the first error: fix it and apply it again.');
+            lines.push('', 'It runs in one transaction and stops at the first error: the database is then as it was.');
             if (!(await this._confirm(`Apply ${built.steps} step(s) to ${database} on ${label}?`, lines.join('\n'), 'Apply'))) {
                 this._post({ command: 'compareApplyDeclined' });
                 return;
@@ -283,7 +284,7 @@ Object.assign(CompareHandlers.prototype, {
             } catch { /* the target cannot be read again: the errors say what happened */ }
             this._post({
                 command: 'compareApplied', connection: connection || null, database, steps: built.steps, ran: run.ran, batches: run.batches,
-                errors: run.errors.slice(0, 5), stopped: run.stopped, durationMs: run.durationMs,
+                errors: run.errors.slice(0, 5), stopped: run.stopped, rolledBack: run.rolledBack, durationMs: run.durationMs,
                 remaining: remaining.slice(0, MAX_LISTED * 2), remainingCount: remaining.length, leftOut: built.skipped.length
             });
         } catch (error) {

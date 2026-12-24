@@ -6,8 +6,9 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 // === Applying the script of a comparison to a database ===
 //
 // classifyTarget says where a database stands against the changes of a script,
-// applyScript runs the script on it the way the editor does (every batch, in
-// order, on one connection; the first batch that fails stops it).
+// applyScript runs the script on it: every batch, in order, on one connection and in one
+// transaction. A batch that fails, or a stop, puts the database back as it was: a script
+// stopped half way would leave a table without the key and the indexes that were out of the way.
 
 const idOf = change => `${change.kind}:${change.name}`;
 
@@ -29,14 +30,23 @@ function classifyTarget(selectedIds, referenceToTarget, targetToCurrent) {
     return result;
 }
 
+// The server says why before it says that it could not: "Cannot drop X because Y uses it" comes
+// before "Could not drop X", and only the last one is the message of the error.
+function messageOf(error) {
+    const said = [...(Array.isArray(error.precedingErrors) ? error.precedingErrors : []), error].map(e => e.message).filter(Boolean);
+    return [...new Set(said)].join(' ');
+}
+
 // Runs the script on a database. onProgress(done, total) after each batch;
 // shouldStop() is asked between batches. Returns the errors, each with the
-// number of the batch (from 1) and the line it starts at in the script.
-async function applyScript(connectionManager, database, script, { onProgress = () => {}, shouldStop = () => false } = {}) {
+// number of the batch (from 1) and the line it starts at in the script, and whether what
+// ran was undone.
+async function applyScript(connectionManager, database, script, { onProgress = () => {}, shouldStop = () => false, transaction = true } = {}) {
     const batches = splitBatches(script);
     const errors = [];
     let ran = 0;
     let stopped = false;
+    let rolledBack = false;
     const startedAt = Date.now();
     const conn = await connectionManager.acquireConnection();
     // The tables whose IDENTITY_INSERT the script turns on: if a batch fails,
@@ -45,13 +55,14 @@ async function applyScript(connectionManager, database, script, { onProgress = (
     const identityTables = [...String(script).matchAll(/SET\s+IDENTITY_INSERT\s+([^\s;]+)\s+ON\s*;/gi)].map(m => m[1]);
     try {
         await conn.createRequest().batch(`USE ${bracketIdentifier(database)}`);
+        if (transaction) await conn.createRequest().batch('SET XACT_ABORT ON;\nBEGIN TRANSACTION;');
         for (const batch of batches) {
             if (shouldStop()) { stopped = true; break; }
             for (let rep = 0; rep < batch.repeat; rep++) {
                 try {
                     await conn.createRequest().batch(batch.sql);
                 } catch (error) {
-                    errors.push({ batch: ran + 1, line: batch.startLine, message: error.message });
+                    errors.push({ batch: ran + 1, line: batch.startLine, message: messageOf(error) });
                     break;
                 }
             }
@@ -59,17 +70,25 @@ async function applyScript(connectionManager, database, script, { onProgress = (
             onProgress(ran, batches.length);
             if (errors.length > 0) break;
         }
+        if (transaction && errors.length === 0 && !stopped) {
+            try {
+                await conn.createRequest().batch('COMMIT TRANSACTION;');
+            } catch (error) {
+                errors.push({ batch: ran, line: batches.length > 0 ? batches[batches.length - 1].startLine : 1, message: messageOf(error) });
+            }
+        }
+        rolledBack = transaction && (errors.length > 0 || stopped);
     } finally {
         // A pooled connection keeps the SET options of the last module when it stopped half way.
         try {
-            const cleanup = ['SET ANSI_NULLS ON;', 'SET QUOTED_IDENTIFIER ON;'];
+            const cleanup = [...(transaction ? ['IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;', 'SET XACT_ABORT OFF;'] : []), 'SET ANSI_NULLS ON;', 'SET QUOTED_IDENTIFIER ON;'];
             for (const table of identityTables) cleanup.push(`SET IDENTITY_INSERT ${table} OFF;`);
             cleanup.push('USE [master];');
             await conn.createRequest().batch(cleanup.join('\n'));
         } catch { /* the connection is gone */ }
         conn.release();
     }
-    return { batches: batches.length, ran, errors, stopped, durationMs: Date.now() - startedAt };
+    return { batches: batches.length, ran, errors, stopped, rolledBack, durationMs: Date.now() - startedAt };
 }
 
 module.exports = { classifyTarget, applyScript, idOf };

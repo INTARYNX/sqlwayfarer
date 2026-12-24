@@ -114,7 +114,7 @@ class DataCompareHandlers {
         if (!this._last || !this._last.results) { this._fail('Compare the data first.'); return; }
         const { database, reference, results } = this._last;
         const result = buildDataScript(results, { selected: new Set(Array.isArray(ids) ? ids : []), includeDeletes: includeDeletes === true, reference, current: database, now: this._now() });
-        this._post({ command: 'dataScript', script: result.script, steps: result.steps, skipped: result.skipped, warnings: result.warnings });
+        this._post({ command: 'dataScript', reference, script: result.script, steps: result.steps, skipped: result.skipped, warnings: result.warnings });
     }
 
     // The picked tables as a zip: the counts, and the script.
@@ -148,7 +148,7 @@ class DataCompareHandlers {
 
             const manager = await this._schemaCompare._managerFor(connection);
             const label = this._schemaCompare._label(connection, manager);
-            const lines = [`Target: ${database} on ${label}`, ...built.warnings, '', 'The script is re-entrant: a second run changes nothing it already did.'];
+            const lines = [`Target: ${database} on ${label}`, ...built.warnings, '', 'It runs in one transaction and stops at the first error: the database is then as it was.'];
             if (!(await this._confirm(`Apply ${built.steps} step(s) to ${database} on ${label}?`, lines.join('\n'), 'Apply'))) {
                 this._post({ command: 'dataApplyDeclined' });
                 return;
@@ -161,7 +161,7 @@ class DataCompareHandlers {
             });
             this._post({
                 command: 'dataApplied', connection: connection || null, database, steps: built.steps,
-                ran: run.ran, batches: run.batches, errors: run.errors.slice(0, 5), stopped: run.stopped, durationMs: run.durationMs
+                ran: run.ran, batches: run.batches, errors: run.errors.slice(0, 5), stopped: run.stopped, rolledBack: run.rolledBack, durationMs: run.durationMs
             });
         } catch (error) {
             this._fail(error.message);

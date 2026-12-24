@@ -113,3 +113,26 @@ suite('CompareManager (what it shows)', () => {
 		assert.strictEqual(CompareManager.notComparedText(undefined), '');
 	});
 });
+
+suite('CompareManager: the tab a script opens in', () => {
+	const open = (reference, isSnapshot, target) => {
+		const opened = [];
+		const before = global.window;
+		global.window = { queryFileManager: { newQueryOn: (database, text) => opened.push({ database, text }) } };
+		try { opened.push(CompareManager.openScript('SELECT 1;\n', reference, isSnapshot, target)); } finally { global.window = before; }
+		return opened;
+	};
+
+	test('the reference is the database to change; the target picked under Apply goes first', () => {
+		assert.deepStrictEqual(open('Prod', false, '')[0], { database: 'Prod', text: 'SELECT 1;\n' });
+		assert.strictEqual(open('Prod', false, 'Test')[0].database, 'Test');
+		assert.strictEqual(open('Snap', true, 'Test')[0].database, 'Test');
+	});
+
+	test('from a snapshot, nothing runs until a database is chosen', () => {
+		const [tab, what] = open('Snap', true, '');
+		assert.strictEqual(tab.database, undefined);
+		assert.ok(tab.text.startsWith('RAISERROR(') && tab.text.includes('SET NOEXEC ON;\nGO\nSELECT 1;\nGO\nSET NOEXEC OFF;'));
+		assert.ok(what.startsWith('choose the database'));
+	});
+});
