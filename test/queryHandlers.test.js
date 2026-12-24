@@ -996,6 +996,15 @@ suite('QueryHandlers SQLCMD mode', () => {
 		assert.deepStrictEqual(seen, ['SELECT 1', 'SELECT 2', 'SELECT 3']);
 	});
 
+	test('a password does not go to the history, the rest of the query does', async () => {
+		const memento = makeState();
+		const handlers = new QueryHandlers(() => {}, {}, memento);
+		await handlers._recordHistory('Db', "CREATE LOGIN x WITH PASSWORD = 'hunter2'; EXEC p @token = 'abc'", true, 1);
+		assert.deepStrictEqual(handlers._getHistory().map(entry => entry.query), ["CREATE LOGIN x WITH PASSWORD = '***'; EXEC p @token = 'abc'"]);
+		await memento.update(handlers._historyKey(), [{ query: "ALTER LOGIN x WITH PASSWORD='hunter2'", database: 'Db' }]);
+		assert.ok(!JSON.stringify(handlers._getHistory()).includes('hunter2'), 'written by an older version');
+	});
+
 	test(':r resolves relative to the file the tab is on', async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wayfarer-handler-sqlcmd-'));
 		try {

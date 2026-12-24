@@ -15,12 +15,14 @@ suite('Claude: what is held back', () => {
 		for (const code of [
 			"CREATE LOGIN x WITH PASSWORD = 'hunter2'", "EXEC p @password = N'hunter2'", "DECLARE @pwd varchar(20) = 'hunter2'",
 			"SET @apiKey='hunter2'", "'Server=a;User Id=b;Password=hunter2;Database=c'", "'Server=a;Pwd=hunter2'",
-			"DECRYPTBYPASSPHRASE('hunter2', x)", "PASSWORD = 'it''s hunter2'", "[Password] = 'hunter2'"
+			"DECRYPTBYPASSPHRASE('hunter2', x)", "SET @mdp = 'hunter2'", "DECLARE @mot_de_passe varchar(20) = 'hunter2'", "WHERE UTI_MDP <> 'hunter2'", "IF [UTI_PWD] LIKE 'hunter2'",
+			"EXEC sp_addlogin 'bob', 'hunter2'", "EXEC sp_addlinkedsrvlogin 'srv', 'false', NULL, 'bob', 'hunter2'", "EXEC sp_password 'hunter2', 'hunter2', 'bob'", "OPENROWSET('SQLNCLI', 'srv'; 'sa'; 'hunter2', 'SELECT 1')",
+			"-- mot de passe : hunter2", "PWDENCRYPT(N'hunter2')", "INSERT dbo.T_UTIL (UTI_NOM, UTI_PWD, X) VALUES ('Bob', 'hunter2', 1), (N'A''b, c', N'hunter2', NULL)", "PASSWORD = 'it''s hunter2'", "[Password] = 'hunter2'"
 		]) {
 			const masked = reader.mask(code);
 			assert.ok(!masked.includes('hunter2') && masked.includes('***'), masked);
 		}
-		for (const code of ["WHERE Status = 'open'", 'SET @token = @other', 'WHERE u.Password = l.Password AND x = 1', "IF @passwordHash <> 'a'"]) assert.strictEqual(reader.mask(code), code);
+		for (const code of ["WHERE Status = 'open'", 'SET @token = @other', 'WHERE u.Password = l.Password AND x = 1', "IF @password = ''", "INSERT dbo.T (a, b) VALUES ('Password', 'x')", 'EXEC sp_addlogin @login, @password']) assert.strictEqual(reader.mask(code), code);
 	});
 
 	test('a hidden object is missing, like one that does not exist, and so is the trigger of a hidden table', async () => {

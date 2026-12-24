@@ -1,5 +1,6 @@
 'use strict';
 
+const { maskSecrets } = require('./secrets');
 const { readDomain, objectsOf, collectFacts, checkDomain } = require('./businessDomain');
 
 // === What Claude can read of a database ====================================
@@ -33,16 +34,6 @@ function hider(patterns) {
     }));
     return name => tests.some(({ full, test }) => test.test(full ? name : name.slice(name.indexOf('.') + 1)));
 }
-
-const SECRET = '(?:password|passwd|pwd|passphrase|secret|api_?key|access_?key|account_?key|token)';
-const MASKS = [
-    // PASSWORD = 'x', @password = N'x', DECLARE @pwd varchar(20) = 'x'
-    [new RegExp(`(${SECRET}\\w*\\]?(?:\\s+\\w+(?:\\s*\\([^)]*\\))?)?\\s*=\\s*N?)'(?:[^']|'')*'`, 'gi'), "$1'***'"],
-    // Password=x; in a connection string
-    [new RegExp(`(${SECRET}\\s*=\\s*)(?!N?')[^\\s;'",)@]+(?=\\s*[;'"])`, 'gi'), '$1***'],
-    [/((?:EN|DE)CRYPTBYPASSPHRASE\s*\(\s*N?)'(?:[^']|'')*'/gi, "$1'***'"]
-];
-const mask = text => MASKS.reduce((result, [pattern, by]) => result.replace(pattern, by), String(text));
 
 // === Names ===
 
@@ -125,14 +116,14 @@ async function search(run, { text = '', in: where = 'everywhere', type, offset =
             for (const row of await run(`SELECT e.major_id AS id, c.name, CAST(e.value AS nvarchar(4000)) AS value FROM sys.extended_properties e
                 LEFT JOIN sys.columns c ON c.object_id = e.major_id AND c.column_id = e.minor_id AND e.minor_id > 0
                 WHERE e.class = 1 AND e.name = N'MS_Description' AND e.major_id IN (${ids})`)) {
-                const value = mask(row.value);
+                const value = maskSecrets(row.value);
                 if (has(value)) details.get(row.id).push(`description${row.name ? ` of ${row.name}` : ''}: ${value.replace(/\s+/g, ' ').slice(0, 200)}`);
             }
         }
         if (where === 'everywhere' || where === 'code') {
             for (const row of await run(`SELECT m.object_id AS id, m.definition FROM sys.sql_modules m WHERE m.object_id IN (${ids})`)) {
                 // Looked for in what may be shown: a password is not found by guessing it.
-                const lines = mask(row.definition || '').split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter(({ line }) => has(line));
+                const lines = maskSecrets(row.definition || '').split(/\r?\n/).map((line, index) => ({ line, number: index + 1 })).filter(({ line }) => has(line));
                 details.get(row.id).push(...lines.slice(0, LINES_PER_OBJECT).map(({ line, number }) => `line ${number}: ${line.trim().slice(0, 200)}`));
                 if (lines.length > LINES_PER_OBJECT) details.get(row.id).push(`and ${lines.length - LINES_PER_OBJECT} more lines`);
             }
@@ -172,7 +163,7 @@ async function readObjects(run, { names, from_line: fromLine }, hidden) {
 
 const descriptionsOf = async (run, id) => {
     const rows = await run(`SELECT e.minor_id AS column_id, CAST(e.value AS nvarchar(4000)) AS value FROM sys.extended_properties e WHERE e.class = 1 AND e.name = N'MS_Description' AND e.major_id = ${Number(id)}`);
-    return new Map(rows.map(row => [row.column_id, mask(row.value).replace(/\s+/g, ' ').trim()]));
+    return new Map(rows.map(row => [row.column_id, maskSecrets(row.value).replace(/\s+/g, ' ').trim()]));
 };
 
 async function describeTable(run, table, hidden) {
@@ -206,11 +197,11 @@ async function describeTable(run, table, hidden) {
     const schema = table.name.slice(0, table.name.indexOf('.'));
     const out = [`TABLE ${table.name}${said(0)}`];
     for (const column of columns) {
-        const type = column.computed ? `AS ${mask(column.computed)}` : `${typeOf(column)}${column.is_identity ? ' identity' : ''}${column.is_nullable ? '' : ' NOT NULL'}${column.default_value ? ` DEFAULT ${mask(column.default_value)}` : ''}`;
+        const type = column.computed ? `AS ${maskSecrets(column.computed)}` : `${typeOf(column)}${column.is_identity ? ' identity' : ''}${column.is_nullable ? '' : ' NOT NULL'}${column.default_value ? ` DEFAULT ${maskSecrets(column.default_value)}` : ''}`;
         out.push(`  ${column.name} ${type}${said(column.column_id)}`);
     }
     for (const rows of group(keys, 'name')) out.push(`${rows[0].is_primary_key ? 'PRIMARY KEY' : 'UNIQUE'} (${rows.map(row => row.column_name).join(', ')})`);
-    for (const row of checks) out.push(`CHECK ${row.name} ${mask(row.definition)}${row.is_disabled ? ' (disabled)' : ''}`);
+    for (const row of checks) out.push(`CHECK ${row.name} ${maskSecrets(row.definition)}${row.is_disabled ? ' (disabled)' : ''}`);
     for (const rows of group(foreign, 'name')) {
         const [{ parent, referenced, is_disabled: disabled, on_delete: action }] = rows;
         if (hidden(parent) || hidden(referenced)) continue;
@@ -239,7 +230,7 @@ async function describeCode(run, object, fromLine, room) {
     const said = (await descriptionsOf(run, object.id)).get(0);
     const title = `${LABELS[object.type].toUpperCase()} ${object.name}${object.parent ? ` ON ${object.parent}` : ''}${said ? ` -- ${said}` : ''}`;
     if (!module || module.definition === null) return `${title}\n(its code cannot be read: encrypted, compiled, or not allowed to this login)`;
-    const lines = mask(module.definition).split(/\r?\n/);
+    const lines = maskSecrets(module.definition).split(/\r?\n/);
     const start = Math.max(1, Math.floor(Number(fromLine)) || 1);
     if (start > lines.length) return `${title}\n(it has ${lines.length} lines)`;
     const out = [];
@@ -317,4 +308,4 @@ async function checkWritten(run, database, value, hidden) {
     return { domain, problems };
 }
 
-module.exports = { ReadError, hider, mask, overview, search, readObjects, whoUses, checkWritten };
+module.exports = { ReadError, hider, mask: maskSecrets, overview, search, readObjects, whoUses, checkWritten };

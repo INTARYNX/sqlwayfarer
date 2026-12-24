@@ -10,6 +10,7 @@ const { describeColumn } = require('../../database/columnTypes');
 const { cellValue } = require('../../database/exactValues');
 const { uniqueColumnKeys } = require('../../database/resultColumns');
 const { endOfComment } = require('../../database/sqlComment');
+const { maskStatementSecrets } = require('../../database/secrets');
 const { splitBatches } = require('../../database/sqlBatches');
 const { prepareSqlcmd } = require('../../database/sqlcmd');
 const { QuerySession } = require('../../database/QuerySession');
@@ -931,7 +932,8 @@ class QueryHandlers {
     }
 
     _getHistory() {
-        return readMigrating(this._state, this._legacyState, this._historyKey(), []);
+        // An entry written by an older version may hold a password.
+        return readMigrating(this._state, this._legacyState, this._historyKey(), []).map(entry => (entry && typeof entry.query === 'string' ? { ...entry, query: maskStatementSecrets(entry.query) } : entry));
     }
 
     // sqlwayfarer.queryHistory.enabled: when off, nothing is recorded and the
@@ -962,6 +964,8 @@ class QueryHandlers {
             await this._state.update(this._historyKey(), []);
             return;
         }
+        // The history is kept in clear on the disk: a password does not go there.
+        query = maskStatementSecrets(query);
         const history = this._pruneHistory(this._getHistory()).filter(e => !(e.query === query && e.database === database));
         history.unshift({ query, database, success, durationMs, timestamp: Date.now() });
         if (history.length > HISTORY_LIMIT) history.length = HISTORY_LIMIT;
