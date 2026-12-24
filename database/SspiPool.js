@@ -18,6 +18,8 @@ const { POOL_MAX } = require('./poolLimits');
 
 // One physical connection each; a query holds one for its whole run.
 const MAX_SESSIONS = POOL_MAX;
+// How long a session stays open with nothing to do.
+const IDLE_MS = 30000;
 const STDERR_TAIL = 2000;
 
 class SspiError extends Error {
@@ -426,8 +428,25 @@ class SspiPool {
         // A session of a helper that has been replaced is gone for good.
         if (entry.helper !== this._helper) return;
         const waiter = this._waiters.shift();
-        if (waiter) waiter.resolve(entry);
-        else entry.busy = false;
+        if (waiter) { waiter.resolve(entry); return; }
+        entry.busy = false;
+        entry.idleSince = Date.now();
+        this._closeIdleLater();
+    }
+
+    // A session that serves nobody is closed after a while, like the driver of the SQL logins does: it
+    // sits in the last database it read, and keeps it from being restored, detached or set offline.
+    _closeIdleLater() {
+        if (this._idleTimer || this._closed) return;
+        this._idleTimer = setTimeout(async () => {
+            this._idleTimer = null;
+            const due = this._sessions.filter(s => !s.busy && s.id !== null && Date.now() - (s.idleSince || 0) >= IDLE_MS);
+            // Out of reach at once: nobody is handed a session that is closing.
+            for (const entry of due) entry.busy = true;
+            await Promise.all(due.map(entry => this._discard(entry)));
+            if (this._sessions.some(s => !s.busy)) this._closeIdleLater();
+        }, IDLE_MS);
+        if (this._idleTimer.unref) this._idleTimer.unref();
     }
 
     // How many sessions are idle right now.
@@ -441,6 +460,7 @@ class SspiPool {
         return new SspiRequest({
             async run(request, sql) {
                 const entry = await pool._checkout();
+                if (/^SET LOCK_TIMEOUT/.test(sql)) entry.lockLimited = true;
                 try {
                     return await execute(entry.helper, entry.id, request, sql);
                 } finally {
@@ -457,11 +477,19 @@ class SspiPool {
         const entry = await this._checkout();
         const pool = this;
         const runner = {
-            run: (request, sql) => execute(entry.helper, entry.id, request, sql)
+            async run(request, sql) {
+                // A query of a screen leaves its limit on the session (see ConnectionManager.executeQuery):
+                // it is not the one of a script.
+                if (entry.lockLimited) {
+                    entry.lockLimited = false;
+                    await execute(entry.helper, entry.id, new SspiRequest(runner, pool.config.requestTimeout), 'SET LOCK_TIMEOUT -1');
+                }
+                return execute(entry.helper, entry.id, request, sql);
+            }
         };
         const batch = text => new SspiRequest(runner, pool.config.requestTimeout).batch(text);
         return {
-            createRequest: () => new SspiRequest(runner, pool.config.requestTimeout),
+            createRequest: overrides => new SspiRequest(runner, overrides && overrides.requestTimeout !== undefined ? overrides.requestTimeout : pool.config.requestTimeout),
             transactionCount: async () => (await batch('SELECT @@TRANCOUNT AS n')).recordset[0].n,
             endTransaction: action => batch(action === 'commit'
                 ? 'WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION'
@@ -489,6 +517,7 @@ class SspiPool {
     async close() {
         if (this._closed) return;
         this._closed = true;
+        clearTimeout(this._idleTimer);
         for (const waiter of this._waiters) waiter.reject(new Error('The connection is closed.'));
         this._waiters = [];
         if (this._helper) await this._helper.stop();

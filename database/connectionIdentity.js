@@ -1,6 +1,6 @@
 'use strict';
 
-const { serverForDriver } = require('./serverAddress');
+const { serverForDriver, parseServerAddress } = require('./serverAddress');
 
 // The port the driver uses when the connection names none: the mssql driver
 // falls back on 1433 (node_modules/mssql/lib/base/connection-pool.js).
@@ -30,9 +30,10 @@ function connectionIdentity(config) {
 // what the user saved, and changing it would orphan the query history and the
 // drafts of every connection saved without a port.
 function connectionTarget(config) {
-    const server = serverForDriver((config && config.server) || '').trim().toLowerCase();
+    const address = parseServerAddress((config && config.server) || '');
+    const server = serverForDriver(address.server || (config && config.server) || '').trim().toLowerCase();
     if (!server) return null;
-    const port = config.port ? String(config.port).trim() : String(DEFAULT_PORT);
+    const port = address.port || (config.port ? String(config.port).trim() : String(DEFAULT_PORT));
     return `${server}:${port}:${connectionUser(config)}`;
 }
 

@@ -28,6 +28,20 @@ suite('ConnectionManager.buildConnectionConfig', () => {
 		assert.strictEqual(await server('prod-sql'), 'prod-sql');
 	});
 
+	test('an address with its port, as SSMS writes it', async () => {
+		const build = server => manager().buildConnectionConfig({ name: 'A', server, username: 'sa', password: 'x', port: '1500' });
+		for (const text of ['localhost,1433', 'tcp:localhost,1433', 'localhost , 1433']) {
+			const config = await build(text);
+			assert.deepStrictEqual([config.server, config.port], ['localhost', 1433], text);
+		}
+		assert.strictEqual((await build('localhost')).port, 1500);
+	});
+
+	test('the language of the login is kept: the driver is not allowed to force its own', async () => {
+		const { options } = await manager().buildConnectionConfig({ name: 'A', server: 's', username: 'sa', password: 'x' });
+		assert.deepStrictEqual([options.language, options.dateFormat, options.datefirst], [null, null, null]);
+	});
+
 	test('with the Windows helper the address is left as written (SqlClient understands it)', async () => {
 		const config = await manager().buildConnectionConfig({ server: '(local)', authType: 'windows' });
 		assert.strictEqual(config.server, '(local)');

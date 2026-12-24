@@ -29,8 +29,14 @@ class ConnectionLauncher {
         }
         // One tab per server + login: a connection already open, under this
         // name or another one, is shown instead of opened twice.
+        // Except between production and the rest: the tab is what asks before it runs there, and its
+        // connection says whether it does. Each has its own.
+        const sameSide = panel => {
+            const other = this._storage.getConnection(panel.connectionName);
+            return !!(other && other.production) === !!saved.production;
+        };
         const existing = this._registry.findByConnectionName(name)
-            || this._registry.findByConnectionIdentity(connectionTarget(saved), null);
+            || this._registry.findByConnectionIdentity(connectionTarget(saved), null, sameSide);
         if (existing) {
             existing.reveal();
             // Another saved connection of the same server + login (typically

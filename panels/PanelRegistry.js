@@ -41,10 +41,10 @@ class PanelRegistry {
     // The identity given is the target the connection reaches (see
     // database/connectionIdentity): a panel is found by its target, or by the
     // identity it was opened with when it does not know its target yet.
-    findByConnectionIdentity(identity, excludePanel) {
+    findByConnectionIdentity(identity, excludePanel, accept = () => true) {
         if (!identity) return null;
         return this._panels.find(p => p !== excludePanel
-            && (p.connectionTarget === identity || p.connectionIdentity === identity)) || null;
+            && (p.connectionTarget === identity || p.connectionIdentity === identity) && accept(p)) || null;
     }
 
     // The panel opened for this saved connection, if any.

@@ -5,15 +5,21 @@ const { bracketIdentifier } = require('./sqlIdentifier');
 const { explainPermission } = require('./permissionErrors');
 const { EntraTokenSource } = require('./entraToken');
 const { SspiPool } = require('./SspiPool');
-const { serverForDriver } = require('./serverAddress');
+const { serverForDriver, parseServerAddress } = require('./serverAddress');
 const { parseConnectionString, certificateDefaults } = require('./connectionString');
 const { POOL_MAX } = require('./poolLimits');
+
+// "Lock request time out period exceeded."
+const LOCK_TIMEOUT_ERROR = 1222;
 
 class ConnectionManager {
     // How long the reset of the context of the pool may wait for a connection
     // of the pool: tarn has no timeout of its own, so an exhausted pool would
     // be waited for forever.
     static RESET_POOL_TIMEOUT_MS = 5000;
+    // How long a screen waits for a lock (see executeQuery()). The queries of the editor wait like
+    // the ones of any program.
+    static LOCK_TIMEOUT_MS = 10000;
 
     // tokenFetcher: see entraToken.js. Without one, Entra ID connections are
     // refused with a clear message instead of failing obscurely.
@@ -65,18 +71,24 @@ class ConnectionManager {
             }
         }
 
-        const options = {};
+        // The language, the date format and the first day of the week of the login stay: the driver would
+        // force us_english, where '05/10/2025' is another day than in SSMS and in the application.
+        const options = { language: null, dateFormat: null, datefirst: null };
         if (effective.encrypt !== undefined) options.encrypt = effective.encrypt;
         if (effective.trustServerCertificate !== undefined) options.trustServerCertificate = effective.trustServerCertificate;
 
         // The 15s mssql/tedious default kills the long queries (indexing a
-        // large database, user queries); the application timeouts (5 min
-        // cancellation in QueryHandlers, Cancel button of the indexing) remain
-        // the real safeguards.
+        // large database). A query of the editor has its own limit
+        // (sqlwayfarer.query.timeout, see QueryHandlers).
         const config = { server: effective.server, options, requestTimeout: 300000, pool: { max: POOL_MAX } };
         // The Windows helper (SqlClient) takes SSMS's own forms of the address; the Node driver needs real host names.
-        if (effective.authType !== 'windows') config.server = serverForDriver(effective.server);
-        if (effective.port) config.port = Number(effective.port);
+        if (effective.authType !== 'windows') {
+            // "host,1433" and "tcp:host" are how SSMS writes an address: the port in it wins, it was typed with it.
+            const address = parseServerAddress(effective.server);
+            config.server = serverForDriver(address.server || effective.server);
+            if (address.port) config.port = Number(address.port);
+        }
+        if (effective.port && !config.port) config.port = Number(effective.port);
         if (effective.database) config.database = effective.database;
         if (isEntra) {
             await this._applyEntraAuthentication(config, options);
@@ -327,7 +339,8 @@ class ConnectionManager {
             }
         };
         return {
-            createRequest: () => new sql.Request(pinned),
+            // overrides: { requestTimeout }, 0 for no limit.
+            createRequest: overrides => new sql.Request(pinned, overrides),
             transactionCount: async () => (await batch('SELECT @@TRANCOUNT AS n')).recordset[0].n,
             endTransaction: action => batch(action === 'commit'
                 ? 'WHILE @@TRANCOUNT > 0 COMMIT TRANSACTION'
@@ -426,9 +439,16 @@ class ConnectionManager {
                 request.input(name, value);
             }
         }
+        // The screens read the catalog: one table being altered in an open transaction stops them all.
+        // Like the Object Explorer of SSMS, they give up after ten seconds and say why. (Not before a
+        // CREATE, which may have to be the first of its batch.)
+        const bounded = /^\s*(?:create|alter)\b/i.test(query) ? query : `SET LOCK_TIMEOUT ${ConnectionManager.LOCK_TIMEOUT_MS}; ${query}`;
         try {
-            return await request.query(query);
+            return await request.query(bounded);
         } catch (error) {
+            if (error && error.number === LOCK_TIMEOUT_ERROR) {
+                error.message = 'Another session holds a lock on what has to be read here, probably a change of a table in a transaction that is still open. Try again once it is done; Management > Blocking says who it is.';
+            }
             throw explainPermission(error);
         }
     }

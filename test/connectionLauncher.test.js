@@ -56,6 +56,19 @@ suite('ConnectionLauncher.open', () => {
 		assert.deepStrictEqual(revealed, ['copy']);
 	});
 
+	test('a production connection never takes the tab of another one, nor gives its own', async () => {
+		const panel = name => ({ connectionName: name, connectionIdentity: 'srv:1433:sa', reveal() {} });
+		const live = { ...PROD, name: 'Live', production: true };
+		const first = setup({ connections: [PROD, live], panels: [panel('Prod')] });
+		await first.launcher.open('Live');
+		assert.deepStrictEqual(first.created, ['Live']);
+		const second = setup({ connections: [PROD, live], panels: [panel('Live')] });
+		await second.launcher.open('Prod');
+		assert.deepStrictEqual(second.created, ['Prod']);
+		const both = setup({ connections: [PROD, live, { ...live, name: 'Live 2' }], panels: [panel('Prod'), panel('Live')] });
+		assert.strictEqual((await both.launcher.open('Live 2')).connectionName, 'Live');
+	});
+
 	test('another connection of the same server and login shows that tab, on the asked database', async () => {
 		const databases = [];
 		const panel = {

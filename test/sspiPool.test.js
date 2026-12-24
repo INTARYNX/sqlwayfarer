@@ -138,6 +138,22 @@ suite('SspiPool', () => {
 		next.release();
 	});
 
+	test('a session with nothing to do is closed after a while', async () => {
+		pool = await connectedPool();
+		await pool.request().query('SELECT');
+		const [entry] = pool._sessions;
+		clearTimeout(pool._idleTimer);
+		pool._idleTimer = null;
+		const { setTimeout: later, Date: RealDate } = global;
+		entry.idleSince = RealDate.now() - 60000;
+		let sweep;
+		global.setTimeout = fn => { sweep = fn; return {}; };
+		try { pool._closeIdleLater(); } finally { global.setTimeout = later; }
+		await sweep();
+		assert.strictEqual(pool._sessions.length, 0);
+		assert.strictEqual((await pool.request().query('SELECT')).recordset.length, 2, 'the next query opens one');
+	});
+
 	test('a crashed helper fails the running query, then is replaced', async () => {
 		pool = await connectedPool();
 		await assert.rejects(pool.request().query('DIE'), /stopped unexpectedly/);
