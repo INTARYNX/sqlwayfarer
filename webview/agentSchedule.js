@@ -83,6 +83,9 @@ function nextRuns(row, from, count, until, planned) {
     const step = unit && Number(row.freq_type) !== 1 ? unit * (Number(row.freq_subday_interval) || 0) : 0;
     // A window that ends before it starts goes past midnight.
     const length = step > 0 ? (end >= start ? end - start : end + SCHEDULE_DAY_MS - start) : 0;
+    // From the first run of the window to its last. The Agent does not run at the very end of it:
+    // every 45 minutes from 08:00:00 to 09:30:00 is 08:00 and 08:45, not 09:30.
+    const lastRun = step > 0 ? Math.max(0, Math.ceil(length / step) - 1) * step : 0;
     const factor = [8, 16, 32].includes(Number(row.freq_type)) ? Math.max(1, Number(row.freq_recurrence_factor) || 1) : 1;
     let counted = planned > from ? Math.floor((planned - start) / SCHEDULE_DAY_MS) * SCHEDULE_DAY_MS : null;
     const today = Math.floor(from / SCHEDULE_DAY_MS) * SCHEDULE_DAY_MS;
@@ -97,7 +100,7 @@ function nextRuns(row, from, count, until, planned) {
         // Straight to the first time after `from`: a schedule may run every second.
         let time = day + start;
         if (step > 0 && time <= from) time += Math.ceil((from - time + 1) / step) * step;
-        for (; time <= day + start + length; time += step) {
+        for (; time <= day + start + lastRun; time += step) {
             if (until !== undefined && time > until) return runs;
             if (time > from) runs.push(time);
             if (runs.length >= count) return runs;

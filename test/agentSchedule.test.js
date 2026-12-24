@@ -32,6 +32,13 @@ suite('the next runs of an Agent schedule', () => {
 		assert.deepStrictEqual(runs(everyOther, 2, undefined, Date.UTC(2027, 0, 1, 3)), ['2027-01-01 03:00:00', '2027-01-15 03:00:00']);
 	});
 
+	test('a run that falls on the end of the window is not one: the Agent leaves it out', () => {
+		const window = (from, to) => runs({ freq_subday_type: 4, freq_subday_interval: 45, active_start_time: from, active_end_time: to });
+		assert.deepStrictEqual(window(80000, 93000), ['2026-12-24 08:00:00', '2026-12-24 08:45:00', '2026-12-25 08:00:00']);
+		assert.deepStrictEqual(window(80000, 93001), ['2026-12-24 08:00:00', '2026-12-24 08:45:00', '2026-12-24 09:30:00']);
+		assert.deepStrictEqual(window(233000, 10000), ['2026-12-23 23:30:00', '2026-12-24 00:15:00', '2026-12-24 23:30:00']);
+	});
+
 	test('on a day of the month, months without it are skipped', () => {
 		assert.deepStrictEqual(runs({ freq_type: 16, freq_interval: 31, freq_recurrence_factor: 1 }), ['2026-12-31 03:00:00', '2027-01-31 03:00:00', '2027-03-31 03:00:00']);
 	});

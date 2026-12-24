@@ -30,6 +30,21 @@ for (const day of [1, 24, 29, 31]) add(16, day);
 add(16, 30, { freq_recurrence_factor: 2 });
 for (const freq_relative_interval of [1, 2, 4, 8, 16]) for (const day of [1, 3, 8, 9, 10]) add(32, day, { freq_relative_interval });
 
+// Windows that are open now, whatever the time: what is left of one is a single run, on its
+// very end or a second before it. `now` is the clock of the server.
+function openWindows(now) {
+	const clock = time => Number(scheduleText(time).slice(11).replace(/\D/g, ''));
+	const minute = 60 * 1000;
+	return [0, 1000].flatMap(margin => [[4, 45, 45 * minute], [8, 2, 120 * minute]].flatMap(([unit, interval, step]) => {
+		const next = now + 30 * minute;
+		const start = next - 2 * step;
+		const window = { freq_subday_type: unit, freq_subday_interval: interval, active_start_time: clock(start), active_end_time: clock(next + margin) };
+		const daily = { freq_type: 4, freq_interval: 1, freq_recurrence_factor: 0 };
+		const everyOtherWeek = { freq_type: 8, freq_interval: 1 << new Date(start).getUTCDay(), freq_recurrence_factor: 2 };
+		return [daily, everyOtherWeek].map(frequency => ({ ...frequency, ...window, freq_relative_interval: 0, active_start_date: 20260105, active_end_date: 99991231 }));
+	}));
+}
+
 suite('live SQL Server: the next runs of a schedule', function () {
 	this.timeout(120000);
 	let pool;
@@ -48,8 +63,10 @@ suite('live SQL Server: the next runs of a schedule', function () {
 		if (pool) { try { await cleanup(); } finally { await pool.close(); } }
 	});
 
-	test(`${SCHEDULES.length} schedules run when the Agent says`, async () => {
-		for (const [index, row] of SCHEDULES.entries()) {
+	test('every schedule runs when the Agent says', async () => {
+		const [{ now }] = await query('SELECT CONVERT(varchar(19), GETDATE(), 126) AS now');
+		const schedules = [...SCHEDULES, ...openWindows(Date.parse(now + 'Z'))];
+		for (const [index, row] of schedules.entries()) {
 			const args = Object.keys(row).map(name => `@${name} = ${row[name]}`).join(', ');
 			await query(`EXEC msdb.dbo.sp_add_job @job_name = '${P}${index}';
 				EXEC msdb.dbo.sp_add_jobstep @job_name = '${P}${index}', @step_name = 'one', @command = 'SELECT 1';
@@ -58,17 +75,17 @@ suite('live SQL Server: the next runs of a schedule', function () {
 		}
 		// The Agent reads the new jobs by itself, in a few seconds.
 		let planned = [];
-		for (let turn = 0; turn < 60 && planned.length < SCHEDULES.length; turn++) {
+		for (let turn = 0; turn < 60 && planned.length < schedules.length; turn++) {
 			await new Promise(resolve => setTimeout(resolve, 500));
 			planned = await query(`SET NOCOUNT ON;
 				DECLARE @x TABLE (job_id uniqueidentifier, a int, b int, next_date int, next_time int, c int, d int, e int, f sysname NULL, g int, h int, i int, j int);
 				INSERT @x EXEC master.dbo.xp_sqlagent_enum_jobs 1, 'sa';
 				SELECT j.name, x.next_date, x.next_time, CONVERT(varchar(19), GETDATE(), 126) AS now FROM @x x JOIN msdb.dbo.sysjobs j ON j.job_id = x.job_id WHERE j.name LIKE '${P}%' AND x.next_date > 0`);
 		}
-		assert.strictEqual(planned.length, SCHEDULES.length, 'the Agent planned every job');
+		assert.strictEqual(planned.length, schedules.length, 'the Agent planned every job');
 		const different = [];
 		for (const job of planned) {
-			const row = SCHEDULES[Number(job.name.slice(P.length))];
+			const row = schedules[Number(job.name.slice(P.length))];
 			// The Agent planned it some seconds ago: a schedule every 30 seconds may be one run further here.
 			const mine = nextRuns(row, Date.parse(job.now + 'Z') - 1000, row.freq_subday_type === 2 ? 3 : 1).map(time => scheduleText(time).replace(/\D/g, ''));
 			const theirs = String(job.next_date) + String(job.next_time).padStart(6, '0');
