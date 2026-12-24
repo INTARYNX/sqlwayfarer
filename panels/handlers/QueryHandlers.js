@@ -19,7 +19,6 @@ const HISTORY_KEY = 'sqlwayfarer.queryHistory';
 const HISTORY_LIMIT = 50;
 const HISTORY_DEFAULT_RETENTION_DAYS = 30;
 const DEFAULT_MAX_ROWS = 1000;
-const QUERY_TIMEOUT_MS = 5 * 60 * 1000;
 // "Unlimited" still needs a ceiling - without one, a multi-million-row SELECT
 // accumulates entirely in the extension host (and then in one postMessage to
 // the webview), risking an OOM that kills every open tab.
@@ -313,6 +312,7 @@ class QueryHandlers {
         }
 
         let planOn = false;
+        let movedTo = null;
         try {
             // SET STATISTICS XML is a session setting: it is turned on once
             // for the whole script and turned back off when it ends. Turning
@@ -357,6 +357,7 @@ class QueryHandlers {
                     if (batch.onError === 'exit' && errors.length > 0) break batchLoop;
                 }
             }
+            movedTo = await this._databaseAfter(conn, sqlToRun, database);
         } finally {
             if (planOn) {
                 // Back off even after a failure or a cancel: the connection goes back to the session.
@@ -372,7 +373,7 @@ class QueryHandlers {
         if (tab.cancelReason || formattedErrors.length > 0) {
             let message;
             if (tab.cancelReason === 'timeout') {
-                message = `Query timed out after ${QUERY_TIMEOUT_MS / 1000}s and was cancelled.`;
+                message = `The query was stopped after ${this._timeoutSeconds()} seconds, the limit of the setting sqlwayfarer.query.timeout.`;
             } else if (tab.cancelReason === 'cancelled') {
                 message = 'Query cancelled.';
             } else {
@@ -381,7 +382,7 @@ class QueryHandlers {
             }
             await this._recordHistory(database, query, false, durationMs);
             this._reply(tab, {
-                command: 'queryError', message, durationMs, cancelled: tab.cancelReason === 'cancelled',
+                command: 'queryError', message, durationMs, cancelled: tab.cancelReason === 'cancelled', movedTo: movedTo || undefined,
                 // Whatever the script produced before stopping/failing - lets the
                 // UI show the partial results instead of just the error.
                 resultSets: resultSets.length > 0 ? resultSets : undefined,
@@ -405,7 +406,8 @@ class QueryHandlers {
         this._reply(tab, {
             command: 'queryResult',
             resultSets, rowsAffected, timeline, durationMs, maxRows: rowCap,
-            planXmls: actualPlan ? planXmls : undefined
+            planXmls: actualPlan ? planXmls : undefined,
+            movedTo: movedTo || undefined
         });
         if (schemaScope) this._post(schemaMessage);
     }
@@ -432,9 +434,28 @@ class QueryHandlers {
         return errors;
     }
 
+    // Seconds a batch may run, 0 for as long as it takes (like SSMS).
+    _timeoutSeconds() {
+        return Math.max(0, Number(this._getSessionOptions().timeout) || 0);
+    }
+
+    // The database the session is in after a script that says USE, when it is not the one it was
+    // run on: the tab follows, like in SSMS. Null when nothing moved or nobody can say.
+    async _databaseAfter(conn, script, database) {
+        if (!/\buse\b/i.test(script)) return null;
+        try {
+            const { recordset } = await conn.createRequest().batch('SELECT DB_NAME() AS name');
+            const name = recordset[0].name;
+            return name && name.toLowerCase() !== String(database).toLowerCase() ? name : null;
+        } catch {
+            return null;
+        }
+    }
+
     // Streams one batch into the accumulators; returns its raw errors.
     async _streamBatch(tab, conn, batchSql, actualPlan, rowCap, resultSets, timeline, rowsAffected, planXmls) {
-        const request = conn.createRequest();
+        // The driver has no limit of its own here: the one of the user is the timer below.
+        const request = conn.createRequest({ requestTimeout: 0 });
         tab.request = request;
         // Streaming keeps memory bounded: rows beyond the cap are counted but
         // discarded instead of accumulating in the extension host.
@@ -481,10 +502,11 @@ class QueryHandlers {
         request.on('rowsaffected', count => rowsAffected.push(count));
         request.on('error', err => errors.push(err));
 
-        const timeout = setTimeout(() => {
+        const limit = this._timeoutSeconds() * 1000;
+        const timeout = limit > 0 && setTimeout(() => {
             tab.cancelReason = 'timeout';
             try { request.cancel(); } catch { /* request already finished */ }
-        }, QUERY_TIMEOUT_MS);
+        }, limit);
 
         try {
             // In stream mode data arrives through events; the promise only signals

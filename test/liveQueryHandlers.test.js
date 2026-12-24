@@ -155,6 +155,32 @@ suite('live SQL Server: running a query from the editor', function () {
 		assert.strictEqual((await run('SELECT 1\n\nSELECT 1/0')).message, 'Line 3: Divide by zero error encountered.');
 	});
 
+	test('a USE that was run is reported: the tab goes on there', async () => {
+		assert.strictEqual((await run('USE master')).movedTo, 'master');
+		assert.strictEqual((await run('SELECT 1 AS n')).movedTo, undefined);
+		assert.strictEqual((await run('USE master;\nGO\nSELECT 1/0')).movedTo, 'master', 'a script that fails moved too');
+	});
+
+	test('a screen gives up on a lock and says why, the editor waits for it', async () => {
+		await run('CREATE TABLE dbo.locked (id int)');
+		const conn = await manager.acquireConnection();
+		const limit = ConnectionManager.LOCK_TIMEOUT_MS;
+		ConnectionManager.LOCK_TIMEOUT_MS = 300;
+		try {
+			await conn.createRequest().batch(`USE [${DB}]; BEGIN TRAN; ALTER TABLE dbo.locked ADD n int;`);
+			await assert.rejects(manager.executeQueryInDatabase(DB, "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.locked')"), /Another session holds a lock/);
+			const waiting = run('SELECT COUNT(*) AS n FROM dbo.locked');
+			await new Promise(resolve => setTimeout(resolve, 800));
+			await conn.endTransaction('rollback');
+			assert.strictEqual((await waiting).command, 'queryResult');
+		} finally {
+			ConnectionManager.LOCK_TIMEOUT_MS = limit;
+			await conn.endTransaction('rollback');
+			await conn.createRequest().batch('USE master');
+			conn.release();
+		}
+	});
+
 	test('the query runs in the database chosen, and a missing one is an error without a line', async () => {
 		assert.strictEqual((await run('SELECT DB_NAME() AS db')).resultSets[0].rows[0].db, DB);
 		posts.length = 0;

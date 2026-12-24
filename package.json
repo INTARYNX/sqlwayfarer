@@ -440,6 +440,12 @@
           "enumDescriptions": ["Keep the server default.", "READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE", "SNAPSHOT"],
           "description": "Transaction isolation level set (SET TRANSACTION ISOLATION LEVEL) on each new query tab session."
         },
+        "sqlwayfarer.query.timeout": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "Seconds a batch of the query editor may run before it is cancelled. 0: no limit."
+        },
         "sqlwayfarer.query.statisticsIo": {
           "type": "boolean",
           "default": false,

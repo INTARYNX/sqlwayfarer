@@ -38,7 +38,8 @@ function readSessionOptions(config) {
     return {
         isolationLevel: get('isolationLevel', 'serverDefault'),
         statisticsIo: get('statisticsIo', false) === true,
-        statisticsTime: get('statisticsTime', false) === true
+        statisticsTime: get('statisticsTime', false) === true,
+        timeout: get('timeout', 0)
     };
 }
 

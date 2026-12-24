@@ -19,7 +19,7 @@ suite('session SET options', () => {
 	});
 
 	test('reads a VS Code configuration shape', () => {
-		const values = { isolationLevel: 'readUncommitted', statisticsIo: true, statisticsTime: false };
+		const values = { isolationLevel: 'readUncommitted', statisticsIo: true, statisticsTime: false, timeout: 0 };
 		const config = { get: (key, fallback) => (key in values ? values[key] : fallback) };
 		assert.deepStrictEqual(readSessionOptions(config), values);
 	});
