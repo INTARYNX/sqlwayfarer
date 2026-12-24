@@ -2,6 +2,7 @@ const assert = require('assert');
 const ConnectionManager = require('../database/ConnectionManager');
 const ConnectionImportHandlers = require('../panels/handlers/ConnectionImportHandlers');
 const { readCmsServers } = require('../database/cmsImport');
+const { readCmsTree, changeCms, addCmsEntries } = require('../database/cmsAdmin');
 
 // === Live: reading a Central Management Server ===
 //
@@ -101,6 +102,54 @@ suite('live SQL Server: Central Management Server import', function () {
 		await handlers.handleImportConnections();
 		assert.deepStrictEqual(saved.map(s => s.name).sort(), ['Lyon', 'Paris', 'Top']);
 		assert.ok(saved.every(s => s.authType === 'windows' && !('password' in s)));
+	});
+
+	test('every change of the side panel is really made in msdb', async () => {
+		const read = () => readCmsTree(manager);
+		assert.strictEqual((await read()).canWrite, true);
+		const change = (action, values) => changeCms(manager, action, values);
+		const asia = await change('addGroup', { parentId: rootId, name: "Asia's", description: 'soon' });
+		const tokyo = await change('addServer', { parentId: asia, name: 'Tokyo', server: 'tokyo-sql,1444', description: 'far' });
+		const group = async () => (await read()).groups.find(g => g.id === asia);
+		const server = async () => (await read()).servers.find(s => s.id === tokyo);
+		assert.deepStrictEqual(await group(), { id: asia, parentId: rootId, name: "Asia's", description: 'soon' });
+		assert.deepStrictEqual(await server(), { id: tokyo, groupId: asia, name: 'Tokyo', server: 'tokyo-sql,1444', description: 'far' });
+
+		await change('renameGroup', { id: asia, name: 'Asia' });
+		await change('updateGroup', { id: asia, name: 'Asia 2', description: '' });
+		await change('renameServer', { id: tokyo, name: 'Kyoto' });
+		await change('updateServer', { id: tokyo, name: 'Osaka', server: 'osaka-sql', description: '' });
+		await change('moveServer', { id: tokyo, parentId: rootId });
+		assert.deepStrictEqual(await group(), { id: asia, parentId: rootId, name: 'Asia 2', description: '' });
+		assert.deepStrictEqual(await server(), { id: tokyo, groupId: rootId, name: 'Osaka', server: 'osaka-sql', description: '' });
+
+		const below = await change('addGroup', { parentId: rootId, name: 'Below', description: '' });
+		await change('moveGroup', { id: asia, parentId: below });
+		assert.strictEqual((await group()).parentId, below);
+		await change('moveServer', { id: tokyo, parentId: asia });
+		await change('deleteServer', { id: tokyo });
+		assert.strictEqual(await server(), undefined);
+		await change('addServer', { parentId: asia, name: 'Seoul', server: 'seoul' });
+		await change('deleteGroup', { id: below });
+		const after = await read();
+		assert.ok(!after.groups.some(g => g.id === below || g.id === asia) && !after.servers.some(s => s.name === 'Seoul'), 'a group goes with all it holds');
+	});
+
+	test('a change that fails halfway leaves nothing behind', async () => {
+		const [a, b] = [await changeCms(manager, 'addGroup', { parentId: rootId, name: 'one' }), await changeCms(manager, 'addGroup', { parentId: rootId, name: 'two', description: 'before' })];
+		await assert.rejects(changeCms(manager, 'updateGroup', { id: b, name: 'one', description: 'after' }));
+		assert.strictEqual((await readCmsTree(manager)).groups.find(g => g.id === b).description, 'before');
+		for (const id of [a, b]) await changeCms(manager, 'deleteGroup', { id });
+	});
+
+	test('the servers of a file are added below a group, once', async () => {
+		const target = await changeCms(manager, 'addGroup', { parentId: rootId, name: 'File' });
+		const entries = [{ name: 'x', server: 'x-sql', port: '1444', group: 'A/B', description: 'd' }, { name: 'y', server: 'y-sql', port: '', group: '', description: '' }];
+		assert.deepStrictEqual(await addCmsEntries(manager, target, entries), { added: 2, existing: 0, failed: [] });
+		assert.deepStrictEqual(await addCmsEntries(manager, target, entries), { added: 0, existing: 2, failed: [] });
+		const mine = (await readCmsServers(manager)).entries.filter(e => e.group.startsWith(`${ROOT_GROUP}/File`));
+		assert.deepStrictEqual(mine.map(e => [e.name, e.server, e.port, e.group]).sort(), [['x', 'x-sql', '1444', `${ROOT_GROUP}/File/A/B`], ['y', 'y-sql', '', `${ROOT_GROUP}/File`]]);
+		await changeCms(manager, 'deleteGroup', { id: target });
 	});
 
 	test('a login without access to msdb gets an explanation, not a crash', async () => {
