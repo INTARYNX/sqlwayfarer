@@ -8,7 +8,9 @@
 
 [![VS Code Marketplace](https://vsmarketplacebadges.dev/version/intarynx.sqlwayfarer.svg)](https://marketplace.visualstudio.com/items?itemName=intarynx.sqlwayfarer)
 [![CI](https://github.com/INTARYNX/sqlwayfarer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/INTARYNX/sqlwayfarer/actions/workflows/ci.yml)
+[![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/intarynx/sqlwayfarer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![No telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
 <!-- auto:image:footprint -->
 ![The code of Sales.PlaceOrder writes two tables; its Table footprint shows five more, reached through three triggers](images/readme/footprint.gif)
