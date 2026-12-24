@@ -85,6 +85,11 @@ class MessageHandler {
                 });
                 break;
 
+            // Given back to the extension with the tab, when the window of VS Code is loaded again.
+            case 'panelConnection':
+                vscode.setState({ ...vscode.getState(), connection: message.name });
+                break;
+
             case 'databasesRefreshed':
                 this.explorerManager.onDatabasesRefreshed(message.databases, message.systemDatabases);
                 if (window.compareManager) window.compareManager.onDatabasesLoaded();

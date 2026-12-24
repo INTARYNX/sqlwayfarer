@@ -75,6 +75,14 @@ function activate(context) {
         }
     });
 
+    context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('sqlwayfarer-sqlwayfarer', {
+        async deserializeWebviewPanel(panel, state) {
+            const name = state && state.connection;
+            const restored = await launcher.restore(name, () => SqlWayfarerPanel.restore(panel, context.extensionUri, context, panelRegistry, connectionStorage, name, keyboard, claudeLink));
+            if (!restored) panel.dispose();
+        }
+    }));
+
     const sidebarProvider = new SnippetSidebarProvider(context.extensionUri, context, panelRegistry, connectionStorage, storageReady);
     context.subscriptions.push(
         // retainContextWhenHidden: without it, VS Code tears down this view's

@@ -51,6 +51,15 @@ class ConnectionLauncher {
         return this._createPanel(name);
     }
 
+    // A tab of the last session, given back by VS Code: it is connected again, unless its connection
+    // is gone or has a tab already. create: () => the panel. Null when the tab is of no use.
+    async restore(name, create) {
+        await this._ready;
+        const saved = name && this._storage.getConnection(name);
+        if (!saved || this._registry.findByConnectionName(name)) return null;
+        return create();
+    }
+
     // The command palette / title bar entry. Opens the last connection
     // straight away when the user asked for that, otherwise lets them pick.
     async openDefault() {

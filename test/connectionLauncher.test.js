@@ -152,3 +152,15 @@ suite('ConnectionLauncher.openDefault', () => {
 		assert.strictEqual(items.find(i => i.label === 'Dev').detail, undefined);
 	});
 });
+
+suite('ConnectionLauncher.restore', () => {
+	test('a tab that VS Code gives back is connected again', async () => {
+		const { launcher } = setup({ connections: [PROD] });
+		assert.strictEqual(await launcher.restore('Prod', () => 'the tab'), 'the tab');
+	});
+
+	test('not when its connection is gone, unknown, or open already', async () => {
+		const { launcher } = setup({ connections: [PROD], panels: [{ connectionName: 'Prod', reveal() {} }] });
+		for (const name of ['Prod', 'Removed', undefined]) assert.strictEqual(await launcher.restore(name, () => assert.fail('no tab')), null, String(name));
+	});
+});

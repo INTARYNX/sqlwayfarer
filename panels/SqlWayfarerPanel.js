@@ -334,6 +334,14 @@ class SqlWayfarerPanel {
     // no "reveal the existing one" shortcut here; PanelRegistry is what lets
     // these multiple instances still coordinate (shared snippets, no two
     // tabs on the same connection) without being a singleton themselves.
+    // A tab VS Code kept through a reload of the window: it is given back empty, with what the page
+    // had put aside (the name of its connection, see 'panelConnection').
+    static restore(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard, claudeLink) {
+        panel.webview.options = { enableScripts: true, localResourceRoots: [extensionUri] };
+        panel.iconPath = vscode.Uri.joinPath(extensionUri, 'icon.png');
+        return new SqlWayfarerPanel(panel, extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard, claudeLink);
+    }
+
     static createOrShow(extensionUri, context, panelRegistry, connectionStorage, connectionName, keyboard, claudeLink) {
         const column = vscode.window.activeTextEditor ? vscode.window.activeTextEditor.viewColumn : undefined;
 
@@ -498,10 +506,16 @@ class SqlWayfarerPanel {
     }
 
     // The saved connection of this tab was renamed (from the sidebar).
+    // The page keeps the name, for the tab that VS Code gives back after a reload of the window.
+    _nameConnection() {
+        this.post({ command: 'panelConnection', name: this.connectionName });
+    }
+
     renameConnection(newName) {
         this.connectionName = newName;
         this.connectionLabel = newName;
         this._updateTitle();
+        this._nameConnection();
     }
 
     // Called after a successful connect. What the panel remembers (selected
@@ -743,6 +757,7 @@ class SqlWayfarerPanel {
             case 'panelReady':
                 this._pageFresh = true;
                 this._pageReady = false;
+                this._nameConnection();
                 await this._connect();
                 this._pageReady = true;
                 this._pageRequests.splice(0).forEach(request => this.post(request));
