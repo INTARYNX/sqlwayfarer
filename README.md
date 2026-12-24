@@ -1,77 +1,145 @@
 # SQL Wayfarer
 
-A SQL Server and Azure SQL client for VS Code, for the people who write T-SQL and maintain the database behind it. Free, open source, no telemetry.
-
-![SQL Wayfarer: a procedure that only mentions two tables, shown touching five through the triggers it fires](images/banner.png)
+**A SQL Server and Azure SQL client for VS Code that shows what your code really touches.** Free, open source, no telemetry.
 
 [![VS Code Marketplace](https://vsmarketplacebadges.dev/version/intarynx.sqlwayfarer.svg)](https://marketplace.visualstudio.com/items?itemName=intarynx.sqlwayfarer)
 [![CI](https://github.com/INTARYNX/sqlwayfarer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/INTARYNX/sqlwayfarer/actions/workflows/ci.yml)
-[![GitHub](https://img.shields.io/badge/GitHub-Repository-181717?logo=github)](https://github.com/intarynx/sqlwayfarer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-![No telemetry](https://img.shields.io/badge/telemetry-none-blue)
 
-## Why
+<!-- auto:image:footprint -->
+![The code of Sales.PlaceOrder writes two tables; its Table footprint shows five more, reached through three triggers](images/readme/footprint.gif)
+<!-- /auto -->
 
-Microsoft's tooling for SQL Server has never settled on who it is for, DBAs or developers. The polished tools for developers are commercial, and priced like it.
+*This procedure writes two tables in its code. Its footprint shows the five others that the triggers write behind it.*
 
-This is the tool its author wanted while maintaining a legacy database: hundreds of tables, procedures that call procedures, triggers nobody remembers. *What reads this column? What does this procedure really write? What fires when I delete a row?* It answers from the server's own metadata, in the editor you already have open.
+It was made to maintain a legacy database: hundreds of tables, procedures that call procedures, triggers nobody remembers. What reads this column? What does this procedure really write? What differs from last month? The answers come from the server's own metadata, in the editor you already have open.
 
-- **Free.** No paid tier, no account, no licence key. It is not a product and will not become one.
-- **No telemetry.** Nothing is collected, nothing is sent anywhere. The one exception is yours to make: an experimental feature, off by default, lets you connect Claude Code and allow it a database. What it then reads (structure and code, never the rows) goes to Anthropic.
-- **Open source, MIT.**
+**A button never changes your database behind your back.** The table designer, the row editor and the administration actions write a script. You read it, and you run it.
 
-## What it does
-
-Coming from SSMS? The **Instance** panel on the left is laid out like its Object Explorer: the server, its databases, Tables, Views, Programmability, Security, SQL Server Agent. The box at the top filters the whole instance without losing your place, and each folder has its own filter (name, schema, dates). **New Query** is at the top and in every right click, next to Select Top 1000 Rows, Script Table as, Modify, Tasks and Reports. What differs is where it leads: each entry opens the tab below that deals with it.
-
-The keys are those of SSMS too, while a SQL Wayfarer tab has the focus: F5 or Ctrl+E runs, Ctrl+L and Ctrl+M give the plans, Ctrl+N a new query, Ctrl+R hides the results, Ctrl+K Ctrl+C comments, F8 goes to the Instance panel, Alt+F1 runs `sp_help` on the selected object, and Ctrl+3 to Ctrl+0 run the queries you choose (`sqlwayfarer.keyboard.queryShortcuts`). Change any of them in the Keyboard Shortcuts of VS Code, or go back to the keys of VS Code with `sqlwayfarer.keyboard.profile`. The keyboard icon under the results lists the ones in use.
-
-Six tabs. One rule everywhere: a button that writes never writes - it produces a script you read, and you run it yourself.
-
-- **Query.** Several tabs and `.sql` files, one connection per tab like SSMS (a `BEGIN TRAN` stays open), estimated and actual execution plans, two plans compared side by side, `.sqlplan` files saved and opened, autocompletion, snippets (SQL Prompt files can be imported), formatting, session settings, CSV and JSON export. The graph of the tables a query reads, how they are joined and what its `EXEC`s reach. The result grid freezes and hides columns, tells you what a selection adds up to, and opens the cell under the cursor.
-- **Explorer.** The objects of the database and, for each of them, the structure, the dependencies (tree and graph), the code and the comments. Search inside the code of every definition, and the column lineage: which views, procedures, functions and triggers read or write a column. The footprint window says what an object really touches: every table it reads and writes, through the nested calls and the triggers that fire. The same window lays the whole schema out with ELK, and lists the tables three ways: the ones on screen, the ones your code uses most, the others.
-- **Compare.** What changed since a snapshot, what was created or altered lately, or what differs in the rows themselves, with a re-runnable script to repeat it elsewhere: tables, columns, keys, indexes, constraints, modules, synonyms, sequences and user types.
-- **Management.** A dashboard of the server, 97 read-only reports, a live activity monitor and 202 scripts, grouped: server, high availability, database, table, view, procedure/function/trigger, index, security, maintenance. Health check, wait statistics, blocking, deadlocks, Query Store, backups and the restore paths they allow, Always On from its activation to the failover, log shipping, partitions, encryption, audits, logins and permissions, indexes to rebuild.
-- **Agent.** 21 read-only reports and 51 scripts about SQL Server Agent: a timeline of what ran and what runs next, a job editor with its steps and schedules on one screen, the activity monitor, operators, alerts, proxies, credentials, error logs, multi-server administration.
-- **Data Browser.** Read the rows of a table or a view, search them on the server, edit them; the changes are staged and the SQL is written for you. Import a CSV or a TXT file. Design a table, here or from a right click in the Explorer - columns, computed columns, descriptions, keys, every kind of index, foreign keys, CHECK constraints - with the script written beside the form as you edit, and everything that depends on a changed column put back as it was.
-
-![Table Footprint: a procedure that only mentions two tables in its own code, shown touching five through two trigger cascades](table-footprint.jpg)
-
-*`usp_PlaceOrder` only mentions `Orders` and `Inventory`. The Table Footprint graph follows the triggers it fires and shows the other three tables it actually touches.*
-
-Three things are worth their own line:
-
-- **Guardrails.** A confirmation before a `DELETE` without `WHERE`, a `DROP`, a `TRUNCATE`... and before every write on a connection marked *production*.
-- **SQLCMD mode.** Opt-in, in the Query tab: `:setvar`, `$(var)`, `:r` to include a file of the script or of a workspace folder, and `:on error` to stop at the first failing batch. Off by default, the directives then go to the server untouched.
-- **Data dictionary.** A Markdown export of the whole database.
-
-Connections are a SQL login, Windows, Entra ID or a connection string, imported from a Central Management Server or from SSMS.
-
-Where the analysis is unsure (dynamic SQL, an ambiguous name, a definition that did not parse), it says so instead of looking complete.
-
-## Getting started
+## Get started
 
 1. Install it from the [Marketplace](https://marketplace.visualstudio.com/items?itemName=intarynx.sqlwayfarer).
-2. Click the compass in the Activity Bar, add a connection, pick a database.
+2. Click the compass in the Activity Bar and add a connection: SQL login, Windows, Entra ID or a connection string. Connections can also be imported from SSMS or from a Central Management Server.
+3. Pick a database. For the dependencies, open the **Explorer** and click **Build index**: it is never built without asking.
 
-The dependency analysis needs a local index. It is never built behind your back: the Explorer offers **Build index** and says what it costs. Everything else works without it.
+It needs VS Code <!-- auto:vscode -->1.100<!-- /auto --> or later, and SQL Server 2017 or later, or Azure SQL. `db_datareader` is enough to browse; the code and the dependencies also need `VIEW DEFINITION`.
 
-Needs VS Code 1.100+ and SQL Server 2017+ or Azure SQL. The Management and Agent tabs offer what your version and edition have: every one of their scripts is run by the CI on SQL Server 2017, 2019, 2022 and 2025. `db_datareader` is enough to browse; `VIEW DEFINITION` for code and dependencies.
+## Write and run queries
+
+<!-- auto:image:query -->
+![A query typed with the autocompletion, run, and its rows](images/readme/query.gif)
+<!-- /auto -->
+
+- Autocompletion of tables, columns and joins, snippets (those of SQL Prompt can be imported), formatting.
+- Several queries and `.sql` files, one connection per tab: a `BEGIN TRAN` stays open, as in SSMS.
+- A result grid that filters, freezes columns, sums a selection and exports to CSV or JSON.
+- A confirmation before a `DELETE` without `WHERE`, a `DROP` or a `TRUNCATE`, and before every write on a connection marked *production*.
+- SQLCMD mode, when you turn it on: `:setvar`, `$(var)`, `:r`, `:on error`.
+
+Estimated and actual plans open under the query. Save them as `.sqlplan`, or compare two side by side.
+
+<!-- auto:image:plan -->
+![The actual execution plan of a query, with the Instance panel on the left](images/readme/plan.png)
+<!-- /auto -->
+
+The **Instance** panel, on the left, is laid out like the Object Explorer of SSMS, right clicks included.
+
+## Know what depends on what
+
+For each object: its structure, its dependencies as a tree or a graph, its code, its comments. **Used by** lists the views, procedures, functions and triggers that read or write a column.
+
+<!-- auto:image:explorer -->
+![The Explorer on Sales.Orders: its columns, and the objects that use the column Status, with a pencil on those that write it](images/readme/explorer.png)
+<!-- /auto -->
+
+The schema around a procedure or a query is laid out for you, and you add the neighbours you want to see. The whole database can be exported as a Markdown data dictionary.
+
+<!-- auto:image:schema -->
+![The schema around a procedure, laid out with its keys and foreign keys](images/readme/schema.png)
+<!-- /auto -->
+
+## Change a table
+
+Columns, keys, indexes, foreign keys and constraints, with the script written beside the form as you edit. What depends on a changed column is put back as it was.
+
+<!-- auto:image:designer -->
+![The table designer: a column is added and the type of UnitPrice changes; the script beside the form drops its CHECK constraint and puts it back](images/readme/designer.gif)
+<!-- /auto -->
+
+The **Data** tab reads, searches and edits the rows, and imports CSV files. There too, the changes are staged and become a script.
+
+## Compare two databases
+
+Against another database or a snapshot: tables, indexes, constraints, code, and the rows themselves. The differences become a script that can be run again elsewhere.
+
+<!-- auto:image:compare -->
+![Compare: what differs between two versions of the database, with the code of a changed procedure side by side](images/readme/compare.png)
+<!-- /auto -->
+
+## Look after the server
+
+<!-- auto:image:management -->
+![The overview of the server: health findings, backups, processor, blocking, and what to fix first](images/readme/management.png)
+<!-- /auto -->
+
+- **Management**: <!-- auto:managementReports -->98<!-- /auto --> read-only reports and <!-- auto:managementScripts -->202<!-- /auto --> scripts. Health, waits, blocking, deadlocks, Query Store, backups and restores, Always On, security, index maintenance, and a live activity monitor.
+- **Agent**: <!-- auto:agentReports -->21<!-- /auto --> reports and <!-- auto:agentScripts -->51<!-- /auto --> scripts for SQL Server Agent. A timeline of the jobs, a job editor, operators, alerts, proxies.
+
+The scripts are tested by the CI on SQL Server <!-- auto:servers -->2017, 2019, 2022 and 2025<!-- /auto -->. What your version or edition does not have is greyed out.
+
+## Keyboard shortcuts
+
+The keys are those of SSMS while a SQL Wayfarer tab has the focus. Change any of them in the Keyboard Shortcuts of VS Code, or set `sqlwayfarer.keyboard.profile` to `vscode`.
+
+<details>
+<summary>The list</summary>
+<!-- auto:shortcuts -->
+
+| | | |
+|---|---|---|
+| **Run** | Run Query | `F5` `Ctrl+Enter` `Ctrl+E` |
+|  | Cancel the Query | `Alt+Pause` |
+|  | Check the Syntax | `Ctrl+F5` |
+|  | Show the Estimated Plan | `Ctrl+L` |
+|  | Include the Actual Plan (On/Off) | `Ctrl+M` |
+|  | Change Database | `Ctrl+U` |
+| **Results** | Show or Hide the Results | `Ctrl+R` |
+|  | Go to the Results, or Back to the Editor | `F6` |
+| **Queries** | New Query | `Ctrl+N` |
+|  | Save the Query | `Ctrl+S` |
+|  | Close the Query | `Ctrl+F4` |
+|  | Next Open Query | `Ctrl+Alt+PageDown` |
+|  | Previous Open Query | `Ctrl+Alt+PageUp` |
+| **Text** | Comment the Lines | `Ctrl+K Ctrl+C` |
+|  | Uncomment the Lines | `Ctrl+K Ctrl+U` |
+|  | Make Uppercase | `Ctrl+Shift+U` |
+|  | Make Lowercase | `Ctrl+Shift+L` |
+|  | Format the Query | `Shift+Alt+F` |
+|  | Insert a Snippet | `Ctrl+K Ctrl+X` |
+|  | Go to Line | `Ctrl+G` |
+|  | Refresh the Autocompletion | `Ctrl+Shift+R` |
+| **Instance** | Show the Instance Panel | `F8` |
+|  | Refresh the Instance Panel | `F5` |
+
+<!-- /auto -->
+</details>
+
+`Alt+F1` runs `sp_help` on the selected object. `Ctrl+1` to `Ctrl+0` run the queries you choose in `sqlwayfarer.keyboard.queryShortcuts`.
 
 ## Privacy
 
-No analytics, no crash reports. It only talks to the SQL Server you point it at (and the Microsoft sign-in of VS Code if you use Entra ID). Nothing is loaded from the internet; the index, history and drafts stay on your machine.
+No analytics, no crash reports, no account. The extension talks to the SQL Server you point it at, and to the Microsoft sign-in of VS Code if you use Entra ID. The index, the history and the drafts stay on your machine.
+
+One exception, off by default: an experimental feature lets you connect Claude Code and allow it a database. What it then reads, structure and code but never the rows, goes to Anthropic.
 
 ## Limits
 
-It is young, and it says what it does not know. It is tested on AdventureWorks, on a generated 700-table database, on a live SQL Server in CI, and on a real work database - but not on enough production schemas to claim it works everywhere.
+- **Dynamic SQL** is followed only when the statement is a literal, or a variable given a single literal. A statement built at run time is only searched for names, and those tables are marked *possible*.
+- **The footprint lists every path of the code**, so it can show more than one run does. A table that is not written on every run has a dotted border.
+- **It is young.** It is tested on AdventureWorks, on a generated database of 700 tables, on live servers and on one real work database. If it is wrong on yours, that is the most useful [bug report](https://github.com/intarynx/sqlwayfarer/issues).
 
-Dynamic SQL is followed only when the statement is a literal, or a variable given one literal and nothing else; a statement built at run time is only name-scanned. The footprint lists every path of the code it reads, so it can show more than one run does. A table written only in a `CATCH`, or in a trigger branch chosen by `IF UPDATE(column)` or by a test on `inserted` / `deleted`, is drawn with a dotted border: it is not written on every run. On AdventureWorks it never missed a table the server really modified. A wrong result on your database is the most useful bug report.
+## About
 
-## Author
+Made by [intarynx](https://www.intarynx.com), one developer, not a company. There is no paid version. [AGENTS.md](AGENTS.md) explains how the repository is built and tested.
 
-Made by [intarynx](https://www.intarynx.com), one developer who builds all kinds of things, not a company. Bugs and ideas: [GitHub Issues](https://github.com/intarynx/sqlwayfarer/issues). `AGENTS.md` explains how the repository is built and tested.
-
-## License
-
-[MIT](LICENSE). The third-party software it ships, and its licenses, are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). The third-party software it ships is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
