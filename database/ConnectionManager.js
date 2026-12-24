@@ -170,6 +170,31 @@ class ConnectionManager {
         if (this._activeTokenSource) this._activeTokenSource.start();
     }
 
+    // The live connection as a tool written for SqlClient takes it (SqlPackage): a connection
+    // string on `database`, and the token of an Entra ID account beside it.
+    async clientConnection(database) {
+        if (!this._activeConfig) throw new Error('No active database connection');
+        const config = ConnectionManager.effectiveConnectionConfig(this._activeConfig);
+        const server = config.port && !String(config.server).includes(',') ? `${config.server},${config.port}` : config.server;
+        const values = { 'Data Source': server, 'Initial Catalog': database, 'Application Name': 'SQL Wayfarer' };
+        let accessToken = null;
+        if (config.authType === 'entra') {
+            accessToken = this._activeTokenSource && this._activeTokenSource.current;
+            if (!accessToken) throw new Error('The Microsoft Entra ID sign-in of this connection is over: connect again.');
+        } else if (config.authType === 'windows') {
+            values['Integrated Security'] = 'True';
+        } else {
+            if (/\\/.test(config.username || '')) throw new Error('SqlPackage cannot sign in with the name and the password of a Windows account: use Windows authentication, or a SQL login.');
+            values['User ID'] = config.username || '';
+            values.Password = config.password || (config.name && await this._connectionStorage.getConnectionPassword(config.name)) || '';
+        }
+        // Encrypted unless the connection says otherwise, as the driver of the extension does.
+        values.Encrypt = config.encrypt === false && !accessToken ? 'False' : 'True';
+        values['Trust Server Certificate'] = config.trustServerCertificate ? 'True' : 'False';
+        const quoted = value => `'${String(value).replace(/'/g, "''")}'`;
+        return { connectionString: Object.entries(values).map(([key, value]) => `${key}=${quoted(value)}`).join(';'), accessToken };
+    }
+
     async testConnection(connectionConfig) {
         const conn = await this._openPool(await this.buildConnectionConfig(connectionConfig));
         await conn.close();
