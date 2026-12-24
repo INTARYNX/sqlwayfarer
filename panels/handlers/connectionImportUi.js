@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { defaultFile } = require('./defaultFolder');
 
 // The dialogs of the connection import, on VS Code's own pickers (a webview
 // cannot show one). Kept apart so the import itself can be tested without them.
@@ -49,7 +50,7 @@ function createVsCodeConnectionImportUi(vscode) {
         },
 
         async pickTemplateFile() {
-            const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file('registered-servers.csv'), filters: { CSV: ['csv'] }, title: 'Create a CSV file to fill in' });
+            const uri = await vscode.window.showSaveDialog({ defaultUri: defaultFile(vscode, 'registered-servers.csv'), filters: { CSV: ['csv'] }, title: 'Create a CSV file to fill in' });
             return uri ? uri.fsPath : undefined;
         },
 
