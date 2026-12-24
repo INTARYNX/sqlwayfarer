@@ -129,7 +129,7 @@ suite('live SQL Server: running a query from the editor', function () {
 		assert.strictEqual(result.command, 'queryResult', result.message);
 		const set = result.resultSets[0];
 		assert.deepStrictEqual(set.columns, ['(No column name)', '(No column name) (2)', 'id', 'id (2)']);
-		assert.deepStrictEqual(set.rows[0], { '(No column name)': 2, '(No column name) (2)': 5, id: 1, 'id (2)': 2 });
+		assert.deepStrictEqual({ ...set.rows[0] }, { '(No column name)': 2, '(No column name) (2)': 5, id: 1, 'id (2)': 2 });
 	});
 
 	test('the types and the values of an ordinary result set are unchanged', async () => {
