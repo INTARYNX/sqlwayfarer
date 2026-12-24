@@ -32,6 +32,7 @@ class FootprintProof {
         this.current = null;      // { key, database, objectName, type, footprint }
         this.running = null;      // the key of what runs
         this.view = null;
+        this.asked = null;        // { database, objectName, call }: what the next footprint opens with
         this.el.run.addEventListener('click', () => this.run());
         this.el.stop.addEventListener('click', () => vscode.postMessage({ command: 'cancelProof' }));
         this.el.clear.addEventListener('click', () => { this.state().evidence = null; this.setNote(''); this.render(); });
@@ -60,6 +61,13 @@ class FootprintProof {
         const { qualifiedName, type } = footprint.target;
         this.current = { key: `${database}|${proofKey(qualifiedName)}`, database, objectName: qualifiedName, type, footprint };
         this.view = null;
+        // A call that was recorded (see recorderManager.js) is the one to start from.
+        const asked = this.asked;
+        this.asked = null;
+        if (asked && asked.database === database && proofKey(asked.objectName) === proofKey(qualifiedName)) {
+            this.state().call = asked.call;
+            if (window.footprintManager) window.footprintManager.switchTab('proof');
+        }
         const { call } = this.state();
         this.el.call.value = call === null ? '' : call;
         if (call === null) vscode.postMessage({ command: 'getProofCall', database, objectName: qualifiedName, type });

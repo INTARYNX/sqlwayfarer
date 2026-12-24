@@ -14,10 +14,13 @@ const { findClaude, runner } = require('./panels/claudeCli');
 const DomainStorage = require('./storage/DomainStorage');
 const ConnectionStorage = require('./storage/ConnectionStorage');
 
+// The registry of the open tabs, for deactivate().
+let openPanels = null;
+
 function activate(context) {
     // One registry for the whole extension host, shared by every panel
     // opened during this session, and by the sidebar - see PanelRegistry.
-    const panelRegistry = new PanelRegistry();
+    const panelRegistry = openPanels = new PanelRegistry();
 
     // The saved connections are managed from the sidebar and used by every
     // tab: one storage for all of them.
@@ -118,6 +121,11 @@ function activate(context) {
     );
 }
 
-function deactivate() {}
+// VS Code waits a few seconds for this promise.
+function deactivate() {
+    // The side panel is in the registry too.
+    const panels = (openPanels ? openPanels.panels() : []).filter(panel => typeof panel.endRecording === 'function');
+    return Promise.all(panels.map(panel => panel.endRecording().catch(() => {})));
+}
 
 module.exports = { activate, deactivate };

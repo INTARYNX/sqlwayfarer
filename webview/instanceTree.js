@@ -557,7 +557,7 @@ class InstanceTree {
     // Not on this server: the Agent and what the catalogue marks so, on Azure SQL Database.
     _isMissing(target) {
         if (!this.server || this.server.engineEdition !== INSTANCE_AZURE_SQL_DATABASE) return false;
-        if (target.agent) return true;
+        if (target.agent || target.recorder) return true;
         const action = window.managementManager && window.managementManager.actions.get(target.action);
         return !!(action && action.notOnAzureSql);
     }
@@ -794,6 +794,7 @@ class InstanceTree {
             if (window.managementManager) window.managementManager.openAction(target.action, target.values, database || undefined);
             return;
         }
+        if (target.recorder) { window.tabManager.switchTab('recorder'); return; }
         const manager = window.agentManager;
         if (!manager || !manager.actions.has(target.agent)) return;
         manager.overviewAsked = true;

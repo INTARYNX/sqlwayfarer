@@ -5289,13 +5289,14 @@ table.fp-cols .fp-center { text-align: center; }
     font-weight: 400;
 }
 
-@media (min-width: 769px) and (max-width: 1500px) {
+@media (min-width: 769px) and (max-width: 1700px) {
     .tool-tab:not(.active) .tab-button-label { display: none; }
     .tab-nav .tool-tab { padding-left: 7px; padding-right: 7px; }
 }
 
 @media (max-width: 1180px) {
     .tab-separator { margin: 0 4px; }
+    .tab-nav .tool-tab { padding-left: 5px; padding-right: 5px; }
 }
 
 /* With the schema read from another connection (two more selects) the bar is
@@ -7681,3 +7682,53 @@ tr.db-row-new td.db-cell.db-dirty {
     font-size: 11px;
     white-space: nowrap;
 }
+
+/* === The Recorder tab: who to listen to, what was sent, and what is picked === */
+.rec-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 6px 10px 8px; }
+.rec-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 6px 10px; margin: 0; }
+.rec-field { flex: 1 1 130px; min-width: 0; margin: 0; font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
+.rec-field input { margin: 2px 0 0; padding: 4px 6px; }
+.rec-field.rec-short { flex: 0 1 70px; }
+.rec-check { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 12px; font-weight: normal; white-space: nowrap; }
+.rec-check[hidden], .rec-form button[hidden] { display: none; }
+.rec-check input { width: auto; margin: 0; }
+.rec-form .rec-check { padding-bottom: 6px; }
+.rec-form button { flex: none; margin: 0; padding: 5px 14px; }
+.rec-note { font-size: 12px; min-height: 16px; overflow-wrap: anywhere; color: var(--vscode-descriptionForeground); }
+.rec-note.error { color: var(--vscode-errorForeground); }
+.rec-note.success { color: var(--vscode-testing-iconPassed, #2e9e44); }
+.rec-note.recording { color: var(--vscode-foreground); }
+.rec-note.recording::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--vscode-errorForeground); animation: rec-pulse 1.2s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .rec-note.recording::before { animation: none; } }
+.rec-leftovers { padding: 6px 10px; font-size: 12px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); background: var(--vscode-textBlockQuote-background, var(--vscode-editorWidget-background)); }
+.rec-leftovers[hidden] { display: none; }
+.rec-views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border-bottom: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); }
+.rec-tabs { flex: 1 1 auto; padding: 0; border-bottom: none; }
+.rec-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding-bottom: 4px; }
+.rec-tools input[type="text"] { width: 170px; margin: 0; padding: 3px 6px; font-size: 12px; }
+.rec-table { position: relative; flex: 1 1 200px; min-height: 90px; overflow: auto; border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; background: var(--vscode-editor-background); }
+.rec-table:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+.rec-row { display: grid; grid-template-columns: var(--rec-columns); min-width: max-content; height: 22px; line-height: 22px; font-size: 12px; }
+.rec-head { position: sticky; top: 0; z-index: 1; background: var(--vscode-editorWidget-background, var(--vscode-editor-background)); }
+.rec-head .rec-cell { margin: 0; padding: 0 8px; border: none; border-radius: 0; background: transparent; color: var(--vscode-descriptionForeground); font-size: 11px; line-height: 22px; text-align: left; }
+.rec-head .rec-cell.number { text-align: right; }
+.rec-head .rec-cell:hover { color: var(--vscode-foreground); }
+.rec-space { position: relative; min-width: max-content; }
+.rec-space .rec-row { position: absolute; left: 0; right: 0; cursor: pointer; }
+.rec-space .rec-row:hover { background: var(--vscode-list-hoverBackground); }
+.rec-space .rec-row.active { color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground); }
+.rec-space .rec-row.failed:not(.active) .code { color: var(--vscode-errorForeground); }
+.rec-cell { position: relative; min-width: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.rec-cell.number { text-align: right; font-variant-numeric: tabular-nums; }
+.rec-cell.code { font-family: var(--vscode-editor-font-family, monospace); }
+.rec-bar { position: absolute; top: 7px; height: 8px; border-radius: 2px; background: var(--vscode-charts-blue, #3794ff); }
+.rec-empty { padding: 24px 12px; }
+.rec-empty:empty { display: none; }
+.rec-detail { flex: 0 1 auto; max-height: 45%; overflow: auto; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.rec-detail[hidden] { display: none; }
+.rec-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.rec-insight { padding: 4px 8px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700); }
+.rec-error { color: var(--vscode-errorForeground); overflow-wrap: anywhere; }
+.rec-facts { color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+.rec-code { margin: 0; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--vscode-editor-font-family, monospace); background: var(--vscode-textCodeBlock-background, var(--vscode-editorWidget-background)); border-radius: 4px; }

@@ -9,7 +9,7 @@
 
 // Tab manager
 // The Explorer and Compare tabs have a list of their own instead.
-const SIDE_PANEL_TABS = ['query', 'dataBrowser', 'management', 'agent'];
+const SIDE_PANEL_TABS = ['query', 'dataBrowser', 'management', 'agent', 'recorder'];
 
 class TabManager {
     constructor() {
@@ -34,7 +34,7 @@ class TabManager {
 
     switchTab(tabName) {
         // Check if user can access tabs that require connection
-        if ((tabName === 'explorer' || tabName === 'query' || tabName === 'compare' || tabName === 'management' || tabName === 'agent' || tabName === 'dataBrowser' || tabName === 'domains') && !appState.isConnected) {
+        if ((tabName === 'explorer' || tabName === 'query' || tabName === 'compare' || tabName === 'management' || tabName === 'agent' || tabName === 'recorder' || tabName === 'dataBrowser' || tabName === 'domains') && !appState.isConnected) {
             this.showStatus('Please connect to a database first before using this feature.', 'error');
             return;
         }
@@ -81,6 +81,9 @@ class TabManager {
         }
         if (tabName === 'agent' && window.agentManager) {
             window.agentManager.onActivated();
+        }
+        if (tabName === 'recorder' && window.recorderManager) {
+            window.recorderManager.onActivated();
         }
         if (tabName === 'dataBrowser' && window.dataBrowserManager) {
             window.dataBrowserManager.onActivated();

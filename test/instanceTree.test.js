@@ -14,7 +14,7 @@ const loaded = new Map([['A', OBJECTS]]);
 suite('InstanceTree.rows', () => {
 	test('the server, its databases, then the folders of SSMS in their order', () => {
 		assert.deepStrictEqual(rows().map(r => InstanceTree.nameOf(r)),
-			['Server', 'Databases', 'A', 'B', 'Security', 'Server Objects', 'Replication', 'Always On High Availability', 'Management', 'SQL Server Agent']);
+			['Server', 'Databases', 'A', 'B', 'Security', 'Server Objects', 'Replication', 'Always On High Availability', 'Management', 'SQL Server Agent', 'XEvent Profiler']);
 	});
 
 	test('the system databases have a folder of their own', () => {

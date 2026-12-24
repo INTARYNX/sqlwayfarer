@@ -36,6 +36,7 @@ class MessageHandler {
                 if (message.success && window.dataCompareManager) window.dataCompareManager.reset();
                 if (message.success && window.dacpacManager) window.dacpacManager.reset();
                 if (message.success && window.footprintProof) window.footprintProof.reset();
+                if (message.success && window.recorderManager) window.recorderManager.reset();
                 if (message.success && window.managementManager) window.managementManager.reset();
                 if (message.success && window.agentManager) window.agentManager.reset();
                 if (message.success && window.dataBrowserManager) window.dataBrowserManager.reset();
@@ -223,6 +224,26 @@ class MessageHandler {
 
             case 'queryGraphResult':
                 if (window.footprintManager) window.footprintManager.onQueryGraphResult(message);
+                break;
+
+            case 'recorderState':
+                if (window.recorderManager) window.recorderManager.onState(message);
+                break;
+
+            case 'recorderStarted':
+                if (window.recorderManager) window.recorderManager.onStarted(message);
+                break;
+
+            case 'recorderEvents':
+                if (window.recorderManager) window.recorderManager.onEvents(message);
+                break;
+
+            case 'recorderStopped':
+                if (window.recorderManager) window.recorderManager.onStopped(message);
+                break;
+
+            case 'recorderFailed':
+                if (window.recorderManager) window.recorderManager.onFailed(message);
                 break;
 
             case 'proofCall':
@@ -819,6 +840,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const dacpacManager = new DacpacManager();
     const managementManager = new ManagementManager();
     const agentManager = new AgentManager();
+    const recorderManager = new RecorderManager();
     const exportQueue = new ExportQueue();
     const dataBrowserManager = new DataBrowserManager();
     const tableDesigner = new TableDesigner();
@@ -853,6 +875,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.dacpacManager = dacpacManager;
     window.managementManager = managementManager;
     window.agentManager = agentManager;
+    window.recorderManager = recorderManager;
     window.exportQueue = exportQueue;
     window.dataBrowserManager = dataBrowserManager;
     window.tableDesigner = tableDesigner;

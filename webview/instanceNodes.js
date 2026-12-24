@@ -63,7 +63,8 @@ const INSTANCE_SERVER_FOLDERS = [
             treeDoor('proxies', 'Proxies', 'shield', treeAgent('PRX1'), [treeEntry('New Proxy…', treeAgent('PRX3'))]),
             treeDoor('agentLogs', 'Error Logs', 'output', treeAgent('LOG2'))
         ]
-    }
+    },
+    treeDoor('xeventProfiler', 'XEvent Profiler', 'record', { recorder: true })
 ];
 
 // Under a database: `group` is a folder of objects, listed in the tree itself.

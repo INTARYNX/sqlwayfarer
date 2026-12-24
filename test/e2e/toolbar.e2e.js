@@ -99,7 +99,7 @@ suite('e2e: the top bar stays on one line', function () {
 		await p.mouse.move(600, 400);
 		const active = await tint();
 		check(await named() === '', 'icons alone on the Query tab: ' + await named());
-		for (const [tab, name] of [['explorer', 'Explorer'], ['compare', 'Compare'], ['management', 'Management'], ['agent', 'Agent'], ['dataBrowser', 'Data']]) {
+		for (const [tab, name] of [['explorer', 'Explorer'], ['compare', 'Compare'], ['management', 'Management'], ['agent', 'Agent'], ['recorder', 'Recorder'], ['dataBrowser', 'Data']]) {
 			await p.click(`[data-tab=${tab}]`);
 			await p.mouse.move(600, 400);
 			await p.waitForTimeout(50);
@@ -108,7 +108,7 @@ suite('e2e: the top bar stays on one line', function () {
 			check(now !== 'rgba(0, 0, 0, 0)' && now !== active, `${tab}: the Query tab keeps a softer colour (${now})`);
 		}
 		await p.setViewportSize({ width: 1920, height: 420 });
-		check(await named() === 'Explorer,Compare,Management,Agent,Data', 'every name when there is room: ' + await named());
+		check(await named() === 'Explorer,Compare,Management,Agent,Recorder,Data', 'every name when there is room: ' + await named());
 		check(p.errors.length === 0, p.errors.join(' | '));
 		await p.close();
 		check.done();

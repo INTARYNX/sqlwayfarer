@@ -63,6 +63,8 @@ const createDomainUi = require('./handlers/domainUi');
 const FootprintHandlers = require('./handlers/FootprintHandlers');
 const ProofHandlers = require('./handlers/ProofHandlers');
 const ExecutionProof = require('../database/ExecutionProof');
+const RecorderHandlers = require('./handlers/RecorderHandlers');
+const Recorder = require('../database/Recorder');
 const QueryGraphHandlers = require('./handlers/QueryGraphHandlers');
 const SnippetHandlers = require('./handlers/SnippetHandlers');
 
@@ -275,6 +277,13 @@ class SqlWayfarerPanel {
                 const source = this._schemaSource.activeName && this._connectionStorage.getConnection(this._schemaSource.activeName);
                 return source ? !!source.production : this._isProduction();
             }
+        });
+        // What an application sends: always on the connection of this tab.
+        this._recorder = new RecorderHandlers(post, {
+            recorder: new Recorder(this._connectionManager),
+            confirm: async (message, detail, action) => (await vscode.window.showWarningMessage(message, { modal: true, detail }, action)) === action,
+            getServerName: () => this._connectionManager.getServerName(),
+            isProduction: () => this._isProduction()
         });
         this._schemaSource = new SchemaSourceHandlers(post, {
             router: this._schemaRouter,
@@ -616,6 +625,7 @@ class SqlWayfarerPanel {
             this._dataCompare.reset();
             this._dacpac.handleCancel();
             this._proof.handleCancel();
+            this._recorder.handleStop('error');
             this._dataBrowser.reset();
             await this._connectNow();
         } finally {
@@ -873,6 +883,10 @@ class SqlWayfarerPanel {
             case 'getWriteFootprint':           await this._footprint.handleGetWriteFootprint(message.database, message.objectName); break;
             case 'getProofCall':                await this._proof.handleGetCall(message.database, message.objectName, message.type); break;
             case 'runProof':                    await this._proof.handleRun(message.database, message.objectName, message.call); break;
+            case 'getRecorderState':            await this._recorder.handleGetState(); break;
+            case 'startRecording':              await this._recorder.handleStart(message.filters, message.statements); break;
+            case 'stopRecording':               this._recorder.handleStop(); break;
+            case 'removeRecording':             await this._recorder.handleRemove(message.name); break;
             case 'cancelProof':                 this._proof.handleCancel(); break;
             case 'getFootprintDoc':             await this._footprint.handleGetFootprintDoc(message.database, message.tableNames); break;
             case 'getRelatedTables':             await this._footprint.handleGetRelatedTables(message.database, message.tableNames, message.depth); break;
@@ -985,6 +999,8 @@ class SqlWayfarerPanel {
         html = html.replace('{{TABLE_DESIGNER_URI}}',         u('webview', 'tableDesigner.js'));
         html = html.replace('{{DATA_BROWSER_MANAGER_URI}}',   u('webview', 'dataBrowserManager.js'));
         html = html.replace('{{GRAPH_EXPORT_URI}}',       u('webview', 'graphExport.js'));
+        html = html.replace('{{RECORDER_TABLE_URI}}',       u('webview', 'recorderTable.js'));
+        html = html.replace('{{RECORDER_MANAGER_URI}}',     u('webview', 'recorderManager.js'));
         html = html.replace('{{FOOTPRINT_PROOF_URI}}',      u('webview', 'footprintProof.js'));
         html = html.replace('{{FOOTPRINT_MANAGER_URI}}',    u('webview', 'footprintManager.js'));
         html = html.replace('{{SCHEMA_LAYOUT_URI}}',        u('webview', 'schemaLayout.js'));
@@ -1032,6 +1048,9 @@ class SqlWayfarerPanel {
         try { await this._query.closeSession(action); } catch (error) { console.warn('Error closing the query session:', error); }
     }
 
+    // VS Code is closing: the only thing that would stay on the server.
+    endRecording() { return this._recorder.dispose(); }
+
     async dispose() {
         this._disposed = true;
         if (this._keyboard) this._keyboard.onPanelClosed(this);
@@ -1055,6 +1074,9 @@ class SqlWayfarerPanel {
         if (this._indexService) {
             try { await this._indexService.dispose(); } catch (error) { console.warn('Error disposing index service:', error); }
         }
+
+        // Before the connection closes: its event session would stay on the server.
+        try { await this._recorder.dispose(); } catch (error) { console.warn('Error ending the recording:', error); }
 
         // After the other cleanups, which must not wait for the user's answer.
         await this._closeQuerySession();

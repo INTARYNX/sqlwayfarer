@@ -120,6 +120,8 @@ export default [{
             DataCompareManager: "readonly",
             DacpacManager: "readonly",
             FootprintProof: "readonly",
+            RecorderTable: "readonly",
+            RecorderManager: "readonly",
             LineDiff: "readonly",
             FootprintManager: "readonly",
             SchemaLayout: "readonly",
