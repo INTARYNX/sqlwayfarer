@@ -719,7 +719,8 @@ class QueryHandlers {
     // one left open by a script is never forgotten.
     async _postTransactionState(tab, error) {
         const count = await tab.session.transactionCount();
-        this._reply(tab, { command: 'transactionState', count, error });
+        const lost = tab.session.takeLost() || undefined;
+        this._reply(tab, { command: 'transactionState', count, error, lost });
         return count;
     }
 

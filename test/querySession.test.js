@@ -25,6 +25,25 @@ suite('QuerySession', () => {
 		assert.strictEqual(connection.released, false);
 	});
 
+	test('a transaction that went with its connection is said once', async () => {
+		const connection = fakeConnection([], { count: 1 });
+		const session = new QuerySession({ acquireConnection: async () => connection });
+		await session.get();
+		assert.strictEqual(await session.transactionCount(), 1);
+		assert.strictEqual(session.takeLost(), false);
+		connection.state.broken = true;
+		assert.strictEqual(await session.transactionCount(), 0);
+		assert.strictEqual(session.takeLost(), true);
+		assert.strictEqual(session.takeLost(), false);
+		// Nothing was open: nothing is lost.
+		connection.state.broken = false;
+		connection.state.count = 0;
+		await session.get();
+		await session.transactionCount();
+		session.invalidate();
+		assert.strictEqual(session.takeLost(), false);
+	});
+
 	test('closing discards the connection when it can, instead of pooling its session state', async () => {
 		const log = [];
 		const connection = fakeConnection(log);

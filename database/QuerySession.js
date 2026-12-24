@@ -13,6 +13,9 @@ class QuerySession {
         this._manager = connectionManager;
         this._connection = null;
         this._opening = null;
+        // The transactions last seen open, and whether a connection was lost with some.
+        this._open = 0;
+        this._lost = false;
     }
 
     // True once the session holds, or is opening, a connection.
@@ -36,7 +39,8 @@ class QuerySession {
     async transactionCount() {
         if (!this._connection) return 0;
         try {
-            return Number(await this._connection.transactionCount()) || 0;
+            this._open = Number(await this._connection.transactionCount()) || 0;
+            return this._open;
         } catch {
             this.invalidate();
             return 0;
@@ -50,8 +54,21 @@ class QuerySession {
         return this.transactionCount();
     }
 
+    _forget() {
+        if (this._connection && this._open > 0) this._lost = true;
+        this._open = 0;
+    }
+
+    // Whether a transaction went with a connection since the last call: the server has rolled it back.
+    takeLost() {
+        const lost = this._lost;
+        this._lost = false;
+        return lost;
+    }
+
     // Forgets a connection that is broken, without talking to it.
     invalidate() {
+        this._forget();
         const connection = this._connection;
         this._connection = null;
         if (connection) { try { connection.release(); } catch { /* already gone */ } }
@@ -62,6 +79,7 @@ class QuerySession {
     // pool hands it to someone else - a pooled connection left in plan-only
     // mode would answer the next query with a plan instead of rows.
     async drop() {
+        this._forget();
         const connection = this._connection;
         this._connection = null;
         if (!connection) return;

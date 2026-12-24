@@ -44,6 +44,13 @@ suite('e2e: the open transaction bar', function () {
 
 			await post({ command: 'transactionState', count: 0 });
 			check(!(await visible()), `${theme}: the bar goes away once it is ended`);
+
+			// Lost with the connection: said, without the buttons, until the next run of the tab.
+			await post({ command: 'transactionState', count: 0, lost: true });
+			await post({ command: 'transactionState', count: 0 });
+			check(await visible() && /rolled it back/.test(await p.textContent('#queryTransactionText')) && !(await p.isVisible('#queryCommitBtn')), `${theme}: a transaction that was lost is said`);
+			await post({ command: 'transactionState', count: 1 });
+			check(await p.isVisible('#queryCommitBtn') && (await p.textContent('#queryTransactionText')) === 'Transaction open', `${theme}: a new one takes its place`);
 			check(p.errors.length === 0, `${theme}: no page error: ` + p.errors.join(' | '));
 			await p.close();
 		}

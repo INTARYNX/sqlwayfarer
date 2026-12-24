@@ -815,16 +815,21 @@ class QueryManager {
         const key = this._tabKeyOf(message);
         // The answer for a tab that has been closed meanwhile is for nothing.
         if (!this._tabExists(key)) return;
-        this._runState(key).transactions = Number(message.count) || 0;
+        const state = this._runState(key);
+        state.transactions = Number(message.count) || 0;
+        // Said until the next run of the tab: reconnecting does not bring it back.
+        if (message.lost) state.transactionLost = true;
+        else if (state.transactions > 0 || state.running) state.transactionLost = false;
         this._showTransactionBar();
         this._showTabMarks();
         if (message.error) this._inTab(key, () => { this.status.textContent = message.error; });
     }
 
     _showTransactionBar() {
-        const count = this._runState().transactions;
-        this.transactionBar.hidden = count === 0;
-        this.transactionText.textContent = count === 1 ? 'Transaction open' : `Transaction open (${count} levels)`;
+        const { transactions: count, transactionLost: lost } = this._runState();
+        this.transactionBar.hidden = count === 0 && !lost;
+        this.transactionBar.classList.toggle('lost', !!lost && count === 0);
+        this.transactionText.textContent = lost && count === 0 ? 'The open transaction was lost with the connection: the server rolled it back.' : count === 1 ? 'Transaction open' : `Transaction open (${count} levels)`;
     }
 
     // What separates the values of a CSV file (sqlwayfarer.results.csvSeparator).

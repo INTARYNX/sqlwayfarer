@@ -1897,6 +1897,8 @@ body.vscode-high-contrast .qp-tt-header {
     display: none;
 }
 
+.query-transaction.lost .query-transaction-btn { display: none; }
+
 .query-transaction-btn {
     padding: 0 8px;
     font-size: 12px;
