@@ -75,6 +75,12 @@ liveSuite('the tables', table, {
 		await tab.run('T19', { mode: 'CLEAN', tableName: 'dbo.Parent' }, db);
 		await tab.run('T19', { mode: 'RETENTION', tableName: 'dbo.Parent' }, db);
 		await tab.run('T19', { mode: 'DISABLE', tableName: 'dbo.Parent' }, db);
+		const history = () => one("SELECT OBJECT_SCHEMA_NAME(history_table_id) + '/' + OBJECT_NAME(history_table_id) FROM sys.tables WHERE object_id = OBJECT_ID('dbo.Parent')");
+		for (const [historyTable, expected] of [['dbo.Parent_H1', 'dbo/Parent_H1'], ['Parent_H2', 'dbo/Parent_H2'], ['[Parent.H3]', 'dbo/Parent.H3']]) {
+			await tab.run('T19', { tableName: 'dbo.Parent', historyTable }, db);
+			assert.strictEqual(await history(), expected);
+			await tab.run('T19', { mode: 'DISABLE', tableName: 'dbo.Parent' }, db);
+		}
 	});
 
 	test('constraints, identities, schemas and options', async () => {

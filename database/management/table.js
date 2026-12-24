@@ -2,6 +2,15 @@
 
 const { id, literal, text, required, integer, optionalInteger, choice, warning, buildCreateIndex, yes, requiredNames, lines, options, splitObjectName, qualifiedObject, qualified, databaseList } = require('./kit');
 
+// The history table: in the schema of its table, unless the name says another one.
+function historyName(raw, table) {
+    const name = text(raw);
+    if (!name) return qualified(table.schema, `${table.name}_History`);
+    if (!name.replace(/\[(?:[^\]]|\]\])*\]/g, 'x').includes('.')) return qualified(table.schema, splitObjectName(name, 'History table').name);
+    const parts = splitObjectName(name, 'History table');
+    return qualified(parts.schema, parts.name);
+}
+
 // === The tables: compression, partitions, history, constraints, types ... ===
 
 const objectId = name => `OBJECT_ID(${literal(qualifiedObject(name, 'Table name'))})`;
@@ -118,7 +127,8 @@ const scripts = {
     },
     T19: {
         scope: 'database',
-        context: async (reader, database, p) => (await reader.rows(database, `SELECT p.object_id AS period, t.temporal_type, OBJECT_SCHEMA_NAME(t.history_table_id) AS history_schema, OBJECT_NAME(t.history_table_id) AS history_table
+        context: async (reader, database, p) => (await reader.rows(database, `SELECT p.object_id AS period, t.temporal_type, OBJECT_SCHEMA_NAME(t.history_table_id) AS history_schema, OBJECT_NAME(t.history_table_id) AS history_table,
+    (SELECT COUNT(*) FROM sys.columns c WHERE c.object_id = t.object_id AND c.name IN (N'ValidFrom', N'ValidTo')) AS period_columns
 FROM sys.tables t LEFT JOIN sys.periods p ON p.object_id = t.object_id WHERE t.object_id = OBJECT_ID(@table)`, { table: qualifiedObject(p.tableName, 'Table name') }))[0] || {},
         build(p, _database, c) {
             const parts = splitObjectName(p.tableName, 'Table name');
@@ -126,10 +136,12 @@ FROM sys.tables t LEFT JOIN sys.periods p ON p.object_id = t.object_id WHERE t.o
             const mode = choice(p.mode, 'Action', ['ENABLE', 'RETENTION', 'CLEAN', 'DISABLE'], 'ENABLE');
             const keep = retention(p);
             if (mode === 'ENABLE') {
-                const history = c.history_table ? qualified(c.history_schema, c.history_table) : qualified(parts.schema, text(p.historyTable) || `${parts.name}_History`);
+                const history = c.history_table ? qualified(c.history_schema, c.history_table) : historyName(p.historyTable, parts);
                 return lines(
                     '-- The table needs a primary key.',
-                    !c.period && `ALTER TABLE ${table} ADD
+                    // DISABLE leaves the two columns: they are the period again.
+                    !c.period && c.period_columns === 2 && `ALTER TABLE ${table} ADD PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo);\nGO`,
+                    !c.period && c.period_columns !== 2 && `ALTER TABLE ${table} ADD
     ValidFrom datetime2(7) GENERATED ALWAYS AS ROW START HIDDEN NOT NULL CONSTRAINT ${id(`DF_${parts.name}_ValidFrom`)} DEFAULT SYSUTCDATETIME(),
     ValidTo datetime2(7) GENERATED ALWAYS AS ROW END HIDDEN NOT NULL CONSTRAINT ${id(`DF_${parts.name}_ValidTo`)} DEFAULT CONVERT(datetime2(7), '9999-12-31 23:59:59.9999999'),
     PERIOD FOR SYSTEM_TIME (ValidFrom, ValidTo);\nGO`,
