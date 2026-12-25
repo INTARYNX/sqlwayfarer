@@ -22,6 +22,20 @@ suite('the next runs of an Agent schedule', () => {
 		assert.deepStrictEqual(runs(night, 4), ['2026-12-23 22:00:00', '2026-12-24 00:00:00', '2026-12-24 02:00:00', '2026-12-24 22:00:00']);
 	});
 
+	test('past midnight, the window of the day before goes on for a daily schedule, not for the weeks and the months', () => {
+		const night = { freq_subday_type: 8, freq_subday_interval: 2, active_start_time: 200000, active_end_time: 60000 };
+		// A Friday, one hour after the end of Thursday the 24th.
+		const friday = Date.UTC(2026, 11, 25, 1);
+		const next = (extra, planned) => scheduleText(nextRuns(row({ ...night, ...extra }), friday, 1, undefined, planned)[0]);
+		assert.strictEqual(next({}), '2026-12-25 02:00:00');
+		assert.strictEqual(next({ freq_type: 8, freq_interval: 16, freq_recurrence_factor: 1 }), '2026-12-31 20:00:00');
+		assert.strictEqual(next({ freq_type: 8, freq_interval: 16 + 32, freq_recurrence_factor: 1 }), '2026-12-25 20:00:00');
+		assert.strictEqual(next({ freq_type: 16, freq_interval: 24, freq_recurrence_factor: 1 }), '2027-01-24 20:00:00');
+		assert.strictEqual(next({ freq_type: 32, freq_interval: 5, freq_relative_interval: 8, freq_recurrence_factor: 1 }), '2027-01-28 20:00:00');
+		// What the Agent has written down is believed.
+		assert.strictEqual(next({ freq_type: 8, freq_interval: 16, freq_recurrence_factor: 1 }, Date.UTC(2026, 11, 25, 2)), '2026-12-25 02:00:00');
+	});
+
 	test('on days of the week', () => {
 		assert.deepStrictEqual(runs({ freq_type: 8, freq_interval: 2 + 32, freq_recurrence_factor: 1 }), ['2026-12-25 03:00:00', '2026-12-28 03:00:00', '2027-01-01 03:00:00']);
 	});
