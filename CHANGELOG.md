@@ -34,6 +34,7 @@ Tried in depth on an old application: 383 tables, 1,000 modules, compatibility l
 - **Generated scripts run:** INSERT, EXECUTE, ALTER with the SET options of the module, and a CREATE TABLE that loses nothing.
 - **The table designer** says what a change loses, and renames computed, ROWGUIDCOL and XML-indexed key columns.
 - **Restore plans** use every file of a backup, and never mix two branches of a database.
+- **The next run of a weekly or monthly schedule** whose window goes past midnight is the one the Agent plans.
 - **Recorder:** the statements no longer push out the errors of the calls.
 - **Every theme can be read**, High Contrast included, and a small window keeps its tabs and its results.
 
